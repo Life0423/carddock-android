@@ -12,8 +12,18 @@ import com.life0423.carddock.data.AtomicFileCardStore
 import com.life0423.carddock.demo.DemoDeviceGateway
 import com.life0423.carddock.demo.TemplateCatalog
 import com.life0423.carddock.platform.CainiaoDeviceGateway
+import com.life0423.carddock.platform.FANQIE_PACKAGE
+import com.life0423.carddock.platform.fanqieShelf
+import com.life0423.carddock.platform.inspectShelf
+import com.life0423.carddock.platform.LUNCH_SOURCE
+import com.life0423.carddock.platform.defaultLunch
+import com.life0423.carddock.platform.inspectLunch
+import com.life0423.carddock.platform.lunchTemplate
 import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import com.life0423.carddock.platform.MeituanDeviceGateway
+import com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE
+import com.life0423.carddock.platform.routes.PageFieldTarget
+import com.life0423.carddock.platform.routes.PageRouteService
 import com.life0423.carddock.core.port.DeviceGateway
 import com.life0423.carddock.core.port.DeviceResponse
 import kotlinx.coroutines.CoroutineScope
@@ -38,15 +48,21 @@ class AppContainer(context: Context) {
     private val device = DemoDeviceGateway()
     private val nativeDevice = CainiaoDeviceGateway()
     private val meituanDevice = MeituanDeviceGateway(appContext)
-    private val templates = TemplateCatalog.templates + cainiaoEmptyTemplate
+    private val templates = TemplateCatalog.templates + listOf(cainiaoEmptyTemplate, cainiaoSummaryTemplate, lunchTemplate(defaultLunch), fanqieShelf)
     private val routedDevice = object : DeviceGateway {
         override suspend fun inspect(sourceId: String, targetKey: String): DeviceResponse =
             when (sourceId) {
                 cainiaoEmptyTemplate.rule.sourceId -> nativeDevice.inspect(sourceId, targetKey)
+                FANQIE_PACKAGE -> inspectShelf(targetKey)
+                LUNCH_SOURCE -> inspectLunch(targetKey)
                 MEITUAN_PACKAGE -> meituanDevice.inspect(sourceId, targetKey)
+                PAGE_FIELD_SOURCE -> PageRouteService.instance?.readField(Json.decodeFromString<PageFieldTarget>(targetKey), targetKey)
+                    ?: DeviceResponse.NeedsUser("请在「我的」启用卡坞页面导航，再读取所选字段。")
                 else -> device.inspect(sourceId, targetKey)
             }
     }
+
+    internal val square = com.life0423.carddock.data.SquareClient(appContext)
 
     val controller = PrototypeController(
         // applicationContext：文件跟进程走，不跟某个 Activity。

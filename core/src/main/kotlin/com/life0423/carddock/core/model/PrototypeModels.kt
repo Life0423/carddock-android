@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 
 /** 三种内置演示。编译器按这个分流，不是用户可扩展的分类。 */
 @Serializable
-enum class TemplateKind { EXPRESS, DELIVERY, TRAVEL }
+enum class TemplateKind { EXPRESS, DELIVERY, TRAVEL, READING, PAGE }
 
 /** 规则读出的一项。key 是 outputKey，label 给界面。引擎写入时会去掉 value 的首尾空白。 */
 @Serializable
@@ -74,11 +74,37 @@ data class CardRecord(
     val page: PageTarget? = null,
     val pinOrder: Int? = null,
     val coverUri: String? = null,
+    val attachments: List<CardAttachment> = emptyList(),
+    val category: String? = null,
+    val cloud: CloudCardKey? = null,
 )
 
-/** 用户在来源应用中确认抵达的分享链接，以及此次确认的时间。 */
 @Serializable
-data class PageTarget(val url: String, val verifiedAt: Long)
+data class CloudCardKey(val scope: String, val id: String)
+
+/** 页面可由分享链接或已复验的应用导航抵达。旧链接卡沿用原有序列化字段。 */
+@Serializable
+data class PageTarget(val url: String?, val verifiedAt: Long, val route: PageRoute? = null)
+
+/** 只保存用户明确选定的入口名称与目标标识，不保存屏幕、坐标或用户输入。 */
+@Serializable
+data class PageRoute(
+    val packageName: String,
+    val appName: String,
+    val steps: List<PageNavigationStep>,
+    val targetLabel: String,
+    val windowTitle: String? = null,
+    val secondLabel: String? = null,
+) {
+    /** 子页和入口常有同名文字；核对录制时一起确认的窗口标题或第二项页面标识。 */
+    fun matches(title: String?, labels: Set<String>, headings: Set<String> = emptySet()): Boolean =
+        targetLabel in labels && (windowTitle == null || windowTitle == title || title == appName && windowTitle in headings) &&
+            (secondLabel == null || secondLabel in labels)
+}
+
+/** 点击以入口文字定位；滚动以列表内当时可见的文字及方向定位。 */
+@Serializable
+data class PageNavigationStep(val label: String, val scrollForward: Boolean? = null, val windowTitle: String? = null)
 
 /** 一条可试运行的演示模板。examplePrompt 只负责预填，编译器仍按用户最终输入分流，不按模板 id。 */
 @Serializable

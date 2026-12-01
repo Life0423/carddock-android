@@ -39,7 +39,8 @@ private val CardDockColorScheme = lightColorScheme(
     onSurface = DockColors.Text,
     surfaceVariant = DockColors.Raised,
     onSurfaceVariant = DockColors.Muted,
-    outline = DockColors.Outline,
+    outline = Color(0xFF898791),
+    outlineVariant = DockColors.Outline,
     error = DockColors.Error,
 )
 

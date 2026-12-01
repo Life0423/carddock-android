@@ -1,9 +1,11 @@
 package com.life0423.carddock.core.session
 
+import com.life0423.carddock.core.model.CardAttachment
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.PageTarget
+import com.life0423.carddock.core.model.CloudCardKey
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateDefinition
 
@@ -22,6 +24,9 @@ data class CreationDraft(
     val phase: RunPhase = RunPhase.IDLE,
     val preview: CardSnapshot? = null,
     val message: String = "",
+    val editingCardId: String? = null,
+    val sourceKey: CloudCardKey? = null,
+    val category: String? = null,
 )
 
 /**
@@ -62,7 +67,17 @@ data class PrototypeActions(
     val removeGroupMember: (String, String) -> Unit = { _, _ -> },
     val dissolveGroup: (String) -> Unit = {},
     val togglePin: (String) -> Unit = {},
+    val addAttachment: (String, CardAttachment) -> Unit = { _, _ -> },
+    val removeAttachment: (String, String) -> Unit = { _, _ -> },
+    val setCategory: (String, String?) -> Unit = { _, _ -> },
     val setCover: (String, String?) -> Unit = { _, _ -> },
     val savePage: suspend (String, PageTarget) -> Boolean = { _, _ -> false },
+    val changeRuleFieldLabel: (String, String) -> Unit = { _, _ -> },
+    val editRule: (String) -> Unit = {},
+    val openCloudRule: (TemplateDefinition, CloudCardKey, String?, String?) -> Unit = { _, _, _, _ -> },
+    val saveCloudPage: suspend (String, PageTarget, CloudCardKey, String?, String?) -> Boolean = { _, _, _, _, _ -> false },
+    val applyRule: (TemplateDefinition) -> Unit = {},
+    val runWorkflowStep: suspend (String) -> Boolean = { false },
     val trialPreparedTemplate: (TemplateDefinition) -> Unit = {},
+    val renameCard: (String, String) -> Unit = { _, _ -> },
 )

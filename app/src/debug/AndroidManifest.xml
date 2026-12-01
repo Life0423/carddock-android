@@ -11,7 +11,7 @@
             <data android:scheme="https" />
         </intent>
     </queries>
-    <application>
+    <application android:networkSecurityConfig="@xml/square_debug_network">
         <activity android:name=".platform.mika.LivePreviewActivity" android:exported="false" />
         <provider
             android:name=".platform.mika.LivePreviewHandoff"

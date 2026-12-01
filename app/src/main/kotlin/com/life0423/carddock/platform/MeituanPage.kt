@@ -2,17 +2,28 @@ package com.life0423.carddock.platform
 
 import android.view.accessibility.AccessibilityNodeInfo
 
-internal enum class MeituanPage { WAITING, HOME, NEEDS_LOGIN, NEEDS_JUMP_APPROVAL, WRONG_ORDER, EXPANDED, CONFIRMED }
+internal sealed interface MeituanPage {
+    data object WAITING : MeituanPage
+    data object HOME : MeituanPage
+    data object NEEDS_LOGIN : MeituanPage
+    data object NEEDS_JUMP_APPROVAL : MeituanPage
+    data object WRONG_ORDER : MeituanPage
+    data object EXPANDED : MeituanPage
+    data class Verified(val fields: Map<String, String>) : MeituanPage
+}
 
 private const val DETAIL_ID = "$MEITUAN_PACKAGE:id/ifs"
 private const val HEADER_ID = "$MEITUAN_PACKAGE:id/r19"
 private const val HOME_TAB_ID = "$MEITUAN_PACKAGE:id/fqa"
 private val formatCharacters = Regex("\\p{Cf}")
 private val loginLabels = setOf("手机号登录", "验证码登录")
+private val deliveryStatuses = setOf("配送中", "骑手配送中", "骑手已接单", "商家已接单", "骑手已取餐", "已送达", "订单已完成")
+private val arrivalText = Regex("""预计(?:送达(?:时间)?[：:]?\s*\d{1,2}:\d{2}|\s*(?:\d{1,2}:\d{2}|\d{1,3}\s*分钟)\s*(?:内)?送达)""")
+private val riderDistanceText = Regex("""(?:骑手距(?:您|你)|骑手距离(?:您|你)?)[：:]?\s*\d+(?:\.\d+)?\s*(?:公里|千米|米|km|m)""", RegexOption.IGNORE_CASE)
 
 /** 在同一订单详情内查找完成状态和订单号码。采样节点不传回会话层。 */
 @Suppress("DEPRECATION")
-internal fun CardDockAccessibilityService.inspectMeituanPage(orderNumber: String, allowExpansion: Boolean): MeituanPage {
+internal fun CardDockAccessibilityService.inspectMeituanPage(orderNumber: String, allowExpansion: Boolean, delivery: Boolean = false): MeituanPage {
     val root = rootInActiveWindow ?: return MeituanPage.WAITING
     val nodes = mutableListOf<OrderNode>()
     try {
@@ -42,7 +53,8 @@ internal fun CardDockAccessibilityService.inspectMeituanPage(orderNumber: String
         val detail = details.singleOrNull() ?: return MeituanPage.WAITING
         val rows = detail.visibleSubtree()
         val header = rows.singleOrNull { it.info.viewIdResourceName == HEADER_ID } ?: return MeituanPage.WAITING
-        if (header.visibleSubtree().count { it.label == "订单已完成" } != 1) return MeituanPage.WAITING
+        val headerText = header.visibleSubtree().map { it.label }.filter(String::isNotEmpty).toSet()
+        val status = headerText.singleOrNull { if (delivery) it in deliveryStatuses else it == "订单已完成" } ?: return MeituanPage.WAITING
         val orderInfo = rows.singleOrNull { it.label == "订单信息" }?.parent ?: return MeituanPage.WAITING
         val infoRows = orderInfo.visibleSubtree().toList()
         val numberLabels = infoRows.filter { it.label == "订单号码" }
@@ -56,7 +68,14 @@ internal fun CardDockAccessibilityService.inspectMeituanPage(orderNumber: String
         val numberRow = numberLabels.singleOrNull()?.parent ?: return MeituanPage.WAITING
         val observedNumber = numberRow.visibleSubtree().map { it.label.filterNot(Char::isWhitespace) }
             .singleOrNull(meituanOrderNumberPattern::matches) ?: return MeituanPage.WAITING
-        return if (observedNumber == orderNumber) MeituanPage.CONFIRMED else MeituanPage.WRONG_ORDER
+        if (observedNumber != orderNumber) return MeituanPage.WRONG_ORDER
+        return MeituanPage.Verified(buildMap {
+            put("status", status)
+            if (delivery) {
+                put("arrival", headerText.singleOrNull(arrivalText::matches).orEmpty())
+                put("distance", headerText.singleOrNull(riderDistanceText::matches).orEmpty())
+            }
+        })
     } finally {
         if (nodes.isEmpty()) root.recycle() else nodes.forEach { it.info.recycle() }
     }
@@ -64,7 +83,7 @@ internal fun CardDockAccessibilityService.inspectMeituanPage(orderNumber: String
 
 private class OrderNode(val info: AccessibilityNodeInfo, val parent: OrderNode?) {
     val children = mutableListOf<OrderNode>()
-    val label: String get() = if (info.isPassword) "" else (info.text ?: info.contentDescription)
+    val label: String get() = if (info.isPassword || info.isEditable) "" else (info.text ?: info.contentDescription)
         ?.toString().orEmpty().replace(formatCharacters, "").trim()
 
     fun visibleSubtree(): Sequence<OrderNode> = sequence {

@@ -33,6 +33,7 @@ internal fun TemplateKind?.icon(): ImageVector = when (this) {
     TemplateKind.EXPRESS -> DockIcons.Inventory2
     TemplateKind.DELIVERY -> DockIcons.LocalShipping
     TemplateKind.TRAVEL -> DockIcons.Train
+    TemplateKind.READING, TemplateKind.PAGE -> DockIcons.Layers
     null -> DockIcons.Folder
 }
 
@@ -40,7 +41,7 @@ internal fun TemplateKind?.accent(): Color = when (this) {
     TemplateKind.EXPRESS -> DockColors.Amber
     TemplateKind.DELIVERY -> DockColors.Mint
     TemplateKind.TRAVEL -> DockColors.Blue
-    null -> DockColors.Mint
+    TemplateKind.READING, TemplateKind.PAGE, null -> DockColors.Mint
 }
 
 @Composable
@@ -110,7 +111,7 @@ internal fun SnapshotFields(fields: List<FieldValue>, modifier: Modifier = Modif
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = field.value,
+                    text = field.value.ifBlank { "未取得" },
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),

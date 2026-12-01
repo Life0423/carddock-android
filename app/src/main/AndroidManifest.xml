@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="com.sankuai.meituan" />
     </queries>
     <application
@@ -13,6 +17,12 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.CardDock">
+        <activity android:name=".platform.routes.PageRouteActivity" android:exported="false" />
+        <service android:name=".platform.routes.PageRouteService" android:label="卡坞 · 页面导航"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/carddock_page_navigation" />
+        </service>
         <service
             android:name=".platform.CardDockAccessibilityService"
             android:label="@string/accessibility_label"

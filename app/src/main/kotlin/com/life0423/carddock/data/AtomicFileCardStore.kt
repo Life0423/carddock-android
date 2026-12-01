@@ -115,6 +115,9 @@ class AtomicFileCardStore(context: Context, private val json: Json) : CardStore 
             if (rule == null && card.page == null || rule != null && (card.page != null || card.kind == null)) {
                 throw IOException("Invalid card target")
             }
+            card.page?.let { target ->
+                if ((target.url == null) == (target.route == null)) throw IOException("Invalid page target")
+            }
             rule?.let(RuleValidator::validate)?.let { throw IOException("Invalid stored rule: ${it.code}") }
         }
         val groupIds = mutableSetOf<String>()
@@ -136,7 +139,7 @@ class AtomicFileCardStore(context: Context, private val json: Json) : CardStore 
 
     private companion object {
         const val FILE_NAME = "cards-v1.json"
-        const val STORAGE_VERSION = 3
+        const val STORAGE_VERSION = 4
         private val locks = ConcurrentHashMap<String, Mutex>()
 
         /**

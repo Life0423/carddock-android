@@ -1,12 +1,13 @@
 package com.life0423.carddock.ui
 
 import android.content.Context
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -18,6 +19,9 @@ import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.model.FieldValue
 import com.life0423.carddock.core.testing.UiFixture
+import com.life0423.carddock.meituanOrderTemplate
+import com.life0423.carddock.platform.MEITUAN_PACKAGE
+import com.life0423.carddock.platform.MeituanOrderTarget
 import com.life0423.carddock.ui.theme.CardDockTheme
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -28,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
@@ -38,7 +43,7 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class WorkspaceAssistantUiTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun demandSurvivesLeavingAssistant() {
@@ -91,6 +96,24 @@ class WorkspaceAssistantUiTest {
     }
 
     @Test
+    fun openingAVerifiedOrderUsesItsSavedRouteAndRetainsTheSelection() {
+        val route = "1234567890123456789"
+        val template = meituanOrderTemplate(MeituanOrderTarget.parse(route, "123456789012345")!!)
+        val card = UiFixture.card.copy(rule = template.rule, snapshot = CardSnapshot(
+            fields = listOf(FieldValue("status", "订单状态", "订单已完成")), fetchedAt = 2L, sourceLabel = "美团 · 当前订单",
+        ))
+        compose.setContent { CardDockTheme { CompareWithAssistant(listOf(card), initiallyExpanded = true) } }
+        compose.onNodeWithText("订单状态").performClick()
+        compose.onNodeWithText("订单已完成").performClick()
+        compose.onNodeWithText("打开原订单").performClick()
+        val launched = shadowOf(compose.activity).nextStartedActivity
+        assertEquals(MEITUAN_PACKAGE, launched.`package`)
+        assertEquals(route, launched.data?.getQueryParameter("oid"))
+        compose.onNodeWithText("返回对比").performClick()
+        compose.onNodeWithText("订单已完成").assertIsDisplayed()
+    }
+
+    @Test
     fun manualSelectionShowsVerifiedValuesAndMissingFields() {
         val card = UiFixture.card.copy(snapshot = CardSnapshot(
             fields = listOf(FieldValue("stock", "库存", "有货")), fetchedAt = 1L, sourceLabel = "小米商城",
@@ -103,5 +126,11 @@ class WorkspaceAssistantUiTest {
         compose.onNodeWithText("有货").assertIsDisplayed()
         compose.onAllNodesWithText("未取得").assertCountEquals(1)
         compose.onNodeWithText("小米商城", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("有货").performClick()
+        compose.onNodeWithText("核验来源").assertIsDisplayed()
+        compose.onNodeWithText("库存 · 有货").assertIsDisplayed()
+        compose.onNodeWithText("核验于 ${formatTimestamp(1L)}").assertIsDisplayed()
+        compose.onNodeWithText("返回对比").performClick()
+        compose.onNodeWithText("有货").assertIsDisplayed()
     }
 }

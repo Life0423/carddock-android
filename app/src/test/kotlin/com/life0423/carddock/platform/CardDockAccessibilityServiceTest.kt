@@ -36,6 +36,28 @@ class CardDockAccessibilityServiceTest {
         assertNull(CardDockAccessibilityService.instance)
     }
 
+    @Test fun actualSourceFieldsRequirePickupDetailsAndConsistentCount() {
+        val controller = Robolectric.buildService(CardDockAccessibilityService::class.java).create()
+        fun pickupWindow() = node().also { root ->
+            listOf("取包裹", "待取2件快递", "取件驿站：测试站", "取件码：T-12-34").forEach {
+                shadowOf(root).addChild(node(description = it))
+            }
+        }
+        CurrentWindowShadow.root = pickupWindow()
+        val basic = controller.get().observe()!!
+        assertTrue(basic.codes.isEmpty() && basic.stations.isEmpty())
+        CurrentWindowShadow.root = pickupWindow()
+        val page = controller.get().observe(true)!!
+        assertEquals(CainiaoPage.PENDING, classifyCainiaoPage(page))
+        assertEquals(setOf(2), page.counts)
+        assertEquals(setOf("测试站"), page.stations)
+        assertEquals(setOf("T-12-34"), page.codes)
+        assertEquals(CainiaoPage.UNKNOWN, classifyCainiaoPage(page.copy(labels = page.labels + "暂无待取包裹")))
+        assertEquals(CainiaoPage.AUTH, classifyCainiaoPage(page.copy(password = true)))
+        controller.destroy()
+        CurrentWindowShadow.root = null
+    }
+
     @Test fun descriptionOnlyAnchorsAreReadFromActualNodes() {
         val controller = Robolectric.buildService(CardDockAccessibilityService::class.java).create()
         val root = node()
@@ -81,7 +103,11 @@ class CardDockAccessibilityServiceTest {
                     shadowOf(parent).addChild(this)
                 }
             val detail = add(root, id = "ifs")
-            add(add(detail, id = "r19"), status)
+            val header = add(detail, id = "r19")
+            add(header, status)
+            add(header, "预计12:30送达")
+            add(header, "骑手距您 1.5 公里")
+            add(root, "预计13:30送达")
             val info = add(if (numberInDetail) detail else root)
             add(info, "订单信息")
             val row = add(info)
@@ -92,13 +118,18 @@ class CardDockAccessibilityServiceTest {
 
         try {
             CurrentWindowShadow.root = orderPage("1234 5678 9012 3456", true, "订单已完成")
-            assertEquals(MeituanPage.CONFIRMED, service.inspectMeituanPage(expected, allowExpansion = false))
+            assertEquals(MeituanPage.Verified(mapOf("status" to "订单已完成")), service.inspectMeituanPage(expected, allowExpansion = false))
             CurrentWindowShadow.root = orderPage("9876543210987654", true, "订单已完成")
             assertEquals(MeituanPage.WRONG_ORDER, service.inspectMeituanPage(expected, allowExpansion = false))
             CurrentWindowShadow.root = orderPage(expected, false, "订单已完成")
             assertEquals(MeituanPage.WAITING, service.inspectMeituanPage(expected, allowExpansion = false))
             CurrentWindowShadow.root = orderPage(expected, true, "配送中")
             assertEquals(MeituanPage.WAITING, service.inspectMeituanPage(expected, allowExpansion = false))
+            CurrentWindowShadow.root = orderPage(expected, true, "配送中")
+            assertEquals(MeituanPage.Verified(mapOf("status" to "配送中", "arrival" to "预计12:30送达", "distance" to "骑手距您 1.5 公里")),
+                service.inspectMeituanPage(expected, allowExpansion = false, delivery = true))
+            CurrentWindowShadow.root = orderPage(expected, true, "配送中")
+            assertEquals(MeituanPage.WRONG_ORDER, service.inspectMeituanPage("999999999999999", allowExpansion = false, delivery = true))
             CurrentWindowShadow.root = node().apply { packageName = "com.vivo.appfilter" }
             assertEquals(MeituanPage.NEEDS_JUMP_APPROVAL, service.inspectMeituanPage(expected, allowExpansion = true))
         } finally {
@@ -111,13 +142,17 @@ class CardDockAccessibilityServiceTest {
         val route = "1234567890123456789"
         val number = "1234567890123456"
         val target = MeituanOrderTarget.parse(route, "1234 5678 9012 3456")!!
-        val intent = MeituanOrderTarget.fromKey(target.key)!!.openIntent()
+        val intent = MeituanOrderTarget.fromKey(target.key)!!.openIntent()!!
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals(MEITUAN_PACKAGE, intent.`package`)
         assertEquals(setOf("oid"), intent.data!!.queryParameterNames)
         assertEquals(route, intent.data!!.getQueryParameter("oid"))
         assertEquals(number, target.orderNumber)
         assertNull(MeituanOrderTarget.parse("$route&other=1", number))
+        val manual = MeituanOrderTarget.parse("", number, delivery = true)!!
+        assertNull(manual.openIntent())
+        assertEquals(number, MeituanOrderTarget.fromKey(manual.key)!!.orderNumber)
+        assertTrue(MeituanOrderTarget.fromKey(manual.key)!!.delivery)
     }
 
     @Suppress("DEPRECATION")

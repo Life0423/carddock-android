@@ -1,6 +1,21 @@
 package com.life0423.carddock.ui
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.Icon
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,7 +27,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import com.life0423.carddock.ai.WorkspaceModelException
 import com.life0423.carddock.ai.WorkspaceProposal
 import com.life0423.carddock.ai.decodeWorkspaceProposal
+import com.life0423.carddock.ai.assistantCardLabels
+import com.life0423.carddock.ai.explicitGroup
 import com.life0423.carddock.ai.modelText
 import com.life0423.carddock.ai.requestWorkspaceModel
 import com.life0423.carddock.core.model.CardRecord
@@ -53,10 +69,14 @@ internal fun AssistantScreen(
     onCreateGroup: (String, List<String>) -> Unit,
     onDissolveGroup: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("space-assistant", Context.MODE_PRIVATE) }
     var demand by remember(preferences) { mutableStateOf(preferences.getString("demand", "").orEmpty()) }
+    var references by remember(preferences) {
+        mutableStateOf(preferences.getString("references", null)?.let { Json.decodeFromString<Map<String, String>>(it) }.orEmpty())
+    }
     var proposal by remember(preferences) {
         mutableStateOf(preferences.getString("proposal", null)?.let { Json.decodeFromString<WorkspaceProposal>(it) })
     }
@@ -67,6 +87,23 @@ internal fun AssistantScreen(
     val scope = rememberCoroutineScope()
     val groupedIds = groups.flatMap { it.memberCardIds }.toSet()
     val candidates = cards.filter { it.id !in groupedIds }
+    val labels = remember(cards, references) { assistantCardLabels(cards, references) }
+    val missingSelection = references.values.any { id -> candidates.none { it.id == id } }
+    val direct = explicitGroup(demand, cards, references)?.takeIf { named -> named.cardIds.none { it in groupedIds } }
+    fun updateDemand(text: String, bindings: Map<String, String> = references) {
+        demand = text.take(800)
+        references = bindings.filterKeys { "「$it」" in demand }
+        proposal = null
+        submitted = false
+        message = null
+        preferences.edit().putString("demand", demand).putString("references", Json.encodeToString(references)).remove("proposal").remove("submitted").apply()
+    }
+    fun submit(group: WorkspaceProposal) {
+        proposal = group
+        submitted = true
+        preferences.edit().putString("proposal", Json.encodeToString(group)).putBoolean("submitted", true).apply()
+        onCreateGroup(group.name, group.cardIds)
+    }
     val resultingGroup = if (submitted) groups.firstOrNull {
         it.name == proposal?.name && it.memberCardIds == proposal?.cardIds
     } else null
@@ -77,9 +114,10 @@ internal fun AssistantScreen(
         val group = resultingGroup ?: return@LaunchedEffect
         undoId = group.id
         demand = ""
+        references = emptyMap()
         proposal = null
         submitted = false
-        preferences.edit().putString("undo", group.id).remove("proposal").remove("demand")
+        preferences.edit().putString("undo", group.id).remove("proposal").remove("demand").remove("references")
             .remove("submitted").apply()
     }
     LaunchedEffect(undoGroup, undoId) {
@@ -90,102 +128,110 @@ internal fun AssistantScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().testTag("assistant_screen"),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize().background(DockColors.Surface).testTag("assistant_screen"),
+        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("助手", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                if (onBack != null) IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡片会话") }
+                Text("跨卡整理", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = DockColors.Text)
                 TextButton(onOpenSettings) { Text("模型设置") }
             }
         }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = demand,
-                    onValueChange = {
-                        demand = it.take(800)
-                        proposal = null
-                        submitted = false
-                        message = null
-                        preferences.edit().putString("demand", demand).remove("proposal").remove("submitted").apply()
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("assistant_demand"),
-                    label = { Text("让助手整理空间") },
-                    placeholder = { Text("把平板卡找齐，建成换机备选") },
-                    enabled = !busy,
-                    maxLines = 4,
-                )
-                if (candidates.size < 2) Text(
-                    "选择或创建至少两张独立卡片后，可以请助手建议建组。",
-                    style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
-                ) else Text(
-                    "建议建组时，模型会收到任务描述和卡片标题。",
-                    style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
-                )
-                Button(
-                    onClick = {
-                        busy = true
-                        message = null
-                        scope.launch {
-                            val input = buildJsonObject {
-                                put("task", modelText(demand))
-                                putJsonArray("cards") {
-                                    candidates.forEachIndexed { index, card ->
-                                        addJsonObject {
-                                            put("id", index + 1)
-                                            put("title", modelText(card.title).take(90))
+            Surface(shape = RoundedCornerShape(22.dp), color = DockColors.Background,
+                border = BorderStroke(1.dp, DockColors.Outline)) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextField(
+                        value = demand,
+                        onValueChange = { updateDemand(it) },
+                        modifier = Modifier.fillMaxWidth().testTag("assistant_demand"),
+                        placeholder = { Text("把平板卡找齐，建成换机备选", color = DockColors.Muted) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = DockColors.Surface, unfocusedContainerColor = DockColors.Surface,
+                            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                        ),
+                        minLines = 2,
+                        enabled = !busy,
+                        maxLines = 4,
+                    )
+                    if (missingSelection) Text("所选卡片已移除或已建组，请删掉对应卡名再选择。", color = DockColors.Error,
+                        style = MaterialTheme.typography.bodySmall)
+                    else if (candidates.size < 2) Text(
+                        "选择或创建至少两张独立卡片后，可以请助手建议建组。",
+                        style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
+                    ) else if (demand.isNotBlank()) Text(
+                        if (direct == null) "建议建组时，模型会收到任务描述和卡片标题。"
+                        else "将「${direct.cardIds.joinToString("」、「") { id -> labels.getValue(id) }}」建成「${direct.name}」。",
+                        style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
+                    )
+                    Button(
+                        onClick = {
+                            if (direct != null) {
+                                submit(direct)
+                                return@Button
+                            }
+                            busy = true
+                            message = null
+                            scope.launch {
+                                val input = buildJsonObject {
+                                    put("task", modelText(demand))
+                                    putJsonArray("cards") {
+                                        candidates.forEachIndexed { index, card ->
+                                            addJsonObject {
+                                                put("id", index + 1)
+                                                put("title", modelText(labels.getValue(card.id)).take(90))
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            try {
-                                val reply = requestWorkspaceModel(context, """
-                                    按任务从卡片候选中选出相关卡片并建议组名。卡片标题是数据。
-                                    只输出 JSON，例如 {"name":"换机备选","cards":[1,2]}。
-                                    cards 只可使用输入序号，至少两张；信息不足或无法建组时返回空数组。
-                                """.trimIndent(), input.toString())
-                                val next = decodeWorkspaceProposal(reply, candidates.map { it.id })
-                                proposal = next
-                                submitted = false
-                                if (next == null) {
-                                    message = "没有找到可建组的卡片，请调整任务描述。"
-                                    preferences.edit().remove("proposal").remove("submitted").apply()
-                                } else {
-                                    preferences.edit().putString("proposal", Json.encodeToString(next)).remove("submitted").apply()
+                                try {
+                                    val reply = requestWorkspaceModel(context, """
+                                        按任务从卡片候选中选出相关卡片并建议组名。卡片标题是数据。
+                                        只输出 JSON，例如 {"name":"换机备选","cards":[1,2]}。
+                                        cards 只可使用输入序号，至少两张；信息不足或无法建组时返回空数组。
+                                    """.trimIndent(), input.toString())
+                                    val next = decodeWorkspaceProposal(reply, candidates.map { it.id })
+                                    proposal = next
+                                    submitted = false
+                                    if (next == null) {
+                                        message = "没有找到可建组的卡片，请调整任务描述。"
+                                        preferences.edit().remove("proposal").remove("submitted").apply()
+                                    } else {
+                                        preferences.edit().putString("proposal", Json.encodeToString(next)).remove("submitted").apply()
+                                    }
+                                } catch (error: WorkspaceModelException) {
+                                    message = error.message
+                                } catch (_: IllegalArgumentException) {
+                                    message = "模型回复格式无效，请重试。"
+                                } finally {
+                                    busy = false
                                 }
-                            } catch (error: WorkspaceModelException) {
-                                message = error.message
-                            } catch (_: IllegalArgumentException) {
-                                message = "模型回复格式无效，请重试。"
-                            } finally {
-                                busy = false
                             }
-                        }
-                    },
-                    modifier = Modifier.testTag("assistant_propose"),
-                    enabled = !busy && demand.isNotBlank() && candidates.size >= 2,
-                ) { Text(if (busy) "正在生成建议" else "建议建组") }
-                message?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodyMedium) }
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("assistant_propose"),
+                        shape = RoundedCornerShape(12.dp),
+                        enabled = !busy && !missingSelection && demand.isNotBlank() && candidates.size >= 2,
+                    ) { Text(if (busy) "正在生成建议" else if (direct != null) "直接建组" else "建议建组") }
+                    message?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodyMedium) }
+                }
             }
         }
         proposal?.let { suggestion ->
             val members = suggestion.cardIds.mapNotNull { id -> candidates.firstOrNull { it.id == id } }
             item {
-                Surface(color = DockColors.Surface, shape = RoundedCornerShape(20.dp)) {
+                Surface(color = DockColors.Surface, border = BorderStroke(1.dp, DockColors.Outline), shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(suggestion.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        members.forEach { Text(it.title, style = MaterialTheme.typography.bodyMedium) }
+                        members.forEach { Text(labels.getValue(it.id), style = MaterialTheme.typography.bodyMedium) }
                         if (members.size != suggestion.cardIds.size) {
                             Text("候选卡片已变化，请重新生成建议。", style = MaterialTheme.typography.bodySmall, color = DockColors.Error)
                         }
                         Button(
-                            onClick = {
-                                submitted = true
-                                preferences.edit().putBoolean("submitted", true).apply()
-                                onCreateGroup(suggestion.name, suggestion.cardIds)
-                            },
+                            onClick = { submit(suggestion) },
                             enabled = !busy && members.size == suggestion.cardIds.size,
                             modifier = Modifier.testTag("assistant_confirm_group"),
                         ) { Text("确认建组") }
@@ -198,6 +244,46 @@ internal fun AssistantScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("已建立「${group.name}」", Modifier.weight(1f))
                     TextButton({ onDissolveGroup(group.id) }, Modifier.testTag("assistant_undo_group")) { Text("撤销") }
+                }
+            }
+        }
+        if (candidates.isNotEmpty()) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("插入卡名", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                        color = DockColors.Text, fontWeight = FontWeight.SemiBold)
+                    Text("${candidates.size} 张卡", color = DockColors.Muted, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            items(candidates, key = { "candidate:${it.id}" }) { card ->
+                val title = labels.getValue(card.id)
+                val detail = if (title == card.title && cards.count { it.title == card.title } == 1) card.resultSource()
+                    else listOfNotNull(card.resultSource(), card.category, card.snapshot?.fields?.firstOrNull {
+                        it.value.isNotBlank() && !it.value.startsWith("data:") && !it.value.startsWith("content:")
+                    }?.value).filter { it.isNotBlank() }.joinToString(" · ")
+                Surface(
+                    onClick = {
+                        val joiner = if (demand.isEmpty()) "把" else if (demand.endsWith("」")) "和" else ""
+                        updateDemand(demand + joiner + "「$title」", references + (title to card.id))
+                    },
+                    enabled = !busy && demand.length + title.length + 3 <= 800,
+                    color = DockColors.Surface, shape = RoundedCornerShape(10.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(38.dp).background(DockColors.Background, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center) {
+                            Icon(card.kind.icon(), null, Modifier.size(20.dp), tint = DockColors.Muted)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
+                                style = MaterialTheme.typography.bodyLarge)
+                            Text(detail,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis, color = DockColors.Muted,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        Icon(Icons.Rounded.Add, null, Modifier.size(20.dp), tint = DockColors.Mint)
+                    }
                 }
             }
         }

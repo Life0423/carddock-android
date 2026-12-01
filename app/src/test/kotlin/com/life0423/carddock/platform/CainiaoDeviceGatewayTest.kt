@@ -35,6 +35,20 @@ class CainiaoDeviceGatewayTest {
         assertEquals(mapOf("status" to "暂无待取包裹"), result.snapshot.fields)
     }
 
+    @Test fun visibleSliderHandsBackToUserImmediatelyEvenWithPickupLabelsBehindIt() = runTest {
+        val page = empty.copy(labels = empty.labels + CAINIAO_SLIDER_PROMPT)
+        val result = CainiaoDeviceGateway({ true }, { page }).inspect(CAINIAO_PACKAGE, CAINIAO_PENDING_TARGET)
+        assertTrue(result is DeviceResponse.NeedsUser)
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test fun pickupSummaryAcceptsAConfirmedEmptyResultForItsOwnTarget() = runTest {
+        val gateway = CainiaoDeviceGateway({ true }, { empty })
+        val result = gateway.inspect(CAINIAO_PACKAGE, CAINIAO_PENDING_TARGET) as DeviceResponse.Ready
+        assertEquals(CAINIAO_PENDING_TARGET, result.snapshot.targetKey)
+        assertEquals("0", result.snapshot.fields["count"])
+    }
+
     @Test fun noServiceOrDisconnectRequiresUser() = runTest {
         var connected = false
         var reads = 0

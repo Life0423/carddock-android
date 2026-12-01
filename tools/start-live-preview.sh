@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 1 ]]; then
-    printf '用法: %s <adb 设备序列号>\n' "$0" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+    printf '用法: %s <adb 设备序列号> [本地卡坞 Debug APK]\n' "$0" >&2
     exit 2
 fi
 
@@ -20,9 +20,9 @@ if [[ -z "$apk" || "$apk" == *$'\n'* ]]; then
 fi
 # 设备上同名的安装包不一定来自当前构建。授权 shell 执行前核对已安装 APK 的内容。
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-local_apk="$repo/app/build/outputs/apk/debug/app-debug.apk"
+local_apk="${2:-$repo/app/build/outputs/apk/debug/app-debug.apk}"
 if [[ ! -f "$local_apk" ]]; then
-    printf '请先构建卡坞 Debug APK。\n' >&2
+    printf '请传入待核对的卡坞 Debug APK，或先在仓库构建 Debug 包。\n' >&2
     exit 1
 fi
 local_digest=$(shasum -a 256 < "$local_apk")

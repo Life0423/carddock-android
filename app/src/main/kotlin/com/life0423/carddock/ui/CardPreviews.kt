@@ -1,6 +1,10 @@
 package com.life0423.carddock.ui
 
+import android.app.Activity
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -28,7 +33,11 @@ import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.rule.RuleStep
 import com.life0423.carddock.core.session.PrototypeActions
 import com.life0423.carddock.platform.MEITUAN_PACKAGE
+import com.life0423.carddock.platform.routes.PageFieldTarget
+import com.life0423.carddock.platform.routes.PageRouteActivity
 import com.life0423.carddock.ui.theme.DockColors
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 @Composable
 internal fun PreviewWindow(
@@ -59,15 +68,28 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
     var showRule by rememberSaveable(card.id) { mutableStateOf(false) }
     val rule = card.rule
     val page = card.page
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        TextButton({ actions.togglePin(card.id) }, Modifier.testTag("pin_${card.id}")) {
-            Text(if (card.pinOrder == null) "置顶" else "取消置顶")
-        }
-    }
+    var settings by rememberSaveable(card.id) { mutableStateOf(false) }
     if (page != null) {
-        PageCardContent(page) { actions.setCover(card.id, it) }
+        PageCardContent(card.id, page) { actions.setCover(card.id, it) }
+        page.route?.let { route ->
+            val context = LocalContext.current
+            val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                if (result.resultCode == Activity.RESULT_OK) {
+                    result.data?.getStringExtra(PageRouteActivity.FIELD_ID)?.let { resourceId ->
+                        actions.openCreator(PageFieldTarget(route, resourceId).template())
+                    }
+                }
+            }
+            OutlinedButton({
+                picker.launch(Intent(context, PageRouteActivity::class.java)
+                    .putExtra(PageRouteActivity.ROUTE, Json.encodeToString(route))
+                    .putExtra(PageRouteActivity.PICK_FIELD, true))
+            }) { Text("从这页建读取任务") }
+            Text("在来源页面选择一个可见、能唯一识别的字段，再回卡坞试运行。",
+                style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+        }
         var confirmRemoval by rememberSaveable(card.id) { mutableStateOf(false) }
-        TextButton({ confirmRemoval = true }) { Text("移除页面卡") }
+        if (settings) TextButton({ confirmRemoval = true }) { Text("移除页面卡", color = DockColors.Error) }
         if (confirmRemoval) AlertDialog(
             onDismissRequest = { confirmRemoval = false }, title = { Text("移除这张页面卡？") },
             text = { Text("「${card.title}」会从空间移除。") },
@@ -75,10 +97,22 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
             dismissButton = { TextButton({ confirmRemoval = false }) { Text("保留") } },
         )
     }
-    CardCoverSettings(card) { actions.setCover(card.id, it) }
-    if (rule == null) return
-    FunctionCard(card, { actions.refreshCard(card.id) }, { actions.cancelCard(card.id) },
+    if (rule != null) FunctionCard(card, { actions.refreshCard(card.id) }, { actions.cancelCard(card.id) },
         { actions.resumeCard(card.id) }, { actions.deleteCard(card.id) })
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        TextButton({ settings = !settings }, Modifier.testTag("card_materials")) {
+            Text(if (settings) "收起资料" else if (card.attachments.isEmpty()) "封面与资料" else "封面与资料 · ${card.attachments.size}")
+        }
+        TextButton({ actions.togglePin(card.id) }, Modifier.testTag("pin_${card.id}")) {
+            Text(if (card.pinOrder == null) "置顶" else "取消置顶")
+        }
+    }
+    if (settings) {
+        CardCoverSettings(card) { actions.setCover(card.id, it) }
+        CardCategorySetting(card, actions)
+        CardAttachments(card, actions)
+    }
+    if (rule == null) return
     Surface(shape = RoundedCornerShape(16.dp), color = DockColors.Surface, border = BorderStroke(1.dp, DockColors.Outline)) {
         Column {
             Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { showRule = !showRule }
@@ -91,11 +125,15 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
             if (showRule) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HorizontalDivider(color = DockColors.Outline)
-                val target = if (rule.sourceId == MEITUAN_PACKAGE)
-                    "美团订单 · 尾号 ${rule.targetKey.takeLast(4)}" else rule.targetKey
+                val target = when (rule.sourceId) {
+                    MEITUAN_PACKAGE -> "美团订单 · 尾号 ${rule.targetKey.takeLast(4)}"
+                    com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE -> kotlinx.serialization.json.Json.decodeFromString<com.life0423.carddock.platform.routes.PageFieldTarget>(rule.targetKey).route.targetLabel
+                    else -> rule.targetKey
+                }
                 if (card.originalPrompt.isNotBlank()) Text(card.originalPrompt, style = MaterialTheme.typography.bodyMedium)
                 Text("规则 v${rule.schemaVersion} · ${rule.sourceId}\n目标：$target",
                     style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+                TextButton({ actions.editRule(card.id) }, Modifier.testTag("edit_rule")) { Text("编辑规则") }
                 rule.steps.forEach { step ->
                     Text(when (step) {
                         is RuleStep.AssertTarget -> "核对指定来源对象"
@@ -128,6 +166,7 @@ internal fun GroupPreview(group: CompareGroup, cards: List<CardRecord>, notice: 
             PreviewWindow(group.name, onClose, trailing = {
                 TextButton({ managing = true }, Modifier.testTag("manage_group")) { Text("管理") }
             }) {
+                ComparePagePreviews(members)
                 TextButton({ assistant = !assistant }) { Text(if (assistant) "全部字段" else "按目标对比") }
                 if (assistant) {
                     MemberLinks(members) { memberId = it }
@@ -197,8 +236,7 @@ private fun ComparisonFields(members: List<CardRecord>, onOpen: (String) -> Unit
                         row.forEach { card ->
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(card.title, color = DockColors.Muted, style = MaterialTheme.typography.labelMedium)
-                                Text(metric.value(card)?.takeIf { it.isNotBlank() } ?: "未取得",
-                                    style = MaterialTheme.typography.bodyLarge)
+                                ComparisonValue(card, metric, Modifier.fillMaxWidth())
                             }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))

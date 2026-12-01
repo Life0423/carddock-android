@@ -8,6 +8,8 @@ import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.model.SpaceRecords
 import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.FieldValue
+import com.life0423.carddock.core.model.PageNavigationStep
+import com.life0423.carddock.core.model.PageRoute
 import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.demo.TemplateCatalog
 import java.io.File
@@ -71,7 +73,7 @@ class AtomicFileCardStoreTest {
         store.save(emptyList())
 
         assertEquals(emptyList<CardRecord>(), newStore().load())
-        assertEquals("3", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
+        assertEquals("4", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
     }
 
     @Test
@@ -140,7 +142,7 @@ class AtomicFileCardStoreTest {
         newStore().saveSpace(space)
         File(baseFile.path + ".new").writeText("{ incomplete group replacement")
         assertEquals(space, newStore().loadSpace())
-        assertEquals("3", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
+        assertEquals("4", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
     }
 
     @Test
@@ -183,6 +185,15 @@ class AtomicFileCardStoreTest {
         val space = SpaceRecords(listOf(task, page), listOf(CompareGroup("group", "阅读", listOf(task.id, page.id))))
         newStore().saveSpace(space)
         assertEquals(space, newStore().loadSpace())
+    }
+
+    @Test
+    fun demonstratedRouteKeepsSourceStepsAndTargetAcrossStoreRecreation() = runBlocking {
+        val route = PageRoute("com.android.settings", "设置",
+            listOf(PageNavigationStep("显示"), PageNavigationStep("字体", scrollForward = true)), "显示大小")
+        val card = CardRecord("native", "我的显示设置", page = PageTarget(null, 123, route))
+        newStore().saveSpace(SpaceRecords(listOf(card)))
+        assertEquals(card, newStore().loadSpace()?.cards?.single())
     }
 
     private fun newStore() = AtomicFileCardStore(context, json)

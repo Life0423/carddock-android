@@ -38,14 +38,14 @@ internal class RunCoordinator(
      * 收尾才摘不掉这次 job：start 正持有同一把可重入的锁。launch 返回后会留下一个已结束任务。
      * 正常读设备会先挂起，不走这条。
      */
-    fun start(cardId: String) {
+    fun start(cardId: String): Job? =
         synchronized(jobs) {
-            if (jobs[cardId]?.isActive == true || cards.find(cardId) == null) return
+            if (jobs[cardId]?.isActive == true || cards.find(cardId)?.rule == null) return null
             val job = scope.launch(start = CoroutineStart.LAZY) { run(cardId) }
             jobs[cardId] = job
             job.start()
+            job
         }
-    }
 
     fun cancel(cardId: String) {
         val job = synchronized(jobs) { jobs[cardId] }

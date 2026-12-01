@@ -137,7 +137,7 @@ internal fun CompareWithAssistant(members: List<CardRecord>, initiallyExpanded: 
                                 visible.forEach { metric ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(metric.label, Modifier.weight(0.4f), style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                                        Text(metric.value(card) ?: "未取得", Modifier.weight(0.6f), style = MaterialTheme.typography.bodyMedium)
+                                        ComparisonValue(card, metric, Modifier.weight(0.6f))
                                     }
                                 }
                             }

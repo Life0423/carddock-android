@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,8 +25,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.life0423.carddock.core.model.CardRecord
+import com.life0423.carddock.core.model.PageRoute
+import com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE
+import com.life0423.carddock.platform.routes.PageRouteActivity
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.ui.theme.DockColors
 import java.io.IOException
@@ -63,25 +72,39 @@ internal fun Context.livePreviewIntent(url: String? = null) =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) -> Boolean, onClose: () -> Unit) {
+internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) -> Boolean, onClose: () -> Unit, initialTitle: String = "") {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var url by rememberSaveable { mutableStateOf(initialUrl) }
-    var title by rememberSaveable { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf(initialTitle) }
     var visited by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmed by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
-    val link = remember(url) { pageLink(url)?.toASCIIString() }
+    var demonstrated by rememberSaveable { mutableStateOf<String?>(null) }
+    val demonstrate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            demonstrated = result.data?.getStringExtra(PageRouteActivity.ROUTE)
+            val route = demonstrated?.let { Json.decodeFromString<PageRoute>(it) }
+            if (route != null && title.isBlank()) title = (route.windowTitle?.takeIf { it.isNotBlank() && it != route.appName } ?: route.targetLabel).take(40)
+            confirmed = route != null
+            message = route?.let { "已重走并核对 · ${it.appName} · ${it.targetLabel}" }
+        }
+    }
+    val destination = remember(url) { pageLink(url) }
+    val link = destination?.toASCIIString()
+    val suggestedTitle = destination?.host.orEmpty().take(40)
     ModalBottomSheet(onDismissRequest = { if (!saving) onClose() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = DockColors.Surface) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("保存页面", style = MaterialTheme.typography.headlineSmall)
             OutlinedTextField(title, { title = it.take(40) }, Modifier.fillMaxWidth().testTag("page_title"),
-                enabled = !saving, label = { Text("卡片名称") }, singleLine = true)
+                enabled = !saving, label = { Text(if (suggestedTitle.isEmpty()) "卡片名称" else "卡片名称（选填）") },
+                placeholder = { Text(suggestedTitle) }, singleLine = true)
             OutlinedTextField(url, {
                 url = it
+                demonstrated = null
                 visited = null
                 confirmed = false
                 message = null
@@ -90,48 +113,93 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
             OutlinedButton({
                 val target = link ?: return@OutlinedButton
                 val opened = openPage(context, target)
-                if (opened) visited = target
+                if (opened) { visited = target; demonstrated = null }
                 confirmed = false
                 message = if (opened) null else "设备无法打开该链接。"
             }, Modifier.testTag("page_trial"), enabled = !saving && link != null) { Text("打开链接核对") }
-            if (link != null && visited == link) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Checkbox(confirmed, { confirmed = it }, Modifier.testTag("page_confirm"), enabled = !saving)
+            if (link == null || demonstrated != null) OutlinedButton({ demonstrate.launch(Intent(context, PageRouteActivity::class.java)) },
+                enabled = !saving, modifier = Modifier.testTag("page_demonstrate")) { Text("在应用中示范导航") }
+            if (demonstrated == null && link != null && visited == link) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("page_confirm")
+                    .toggleable(confirmed, enabled = !saving, role = Role.Checkbox) { confirmed = it },
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(confirmed, onCheckedChange = null, enabled = !saving)
                     Text("我已看到要保存的页面")
                 }
             }
             message?.let { Text(it, color = DockColors.Error) }
             Button({
-                val target = link ?: return@Button
+                val route = demonstrated?.let { Json.decodeFromString<PageRoute>(it) }
+                if (link == null && route == null) return@Button
+                val target = PageTarget(link.takeIf { route == null }, System.currentTimeMillis(), route)
                 saving = true
                 scope.launch {
-                    if (save(title, PageTarget(target, System.currentTimeMillis()))) onClose()
+                    if (save(title.ifBlank { suggestedTitle }, target)) onClose()
                     else message = "页面卡未保存，请重试。"
                     saving = false
                 }
-            }, Modifier.fillMaxWidth().testTag("page_save"), enabled = confirmed && !saving && title.isNotBlank()) {
+            }, Modifier.fillMaxWidth().testTag("page_save"), enabled = confirmed && !saving && (title.isNotBlank() || (demonstrated == null && suggestedTitle.isNotEmpty()))) {
                 Text("保存到空间")
             }
         }
     }
 }
 
+internal fun Context.openSavedPage(page: PageTarget): Boolean {
+    val route = page.route ?: return page.url?.let { openPage(this, it) } == true
+    startActivity(Intent(this, PageRouteActivity::class.java)
+        .putExtra(PageRouteActivity.ROUTE, Json.encodeToString(route)))
+    return true
+}
+
 /** 页面卡没有任务字段。保留确认时间，打开时由来源应用或浏览器恢复其当前状态。 */
 @Composable
-internal fun PageCardContent(page: PageTarget, setCover: (String) -> Unit) {
+internal fun PageCardContent(cardId: String, page: PageTarget, setCover: (String) -> Unit) {
     val context = LocalContext.current
     val preview = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) result.data?.getStringExtra("cover_uri")?.let(setCover)
     }
     var unavailable by remember { mutableStateOf(false) }
-    Text(Uri.parse(page.url).host.orEmpty(), style = MaterialTheme.typography.titleLarge)
+    val url = page.url
+    val route = page.route
+    Text(route?.let { "${it.appName} · ${it.targetLabel}" } ?: url?.let { Uri.parse(it).host }.orEmpty(), style = MaterialTheme.typography.titleLarge)
     Text("确认于 ${formatTimestamp(page.verifiedAt)}", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-    Button({ unavailable = !openPage(context, page.url) }, Modifier.testTag("open_saved_page")) { Text("打开来源链接") }
+    var reading by rememberSaveable(cardId) { mutableStateOf(false) }
+    if (url != null && route == null) {
+        Button({ reading = true }, Modifier.testTag("open_live_page")) { Text("在卡坞内打开") }
+        if (reading) WebPageDialog(Uri.parse(url).host.orEmpty(), url) { reading = false }
+    }
+    if (context.livePreviewAvailable() && (route != null || url != null)) {
+        val launchPreview = {
+            preview.launch(context.livePreviewIntent(url).putExtra("card_id", cardId).putExtra("cover_capture", true).apply {
+                if (route != null) {
+                    putExtra("target_package", route.packageName)
+                    putExtra(PageRouteActivity.ROUTE, Json.encodeToString(route))
+                }
+            })
+        }
+        if (route != null) Button(launchPreview, Modifier.testTag("open_live_page")) { Text("在卡坞内打开") }
+        else OutlinedButton(launchPreview, Modifier.testTag("open_preview_capture")) { Text("从浏览器截取封面") }
+    }
+    if (route != null || url != null) OutlinedButton({ unavailable = !context.openSavedPage(page) }, Modifier.testTag("open_saved_page")) {
+        Text(if (route != null) "在来源应用打开" else "用系统打开链接")
+    }
     if (unavailable) Text("设备无法打开该链接。", color = DockColors.Error)
-    if (context.livePreviewAvailable()) OutlinedButton({
-        preview.launch(context.livePreviewIntent(page.url).putExtra("cover_capture", true))
-    }) {
-        Text("在卡坞内打开 · 实验")
+}
+
+@Composable
+internal fun WebPageDialog(title: String, url: String, onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = DockColors.Surface) {
+            Column(Modifier.safeDrawingPadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text(title, Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    TextButton(onClose) { Text("关闭") }
+                }
+                WebLiveCover(url, Modifier.fillMaxSize())
+            }
+        }
     }
 }
 
@@ -151,11 +219,21 @@ internal fun CardCoverSettings(card: CardRecord, setCover: (String?) -> Unit) {
         }
     }
     val cover = rememberCover(card.coverUri)
-    if (cover != null) Image(cover, if (card.coverUri?.startsWith("file:") == true) "来源页面封面" else "自选封面", Modifier.fillMaxWidth().height(150.dp), contentScale = ContentScale.Crop)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton({ pick.launch(arrayOf("image/*")) }, Modifier.testTag("choose_cover")) { Text("选择封面") }
-        if (card.coverUri != null) TextButton({ setCover(null) }) { Text("移除封面") }
+    val source = when {
+        card.page?.url != null -> "实时网页"
+        card.page?.route != null || card.rule?.sourceId == PAGE_FIELD_SOURCE || card.livePackage() != null ->
+            if (context.livePreviewAvailable()) "实时应用" else "应用封面"
+        card.rule?.sourceId?.startsWith("demo.") == true -> "演示封面"
+        else -> "卡片摘要"
     }
+    Text("封面", style = MaterialTheme.typography.titleMedium)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = card.coverUri == null, onClick = { setCover(null); error = false },
+            label = { Text("$source（默认）") }, modifier = Modifier.testTag("default_cover"))
+        FilterChip(selected = card.coverUri != null, onClick = { pick.launch(arrayOf("image/*")) },
+            label = { Text("图片封面") }, modifier = Modifier.testTag("choose_cover"))
+    }
+    if (cover != null) Image(cover, "当前图片封面", Modifier.fillMaxWidth().height(150.dp), contentScale = ContentScale.Crop)
     if (error) Text("未取得图片读取授权。", color = DockColors.Error)
 }
 
@@ -184,4 +262,39 @@ internal fun rememberCover(coverUri: String?): ImageBitmap? {
         }
     }
     return bitmap.value
+}
+
+
+/** 从当前对比对象选择两张页面卡；只把页面目标交给应用内调试入口。 */
+@Composable
+internal fun ComparePagePreviews(members: List<CardRecord>) {
+    val context = LocalContext.current
+    val pages = members.filter { it.page != null }
+    if (pages.size < 2 || !context.livePreviewAvailable()) return
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    fun launch(cards: List<CardRecord>) {
+        context.startActivity(context.livePreviewIntent().apply {
+            putStringArrayListExtra("compare_ids", ArrayList(cards.map { it.id }))
+            putStringArrayListExtra("compare_titles", ArrayList(cards.map { it.title }))
+            putStringArrayListExtra("compare_pages", ArrayList(cards.map { Json.encodeToString(requireNotNull(it.page)) }))
+        })
+        selecting = false
+    }
+    OutlinedButton({
+        if (pages.size == 2) launch(pages) else { picked = emptyList(); selecting = true }
+    }, Modifier.testTag("compare_live_pages")) { Text("双应用对照") }
+    if (selecting) AlertDialog(onDismissRequest = { selecting = false }, title = { Text("选择两张页面卡") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            pages.forEach { card ->
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(card.id in picked, { select ->
+                        picked = if (select) picked + card.id else picked - card.id
+                    }, enabled = card.id in picked || picked.size < 2)
+                    Text(card.title)
+                }
+            }
+        } },
+        confirmButton = { TextButton({ launch(picked.map { id -> pages.first { it.id == id } }) }, enabled = picked.size == 2) { Text("打开对照") } },
+        dismissButton = { TextButton({ selecting = false }) { Text("取消") } })
 }

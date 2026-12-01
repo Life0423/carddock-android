@@ -89,14 +89,15 @@ private class DisplayService(private val shell: Context, private val ownerUid: I
     private val inject = input.javaClass.getMethod("injectInputEvent", InputEvent::class.java,
         Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
     private val roots = tasks.javaClass.getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
-    private var session: Session? = null
+    private val sessions = mutableMapOf<Int, Session>()
 
     /** 显式选择来源后才启动。原应用仍在主屏可见时保留原任务，不把它搬进预览。 */
     @Synchronized
     @SuppressLint("WrongConstant")
     override fun openPreview(surface: Surface, width: Int, height: Int, density: Int, targetPackage: String, url: String?): Int =
         asShell(-1) {
-            if (session != null) return@asShell -1
+            if (sessions.values.any { it.targetPackage == targetPackage }) return@asShell -3
+            if (sessions.size >= 2) return@asShell -4
             if (visibleTask(0, targetPackage) != null) return@asShell -2
             val intent = if (url == null) shell.packageManager.getLaunchIntentForPackage(targetPackage) else {
                 val uri = Uri.parse(url)
@@ -118,15 +119,16 @@ private class DisplayService(private val shell: Context, private val ownerUid: I
                 val status = launch.invoke(tasks, null, ShellContext.SHELL_PACKAGE, null, intent, null, null, null,
                     0, 0, null, options, user) as Int
                 if (status < 0) return@asShell -1
-                session = Session(display, targetPackage, targetUid)
+                sessions[id] = Session(display, targetPackage, targetUid)
                 id
             } finally {
-                if (session == null) display.release()
+                if (display.display.displayId !in sessions) display.release()
             }
         }
 
     @Synchronized
-    override fun attachSurface(displayId: Int, surface: Surface?): Boolean = withSession(displayId, false) { state ->
+    override fun attachSurface(displayId: Int, surface: Surface?, width: Int, height: Int, density: Int): Boolean = withSession(displayId, false) { state ->
+        if (surface != null) state.display.resize(width, height, density)
         state.display.surface = surface
         state.attached = surface != null
         true
@@ -165,14 +167,15 @@ private class DisplayService(private val shell: Context, private val ownerUid: I
 
     @Synchronized
     override fun closePreview(displayId: Int) = withSession(displayId, Unit) { state ->
-        session = null
+        sessions.remove(displayId)
         state.display.release()
     }
 
     @Synchronized
     override fun stopHelper() {
         check(Binder.getCallingUid() == ownerUid)
-        session?.display?.release()
+        sessions.values.forEach { it.display.release() }
+        sessions.clear()
         exitProcess(0)
     }
 
@@ -192,8 +195,7 @@ private class DisplayService(private val shell: Context, private val ownerUid: I
     }
 
     private inline fun <T> withSession(displayId: Int, fallback: T, use: (Session) -> T): T = asShell(fallback) {
-        val state = session ?: return@asShell fallback
-        if (state.display.display.displayId != displayId) return@asShell fallback
+        val state = sessions[displayId] ?: return@asShell fallback
         use(state)
     }
 

@@ -42,13 +42,16 @@ import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.platform.CAINIAO_PACKAGE
 import com.life0423.carddock.platform.CardDockAccessibilityService
+import com.life0423.carddock.platform.FANQIE_PACKAGE
+import com.life0423.carddock.platform.LUNCH_SOURCE
 import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import com.life0423.carddock.ui.theme.DockColors
 
 internal fun CardRecord.resultSource(): String = snapshot?.sourceLabel ?: when (val source = rule?.sourceId) {
+    FANQIE_PACKAGE -> "番茄免费小说"
     CAINIAO_PACKAGE -> "菜鸟"
-    MEITUAN_PACKAGE -> "美团"
-    null -> page?.let { Uri.parse(it.url).host }.orEmpty()
+    MEITUAN_PACKAGE, LUNCH_SOURCE -> "美团"
+    null -> page?.route?.appName ?: page?.url?.let { Uri.parse(it).host }.orEmpty()
     else -> if (source.startsWith("demo.")) "模拟设备 · 演示数据" else source
 }
 
@@ -123,14 +126,17 @@ internal fun FunctionCard(
             }
             CardActions(card.id, phase, onRefresh, onCancel, onResume)
             val sourceId = card.rule?.sourceId
-            if (phase == RunPhase.NEEDS_USER && (sourceId == CAINIAO_PACKAGE || sourceId == MEITUAN_PACKAGE) &&
+            if (phase == RunPhase.NEEDS_USER && sourceId in setOf(CAINIAO_PACKAGE, MEITUAN_PACKAGE, LUNCH_SOURCE, FANQIE_PACKAGE) &&
                 CardDockAccessibilityService.instance == null) {
                 val context = LocalContext.current
                 TextButton({ context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("打开无障碍设置") }
             }
             if (fields.size > 1) {
                 HorizontalDivider(color = DockColors.Outline)
-                SnapshotFields(fields.drop(1))
+                if (sourceId == LUNCH_SOURCE) {
+                    SnapshotFields(fields.drop(1).filterNot { it.key == "photo" || it.key == "reviewSummary" })
+                    LunchSourceDetails(fields, card.rule)
+                } else SnapshotFields(fields.drop(1))
             }
         }
     }

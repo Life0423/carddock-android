@@ -1,6 +1,11 @@
 package com.life0423.carddock.ai
 
 import com.life0423.carddock.core.model.TemplateDefinition
+import com.life0423.carddock.platform.fanqieShelf
+import com.life0423.carddock.platform.LUNCH_SOURCE
+import com.life0423.carddock.platform.LUNCH_EXAMPLE
+import com.life0423.carddock.platform.LunchPreferences
+import com.life0423.carddock.platform.lunchTemplate
 import com.life0423.carddock.core.port.CompileResult
 import com.life0423.carddock.core.port.RuleCompiler
 import kotlinx.serialization.Serializable
@@ -16,7 +21,16 @@ internal class TemplateRuleCompiler(
         val demand = prompt.trim()
         if (demand.isEmpty()) return CompileResult.Unsupported("请先描述要执行的任务。")
         // 真实查询不能暗中换成演示。仅明确要求演示时，才让模型考虑这类模板。
-        val available = templates.filter { !it.rule.sourceId.startsWith("demo.") || "演示" in demand }
+        if ("午餐" in demand && templates.any { it.rule.sourceId == LUNCH_SOURCE } && "演示" !in demand) {
+            return LunchPreferences.fromDemand(demand)?.let { CompileResult.Success(lunchTemplate(it)) }
+                ?: CompileResult.Unsupported("暂时只能按预算、一个口味和距离或价格排序。例如：$LUNCH_EXAMPLE。")
+        }
+        val available = templates.filter {
+            it.rule.sourceId != LUNCH_SOURCE && (!it.rule.sourceId.startsWith("demo.") || "演示" in demand)
+        }
+        if (demand in setOf("从番茄书架找出已完结且我没读过的书", "从当前番茄书架找出已完结且我没读过的书")) {
+            available.firstOrNull { it.id == fanqieShelf.id }?.let { return CompileResult.Success(it) }
+        }
         available.firstOrNull { it.examplePrompt == demand }?.let { return CompileResult.Success(it) }
         val instruction = """
             只匹配一个完全符合需求的现有只读模板。不要省略限定条件。

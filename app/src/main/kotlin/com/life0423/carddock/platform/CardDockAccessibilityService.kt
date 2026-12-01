@@ -28,7 +28,7 @@ class CardDockAccessibilityService : AccessibilityService() {
 
     /** 单次观察结束即释放所有节点，密码节点仅记录存在性，不读取文本。 */
     @Suppress("DEPRECATION")
-    internal fun observe(): CainiaoObservation? {
+    internal fun observe(includePickupDetails: Boolean = false): CainiaoObservation? {
         val root = rootInActiveWindow ?: return null
         val packageName = root.packageName?.toString()
         if (packageName != CAINIAO_PACKAGE) {
@@ -36,16 +36,24 @@ class CardDockAccessibilityService : AccessibilityService() {
             return CainiaoObservation(packageName, emptySet(), false)
         }
         val labels = mutableSetOf<String>()
+        val counts = mutableSetOf<Int>()
+        val stations = mutableSetOf<String>()
+        val codes = mutableSetOf<String>()
         var password = false
         fun visit(node: AccessibilityNodeInfo) {
             try {
                 if (node.isVisibleToUser && node.packageName?.toString() == CAINIAO_PACKAGE) {
                     if (node.isPassword) password = true
-                    else listOfNotNull(node.text, node.contentDescription).forEach { value ->
+                    else if (!node.isEditable) listOfNotNull(node.text, node.contentDescription).forEach { value ->
                         val text = value.toString().trim()
-                        // 仅留下核验锚点；手机号、验证码等实际正文不进入观察结果。
+                        // 仅读取页面明示的取件字段，认证输入不参与包裹识别。
                         when {
-                            text in setOf("取包裹", "暂无待取包裹", "手机号登录", "登录/注册", "登录") -> labels.add(text)
+                            pickupCountText.matches(text) -> pickupCountText.matchEntire(text)?.groupValues
+                                ?.drop(1)?.firstNotNullOfOrNull { it.toIntOrNull() }?.let(counts::add)
+                            includePickupDetails && stationText.matches(text) -> stations.add(stationText.matchEntire(text)!!.groupValues[1])
+                            includePickupDetails && pickupCodeText.matches(text) -> codes.add(pickupCodeText.matchEntire(text)!!.groupValues[1])
+                            text in setOf("我的", "取包裹", "暂无待取包裹", "手机号登录", "登录/注册", "登录") -> labels.add(text)
+                            text.contains(CAINIAO_SLIDER_PROMPT) -> labels.add(CAINIAO_SLIDER_PROMPT)
                             text.contains("手机号") -> labels.add("手机号")
                             text.contains("验证码") -> labels.add("验证码")
                         }
@@ -58,7 +66,7 @@ class CardDockAccessibilityService : AccessibilityService() {
             }
         }
         visit(root)
-        return CainiaoObservation(packageName, labels, password)
+        return CainiaoObservation(packageName, labels, password, counts, stations, codes)
     }
 
     companion object {

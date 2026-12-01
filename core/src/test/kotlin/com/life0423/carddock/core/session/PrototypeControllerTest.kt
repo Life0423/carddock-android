@@ -1,6 +1,7 @@
 package com.life0423.carddock.core.session
 
 import com.life0423.carddock.core.engine.RuleEngine
+import com.life0423.carddock.core.model.CloudCardKey
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.FieldValue
@@ -23,6 +24,41 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrototypeControllerTest {
+    @Test fun `verified cloud updates reuse the local card record`() = runTest {
+        val fixture = fixture()
+        fixture.initialize()
+        val key = CloudCardKey("test-space", "remote")
+        val count = fixture.state.cards.size
+        fixture.actions.openCloudRule(templates.first(), key, null, "日常")
+        fixture.actions.trialDraft()
+        finishOperations()
+        fixture.actions.saveDraft()
+        finishOperations()
+        val imported = fixture.state.cards.single { it.cloud == key }
+        fixture.actions.openCloudRule(templates.first().copy(title = "重命名"), key, imported.id, "共享")
+        fixture.actions.trialDraft()
+        finishOperations()
+        fixture.actions.saveDraft()
+        finishOperations()
+        assertEquals(count + 1, fixture.state.cards.size)
+        val restored = fixture.state.cards.single { it.cloud == key }
+        assertEquals(imported.id, restored.id)
+        assertEquals("重命名", restored.title)
+        assertEquals("共享", restored.category)
+    }
+
+    @Test fun `workflow steps await fresh evidence and stop on failure`() = runTest {
+        val fixture = fixture()
+        fixture.initialize()
+        val ids = fixture.state.cards.map { it.id }
+        assertTrue(fixture.actions.runWorkflowStep(ids.first()))
+        fixture.actions.changeScenario(DemoScenario.READ_FAILURE)
+        val completed = ids.takeWhile { fixture.actions.runWorkflowStep(it) }
+        assertTrue(completed.isEmpty())
+        assertEquals(2, fixture.device.calls)
+        assertNotNull(fixture.state.cards.first().snapshot)
+    }
+
     @Test fun `first launch seeds cards but an intentionally empty collection stays empty`() = runTest {
         val first = fixture()
         first.initialize()
@@ -148,6 +184,54 @@ class PrototypeControllerTest {
         assertEquals("我的取件", fixture.state.cards.single().title)
         assertNotNull(fixture.state.cards.single().snapshot)
         assertNull(fixture.state.draft)
+    }
+
+    @Test fun `edited rule must pass before replacing the same card and failed trials preserve disk`() = runTest {
+        val old = savedCard().copy(pinOrder = 7, coverUri = "file:cover")
+        val fixture = fixture(listOf(old))
+        fixture.initialize()
+        fixture.actions.editRule(old.id)
+        fixture.actions.changeRuleFieldLabel("status", "")
+        fixture.actions.trialDraft()
+        finishOperations()
+        assertEquals(RunPhase.FAILED, fixture.state.draft?.phase)
+        fixture.actions.saveDraft()
+        runCurrent()
+        assertEquals(old, fixture.store.disk!!.single())
+
+        fixture.actions.changeRuleFieldLabel("status", "最新状态")
+        fixture.actions.trialDraft()
+        finishOperations()
+        assertEquals("最新状态", fixture.state.draft?.preview?.fields?.single()?.label)
+        assertEquals(old, fixture.state.cards.single())
+        fixture.actions.changeTitle("修改后的卡片")
+        fixture.actions.saveDraft()
+        runCurrent()
+        val updated = fixture.store.disk!!.single()
+        assertEquals(old.id, updated.id)
+        assertEquals(old.pinOrder, updated.pinOrder)
+        assertEquals(old.coverUri, updated.coverUri)
+        assertEquals("修改后的卡片", updated.title)
+        assertEquals("最新状态", updated.snapshot!!.fields.single().label)
+        assertEquals("最新状态", updated.rule!!.steps.filterIsInstance<RuleStep.ReadField>().single().label)
+    }
+
+    @Test fun `imported candidate keeps its own rule and never overwrites an existing card`() = runTest {
+        val old = savedCard()
+        val fixture = fixture(listOf(old))
+        fixture.initialize()
+        val imported = templates.last().copy(title = "来自文件")
+        fixture.actions.openCreator(imported)
+        fixture.actions.saveDraft()
+        runCurrent()
+        assertEquals(listOf(old), fixture.store.disk)
+        fixture.actions.trialDraft()
+        finishOperations()
+        fixture.actions.saveDraft()
+        runCurrent()
+        assertEquals(old, fixture.store.disk!!.first())
+        assertEquals(imported.rule, fixture.store.disk!!.last().rule)
+        assertNotEquals(old.id, fixture.store.disk!!.last().id)
     }
 
     @Test fun `closing a trial cancels work and a reopened creator has no stale result`() = runTest {

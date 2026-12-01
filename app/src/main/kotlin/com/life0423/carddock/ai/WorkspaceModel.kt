@@ -43,6 +43,54 @@ internal fun comparisonMetrics(cards: List<CardRecord>): List<ComparisonMetric> 
     .map { ComparisonMetric(it.key, it.label) }
     .distinct()
 
+private val groupCommand = Regex("""(?:把|将)\s*(.+?)\s*(?:建成|分成|组成|归为)\s*(.{1,36})""")
+private val cardSeparator = Regex("""\s*(?:、|，|,|和|与)\s*""")
+
+/** 草稿里点过的标签保留原绑定。列表序号只区分同名项，解析依赖保存的卡片 ID。 */
+internal fun assistantCardLabels(cards: List<CardRecord>, references: Map<String, String>): Map<String, String> {
+    val names = cards.groupingBy { it.title }.eachCount()
+    val savedById = references.entries.associate { (label, id) -> id to label }
+    val used = (names.keys + references.keys).toMutableSet()
+    val next = mutableMapOf<String, Int>()
+    return cards.sortedBy { it.id }.associate { card ->
+        val saved = savedById[card.id]
+        val label = when {
+            saved != null -> saved
+            names[card.title] == 1 && card.title !in references -> card.title
+            else -> {
+                var n = next[card.title] ?: 1
+                var candidate: String
+                do { candidate = "${card.title.take(76)} · ${n++}" } while (!used.add(candidate))
+                next[card.title] = n
+                candidate
+            }
+        }
+        card.id to label
+    }
+}
+
+/** 明确点名的委托可离线执行；名称重名、缺失或只是泛指时，交给原有的建议与确认流程。 */
+internal fun explicitGroup(demand: String, cards: List<CardRecord>, references: Map<String, String> = emptyMap()): WorkspaceProposal? {
+    val match = groupCommand.matchEntire(demand.trim().removeSuffix("。")) ?: return null
+    val listed = match.groupValues[1]
+    val titles = if (listed.startsWith("「") && listed.endsWith("」")) {
+        listed.removeSurrounding("「", "」").split(Regex("""」\s*(?:、|，|,|和|与)\s*「"""))
+    } else {
+        // 标题本身也可能含“和”；未加引号且有多种切分时，只给可核对的建议。
+        if (cards.any { cardSeparator.containsMatchIn(it.title) && listed.contains(it.title) }) return null
+        listed.split(cardSeparator)
+    }
+    val name = match.groupValues[2].trim().removeSurrounding("「", "」").trim()
+    if (name.length !in 1..30 || titles.size < 2 || titles.distinct().size != titles.size) return null
+    val members = titles.map { title ->
+        val id = references[title]
+        if (id != null) cards.singleOrNull { it.id == id }?.id ?: return null
+        else cards.singleOrNull { it.title == title }?.id ?: return null
+    }
+    if (members.distinct().size != members.size) return null
+    return WorkspaceProposal(name, members)
+}
+
 /** 把会话内序号重新绑定到本机卡片，拒绝重复、越界或只有一张卡的方案。 */
 internal fun decodeWorkspaceProposal(reply: String, cardIds: List<String>): WorkspaceProposal? {
     val answer = Json.decodeFromString<GroupAnswer>(modelJson(reply))

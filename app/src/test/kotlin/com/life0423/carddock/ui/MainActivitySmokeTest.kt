@@ -5,13 +5,17 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import com.life0423.carddock.CardDockApplication
 import com.life0423.carddock.MainActivity
 import com.life0423.carddock.core.model.RunPhase
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +35,61 @@ import java.time.Duration
 class MainActivitySmokeTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun orderedWorkflowUsesVerifiedCardsInSequenceAndSurvivesNavigation() {
+        val controller = (compose.activity.application as CardDockApplication).container.controller
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            !controller.state.value.loading
+        }
+        val members = controller.state.value.cards.take(2)
+        compose.onNodeWithText("任务").performClick()
+        compose.onNodeWithText("组合任务卡").performClick()
+        compose.onNodeWithText("流程名称").performTextInput("早间核验")
+        members.forEach { compose.onNodeWithText(it.title).performClick() }
+        compose.onNodeWithText("保存流程").performClick()
+        compose.onNodeWithText("执行流程").performClick()
+        compose.waitUntil(15_000) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(120))
+            controller.state.value.cards.filter { c -> members.any { it.id == c.id } }
+                .all { it.run?.phase == RunPhase.SUCCEEDED }
+        }
+        compose.onNodeWithText("全部 2 张卡已核验").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("卡片").performClick()
+        compose.onNodeWithText("任务").performClick()
+        compose.onNodeWithText("早间核验").assertIsDisplayed()
+        compose.onNodeWithText("全部 2 张卡已核验").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun exactAssistantCommandBuildsAnUndoableGroupWithoutAModel() {
+        val controller = (compose.activity.application as CardDockApplication).container.controller
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            !controller.state.value.loading
+        }
+        val cards = controller.state.value.cards
+        val members = cards.take(2)
+        val command = "把${members.joinToString("和") { "「${it.title}」" }}建成「我的备选」"
+        compose.onNodeWithTag("tab_assistant").performClick()
+        compose.onNodeWithContentDescription("快捷操作").performClick()
+        compose.onNodeWithTag("assistant_workspace").performClick()
+        compose.onNodeWithTag("assistant_demand").performTextInput(command)
+        compose.onNodeWithText("直接建组").performClick()
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.state.value.groups.any { it.name == "我的备选" }
+        }
+        assertEquals(members.map { it.id }, controller.state.value.groups.single().memberCardIds)
+        compose.onNodeWithTag("assistant_screen").performScrollToNode(hasTestTag("assistant_undo_group"))
+        compose.onNodeWithTag("assistant_undo_group").performClick()
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.state.value.groups.isEmpty()
+        }
+        assertEquals(cards, controller.state.value.cards)
+    }
 
     @Test
     fun realEntryLoadsCardsAndRefreshesThroughVerifiedEngine() {

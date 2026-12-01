@@ -134,6 +134,11 @@ class CompareGroupTest {
         advanceTimeBy(2_000)
         runCurrent()
         assertEquals(groups, store.groups)
+        val beforeRename = store.disk!!.single { it.id == "card-1" }
+        controller.actions.renameCard("card-1", "  新卡名  ")
+        runCurrent()
+        controller.actions.renameCard("card-1", "  ")
+        runCurrent()
         val reopened = controller(store)
         reopened.initialize()
         runCurrent()
@@ -142,6 +147,7 @@ class CompareGroupTest {
         val memberId = reopened.state.value.groups.single().memberCardIds.last()
         val updated = cards.single { it.id == memberId }
         assertEquals("card-1", memberId)
+        assertEquals(beforeRename.copy(title = "新卡名"), updated)
         assertEquals(store.disk!!.single { it.id == "card-1" }.snapshot, updated.snapshot)
         assertEquals(com.life0423.carddock.core.model.RunPhase.SUCCEEDED, updated.run?.phase)
         controller.actions.resetDemo()
@@ -161,6 +167,27 @@ class CompareGroupTest {
         controller.actions.deleteCard("card-2")
         runCurrent()
         assertEquals(listOf(cover), released)
+    }
+
+    @Test fun `attachment keeps shared cover grant until last reference disappears`() = runTest {
+        val uri = "content://documents/sample"
+        val store = MemoryCardStore(originals.take(2))
+        val released = mutableListOf<String>()
+        val controller = controller(store) { released.add(it) }
+        controller.initialize()
+        controller.actions.addAttachment("card-1", com.life0423.carddock.core.model.CardAttachment(uri, "示例", "text/plain", 1))
+        controller.actions.setCover("card-2", uri)
+        controller.actions.setCategory("card-1", "  阅读 ")
+        runCurrent()
+        val saved = store.disk!!.single { it.id == "card-1" }
+        assertEquals("阅读", saved.category)
+        assertEquals(uri, saved.attachments.single().uri)
+        controller.actions.setCover("card-2", null)
+        runCurrent()
+        assertTrue(released.isEmpty())
+        controller.actions.removeAttachment("card-1", uri)
+        runCurrent()
+        assertEquals(listOf(uri), released)
     }
 
     private fun TestScope.controller(store: MemoryCardStore, releaseCover: suspend (String) -> Unit = {}): PrototypeController {

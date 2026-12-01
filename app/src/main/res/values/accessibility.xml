@@ -1,4 +1,5 @@
 <resources>
-    <string name="accessibility_label">卡坞 · 菜鸟与美团读取</string>
-    <string name="accessibility_description">仅在你主动试运行或刷新时核验菜鸟空状态，或打开美团历史订单、展开订单信息并核对订单。页面数据保留在本机。可随时在系统设置关闭。</string>
+    <string name="accessibility_label">卡坞 · 页面读取</string>
+    <string name="accessibility_description">仅在你主动试运行或刷新时核验菜鸟待取状态，按所选模板读取页面显示的件数、驿站和取件码，或核对美团历史订单、当前可见菜单，或核对番茄书架当前可见的书名、完结状态和阅读进度。页面数据保留在本机。可随时在系统设置关闭。</string>
+    <string name="page_navigation_description">在你开始示范或打开页面卡后，核对所选应用的页面，只重放你选择的导航入口。可随时暂停或结束。</string>
 </resources>

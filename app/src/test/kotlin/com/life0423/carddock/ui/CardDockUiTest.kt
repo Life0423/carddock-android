@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -62,13 +63,17 @@ class CardDockUiTest {
         compose.onNodeWithTag("open_creator").performClick()
 
         compose.onNodeWithTag("create_card").performClick()
-        compose.onNodeWithTag("tab_assistant").performClick().assertIsSelected()
+        compose.onNodeWithTag("tab_assistant").performClick()
+        compose.onNodeWithContentDescription("卡片会话").performClick()
+        compose.onNodeWithTag("tab_assistant").assertIsSelected()
         compose.onNodeWithTag("tab_templates").performClick().assertIsSelected()
         compose.onNodeWithText("规则文件").assertIsDisplayed()
         compose.captureScreen("02-templates")
 
         compose.onNodeWithTag("tab_profile").performClick().assertIsSelected()
         compose.captureScreen("04-profile")
+        compose.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("demo_settings"))
+        compose.onNodeWithTag("demo_settings").performClick()
         compose.onNodeWithTag("profile_list")
             .performScrollToNode(hasTestTag("scenario_READ_FAILURE"))
         compose.onNodeWithTag("scenario_READ_FAILURE").performClick()
@@ -77,6 +82,25 @@ class CardDockUiTest {
         compose.onNodeWithTag("confirm_reset").assertIsDisplayed().performClick()
 
         assertEquals(listOf("open:blank", "scenario:READ_FAILURE", "reset"), events)
+    }
+
+    @Test
+    fun creatorOnlyShowsOrderFieldsAfterChoosingMeituan() {
+        val state = UiFixture.state(TemplateCatalog.templates).copy(draft = CreationDraft())
+        compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf())) }
+
+        compose.onNodeWithTag("creator_prompt").assertIsDisplayed()
+        compose.onNodeWithTag("creator_trial").assertIsNotEnabled()
+        compose.onNodeWithTag("creator_title").assertDoesNotExist()
+        compose.onNodeWithTag("creator_save").assertDoesNotExist()
+        compose.onNodeWithTag("meituan_number").assertDoesNotExist()
+        compose.onNodeWithTag("creator_templates").performClick()
+        compose.onNodeWithTag("creator_meituan").performClick()
+        compose.onNodeWithTag("creator_prompt").assertDoesNotExist()
+        compose.onNodeWithTag("meituan_number").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("meituan_route").assertDoesNotExist()
+        compose.onNodeWithText("填写路由编号（选填）").performScrollTo().performClick()
+        compose.onNodeWithTag("meituan_route").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -93,14 +117,15 @@ class CardDockUiTest {
         val state = mutableStateOf(UiFixture.state(TemplateCatalog.templates).copy(draft = draft))
         compose.setContent { CardDockApp(state.value, UiFixture.actions(events)) }
 
-        compose.onNodeWithTag("creator_save").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithText("完成操作后重新试运行").performScrollTo().performClick()
+        compose.onNodeWithTag("creator_save").assertDoesNotExist()
+        compose.onNodeWithTag("creator_title").assertDoesNotExist()
+        compose.onNodeWithText("完成操作后重新试运行").performClick()
         assertEquals(listOf("trial"), events)
 
         compose.runOnIdle { state.value = state.value.copy(draft = draft.copy(phase = RunPhase.RUNNING)) }
         compose.onNodeWithTag("creator_prompt").assertIsNotEnabled()
         compose.onNodeWithTag("creator_trial").assertIsNotEnabled()
-        compose.onNodeWithTag("creator_save").assertIsNotEnabled()
+        compose.onNodeWithTag("creator_save").assertDoesNotExist()
 
         compose.runOnIdle {
             state.value = state.value.copy(
@@ -111,7 +136,8 @@ class CardDockUiTest {
                 ),
             )
         }
-        compose.onNodeWithTag("creator_save").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("creator_save").assertIsEnabled()
+        compose.onNodeWithTag("creator_trial").assertDoesNotExist()
         compose.onNodeWithText("保存后，刷新会直接运行已核验的规则。").performScrollTo()
         compose.captureScreen("03-create-preview")
         compose.onNodeWithTag("creator_save").performClick()

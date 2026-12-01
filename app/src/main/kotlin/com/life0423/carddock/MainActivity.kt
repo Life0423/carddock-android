@@ -12,12 +12,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.life0423.carddock.ui.CardDockApp
 import com.life0423.carddock.ui.pageLink
 
+data class SharedPage(val url: String, val title: String)
+
 /**
  * 把应用级控制器接进 Compose。控制器在 Application 里，旋转重建 Activity 不会新开一套会话。
  * 白色内容背景使用深色系统栏图标。
  */
 class MainActivity : ComponentActivity() {
-    private val sharedPage = mutableStateOf<String?>(null)
+    private val sharedPage = mutableStateOf<SharedPage?>(null)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -45,6 +47,8 @@ class MainActivity : ComponentActivity() {
     private fun readSharedLink(intent: Intent) {
         if (intent.action != Intent.ACTION_SEND || intent.type != "text/plain") return
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: return
-        sharedPage.value = pageLink(text.toString())?.toASCIIString()
+        sharedPage.value = pageLink(text.toString())?.let { link ->
+            SharedPage(link.toASCIIString(), intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()?.trim()?.take(40).orEmpty())
+        }
     }
 }

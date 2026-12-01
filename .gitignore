@@ -16,3 +16,7 @@ google-services.json
 .idea/
 *.iml
 test-data/private/
+__pycache__/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

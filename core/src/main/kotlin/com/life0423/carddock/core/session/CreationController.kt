@@ -2,12 +2,14 @@ package com.life0423.carddock.core.session
 
 import com.life0423.carddock.core.engine.EngineResult
 import com.life0423.carddock.core.engine.RuleEngine
+import com.life0423.carddock.core.model.CloudCardKey
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.RunInfo
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.port.CompileResult
 import com.life0423.carddock.core.port.RuleCompiler
+import com.life0423.carddock.core.rule.RuleStep
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -38,13 +40,28 @@ internal class CreationController(
     private var generation = 0L
     private var work: Job? = null
 
-    /** 先关掉上一轮并作废其代际。模板只预填提示词和标题，规则要等试运行编译成功才进草稿。 */
+    /** 选择或导入的模板保留实际规则，直到用户改写需求；保存仍须本地试运行。 */
     fun open(template: TemplateDefinition?) {
         close()
         mutableDraft.value = CreationDraft(
             prompt = template?.examplePrompt.orEmpty(),
             title = template?.title.orEmpty(),
+            template = template,
         )
+    }
+
+    fun openCloud(template: TemplateDefinition, key: CloudCardKey, existingId: String?, category: String?) {
+        open(template)
+        mutableDraft.value = draft.value?.copy(editingCardId = existingId, sourceKey = key, category = category)
+    }
+
+    /** 编辑先复制卡片的规则；原卡、组及封面直到用户确认保存才更新。 */
+    fun openEditor(card: CardRecord) {
+        val rule = card.rule ?: return
+        val kind = card.kind ?: return
+        val prompt = card.originalPrompt.ifBlank { card.title }
+        open(TemplateDefinition(rule.id, card.title, "", kind, prompt, rule))
+        mutableDraft.value = draft.value?.copy(editingCardId = card.id)
     }
 
     /** 代际加一并取消任务，然后丢掉草稿。已经进集合提交段的保存仍可能写完，但不会再改当前草稿。 */
@@ -68,6 +85,25 @@ internal class CreationController(
         )
     }
 
+    fun applyRule(template: TemplateDefinition) {
+        val current = draft.value ?: return
+        if (current.phase.isBusy()) return
+        mutableDraft.value = current.copy(template = template, title = current.title.ifBlank { template.title },
+            phase = RunPhase.IDLE, preview = null, message = "规则已更新，请重新试运行")
+    }
+
+    /** 修改结果字段名也是规则变更，已有预览失效，直到用修改后的规则重新核验。 */
+    fun changeRuleFieldLabel(key: String, label: String) {
+        val current = draft.value ?: return
+        val template = current.template ?: return
+        if (current.phase.isBusy()) return
+        val steps = template.rule.steps.map { step ->
+            if (step is RuleStep.ReadField && step.outputKey == key) step.copy(label = label.take(80)) else step
+        }
+        mutableDraft.value = current.copy(template = template.copy(rule = template.rule.copy(steps = steps)),
+            phase = RunPhase.IDLE, preview = null, message = "")
+    }
+
     /** 标题不参与规则。试运行成功后仍可改标题，不必重新核验；忙碌时丢掉修改。 */
     fun changeTitle(title: String) {
         val current = draft.value ?: return
@@ -75,7 +111,7 @@ internal class CreationController(
     }
 
     /** 已有仍活跃的试运行或保存时直接返回。取消收尾中 isActive 为 false，这道检查让开。空白提示词不改阶段。 */
-    fun trial(preparedTemplate: TemplateDefinition? = null) {
+    fun trial(preparedTemplate: TemplateDefinition? = draft.value?.template) {
         val current = draft.value ?: return
         if (work?.isActive == true || (preparedTemplate == null && current.prompt.isBlank())) return
         val token = generation
@@ -144,8 +180,9 @@ internal class CreationController(
         mutableDraft.value = current.copy(phase = RunPhase.RUNNING, message = "正在保存卡片…")
         work = scope.launch {
             val card = CardRecord(
-                id = newId(), title = current.title.trim(), kind = template.kind,
+                id = current.editingCardId ?: newId(), title = current.title.trim(), kind = template.kind,
                 rule = template.rule, snapshot = preview, originalPrompt = current.prompt,
+                cloud = current.sourceKey, category = current.category,
                 run = RunInfo(
                     id = newId(), phase = RunPhase.SUCCEEDED,
                     message = "试运行已核验 · ${preview.sourceLabel}",
@@ -153,13 +190,23 @@ internal class CreationController(
                     startedAt = preview.fetchedAt, endedAt = now(),
                 ),
             )
-            if (cards.update { it + card }) {
+            val saved = cards.update { entries ->
+                if (current.editingCardId == null) entries + card
+                else entries.map { existing ->
+                    if (existing.id == card.id) existing.copy(
+                        title = card.title, kind = card.kind, rule = card.rule,
+                        snapshot = card.snapshot, originalPrompt = card.originalPrompt, run = card.run,
+                        cloud = card.cloud ?: existing.cloud, category = if (card.cloud != null) card.category else existing.category,
+                    ) else existing
+                }
+            }
+            if (saved) {
                 // 代际不符说明弹层已经关掉或重开过。卡片可以留下，但不能清掉新的草稿。
                 if (token == generation) {
                     generation += 1
                     mutableDraft.value = null
                 }
-                notify("“${card.title}”已加入空间")
+                notify(if (current.editingCardId == null) "“${card.title}”已加入空间" else "“${card.title}”的规则已更新")
             } else {
                 // 写回的是保存前抓住的草稿，不是现在这份 RUNNING。阶段因此回到试运行成功，预览还在。
                 edit(token) { current.copy(message = "保存失败，预览仍保留，可以重试。") }

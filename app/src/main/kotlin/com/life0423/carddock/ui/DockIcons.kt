@@ -43,6 +43,18 @@ internal object DockIcons {
             }
         }.build()
     }
+    val Conversation: ImageVector by lazy {
+        ImageVector.Builder("Conversation", 24.dp, 24.dp, 24f, 24f).apply {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f) {
+                moveTo(6f, 4f); lineTo(18f, 4f); quadTo(21f, 4f, 21f, 7f)
+                lineTo(21f, 15f); quadTo(21f, 18f, 18f, 18f); lineTo(10f, 18f)
+                lineTo(5f, 21f); lineTo(5f, 18f); quadTo(3f, 18f, 3f, 15f)
+                lineTo(3f, 7f); quadTo(3f, 4f, 6f, 4f); close()
+                moveTo(7f, 9f); lineTo(17f, 9f); moveTo(7f, 13f); lineTo(14f, 13f)
+            }
+        }.build()
+    }
+
     val Folder: ImageVector by lazy {
         ImageVector.Builder("FilesFolder", 24.dp, 24.dp, 24f, 24f).apply {
             path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f) {

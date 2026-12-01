@@ -66,6 +66,21 @@ class PrototypeController(
 
     val actions = PrototypeActions(
         openCreator = { if (!resetting && !cards.state.value.loading) creator.open(it) },
+        openCloudRule = { template, key, id, category ->
+            if (!resetting && !cards.state.value.loading) creator.openCloud(template, key, id, category)
+        },
+        saveCloudPage = { title, target, key, id, category ->
+            if (resetting || title.isBlank()) false else cards.update { current ->
+                val existing = current.firstOrNull { it.id == id }
+                if (existing == null) current + CardRecord(newId(), title.trim().take(40), page = target, cloud = key, category = category)
+                else current.map { if (it.id == existing.id) it.copy(title = title.trim().take(40), page = target, cloud = key, category = category) else it }
+            }
+        },
+        applyRule = creator::applyRule,
+        changeRuleFieldLabel = creator::changeRuleFieldLabel,
+        editRule = { id ->
+            if (!resetting) cards.find(id)?.let(creator::openEditor)
+        },
         closeCreator = creator::close,
         changePrompt = creator::changePrompt,
         changeTitle = creator::changeTitle,
@@ -76,6 +91,13 @@ class PrototypeController(
         },
         saveDraft = creator::save,
         refreshCard = { if (!resetting) runs.start(it) },
+        runWorkflowStep = step@{ id ->
+            if (resetting) return@step false
+            val previous = cards.find(id)?.run?.id
+            val work = runs.start(id) ?: return@step false
+            try { work.join() } finally { if (work.isActive) work.cancel() }
+            cards.find(id)?.run?.let { it.id != previous && it.phase == RunPhase.SUCCEEDED } == true
+        },
         cancelCard = runs::cancel,
         resumeCard = {
             if (!resetting) {
@@ -94,6 +116,14 @@ class PrototypeController(
         dismissNotice = { notice.value = null },
         createGroup = ::createGroup,
         renameGroup = ::renameGroup,
+        renameCard = { id, name -> scope.launch {
+            val title = name.trim()
+            if (title.length !in 1..40) {
+                notify("卡片名称需为 1～40 个字符")
+                return@launch
+            }
+            cards.update { current -> current.map { if (it.id == id) it.copy(title = title) else it } }
+        } },
         removeGroupMember = ::removeGroupMember,
         dissolveGroup = ::dissolveGroup,
         togglePin = { id -> scope.launch {
@@ -103,6 +133,21 @@ class PrototypeController(
                     if (card.id == id) card.copy(pinOrder = if (card.pinOrder == null) nextPin else null) else card
                 }
             }
+        } },
+        addAttachment = { id, attachment -> scope.launch {
+            cards.update { current -> current.map { card ->
+                if (card.id == id) card.copy(attachments = card.attachments.filterNot { it.uri == attachment.uri } + attachment) else card
+            } }
+        } },
+        removeAttachment = { id, uri -> scope.launch {
+            cards.update { current -> current.map { card ->
+                if (card.id == id) card.copy(attachments = card.attachments.filterNot { it.uri == uri }) else card
+            } }
+        } },
+        setCategory = { id, category -> scope.launch {
+            cards.update { current -> current.map { card ->
+                if (card.id == id) card.copy(category = category?.trim()?.takeIf { it.isNotEmpty() }) else card
+            } }
         } },
         setCover = { id, uri -> scope.launch {
             cards.update { current -> current.map { if (it.id == id) it.copy(coverUri = uri) else it } }

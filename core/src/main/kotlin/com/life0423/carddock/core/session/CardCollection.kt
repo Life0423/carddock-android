@@ -108,8 +108,13 @@ internal class CardCollection(
     }
 
     private suspend fun persist(space: SpaceRecords): Boolean {
-        val retained = space.cards.mapNotNull { it.coverUri }.toSet()
-        val removed = state.value.cards.mapNotNull { it.coverUri }.toSet() - retained
+        fun references(cards: List<CardRecord>) = buildSet {
+            cards.forEach { card ->
+                card.coverUri?.let(::add)
+                card.attachments.forEach { add(it.uri) }
+            }
+        }
+        val removed = references(state.value.cards) - references(space.cards)
         return try {
             currentCoroutineContext().ensureActive()
             // 成功路径里，取消不能把磁盘提交和内存发布拆开。失败后的对齐在下面，并且不能被取消跳过。
