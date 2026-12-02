@@ -1,7 +1,6 @@
 package com.life0423.carddock.platform.mika
 
 import android.content.Intent
-import android.content.ActivityNotFoundException
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
@@ -66,8 +65,8 @@ import com.life0423.carddock.ui.theme.CardDockTheme
 import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.core.model.PageRoute
 import com.life0423.carddock.platform.routes.PageRouteActivity
+import com.life0423.carddock.platform.routes.OpenSourceButton
 import com.life0423.carddock.platform.routes.PageRouteService
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
@@ -215,7 +214,7 @@ class LivePreviewActivity : ComponentActivity() {
                                 memory.target = entry
                             }
                             target = entry
-                        }, enabled = helper != null, modifier = Modifier.fillMaxWidth().testTag("preview_app_${entry.packageName}")) {
+                        }, modifier = Modifier.fillMaxWidth().testTag("preview_app_${entry.packageName}")) {
                             Text(entry.label, Modifier.fillMaxWidth())
                         }
                     }
@@ -301,7 +300,7 @@ class LivePreviewActivity : ComponentActivity() {
             if (paired) TextButton({
                 if (memory.running?.back() != true) message = "当前页面无法返回。"
             }, enabled = live) { Text("返回") }
-            TextButton({
+            if (live) TextButton({
                 val running = memory.running
                 if (running?.helper?.call { openOnMainDisplay(running.id) } == true) {
                     memory.end()
@@ -309,7 +308,11 @@ class LivePreviewActivity : ComponentActivity() {
                 } else {
                     message = "无法移交当前页面，仍留在预览。"
                 }
-            }, enabled = live) { Text("在原应用打开") }
+            }) { Text("在原应用打开") }
+            else if (helper == null || message != null) OpenSourceButton(target.packageName, route, target.url) {
+                memory.end()
+                onHandoff()
+            }
         }
         if (!paired || !live || route != null && memory.running?.arrived != true) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -366,22 +369,6 @@ class LivePreviewActivity : ComponentActivity() {
                     else TextButton(onRetry) { Text("重新打开目标") }
                 }
             }
-        }
-        if (!live && helper == null && (route != null || target.url != null)) {
-            TextButton({
-                val original = if (route != null) Intent(this@LivePreviewActivity, PageRouteActivity::class.java)
-                    .putExtra(PageRouteActivity.ROUTE, Json.encodeToString(route))
-                else Intent(Intent.ACTION_VIEW, Uri.parse(target.url))
-                    .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(target.packageName)
-                try {
-                    startActivity(original)
-                    onHandoff()
-                } catch (_: ActivityNotFoundException) {
-                    message = "设备无法打开保存的目标。"
-                } catch (_: SecurityException) {
-                    message = "系统限制了此目标的打开方式。"
-                }
-            }) { Text("在原应用重新打开已保存的目标") }
         }
         if (showConnectionHelp) AlertDialog(
             onDismissRequest = { showConnectionHelp = false },
@@ -468,8 +455,7 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
     Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
         val display = helper
         when {
-            Build.VERSION.SDK_INT < 34 -> Text("应用内操作需 Android 14+")
-            display == null -> Text("等待调试助手连接", style = MaterialTheme.typography.labelMedium)
+            Build.VERSION.SDK_INT < 34 || display == null -> OpenSourceButton(packageName, route)
             state.isAtLeast(Lifecycle.State.RESUMED) -> key(display, target) {
                 var attempt by remember { mutableIntStateOf(0) }
                 key(attempt) {
@@ -527,8 +513,9 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
                     }
                     if (message != null || !live) {
                         Surface(Modifier.align(if (live) Alignment.TopCenter else Alignment.Center)) {
-                            if (!live && message != null) TextButton({ memory.end(); attempt++ }) {
-                                Text("${message} · 重试", style = MaterialTheme.typography.labelSmall)
+                            if (!live && message != null) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                TextButton({ memory.end(); attempt++ }) { Text("${message} · 重试", style = MaterialTheme.typography.labelSmall) }
+                                OpenSourceButton(packageName, route) { memory.end() }
                             } else Text(message ?: "正在打开", Modifier.padding(4.dp), style = MaterialTheme.typography.labelSmall)
                         }
                     }

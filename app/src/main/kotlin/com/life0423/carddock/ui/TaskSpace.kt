@@ -26,7 +26,8 @@ private data class CardWorkflow(val id: String, val name: String, val steps: Lis
 @Composable
 internal fun TaskSpace(state: PrototypeState, actions: PrototypeActions, compare: Boolean, back: () -> Unit,
     openCard: (String) -> Unit, openGroup: (String) -> Unit) {
-    val prefs = LocalContext.current.getSharedPreferences("card-workflows-v1", Context.MODE_PRIVATE)
+    val context = LocalContext.current
+    val prefs = context.getSharedPreferences("card-workflows-v1", Context.MODE_PRIVATE)
     var flows by remember { mutableStateOf(Json.decodeFromString<List<CardWorkflow>>(prefs.getString("items", "[]") ?: "[]").map { flow ->
         // 旧版在第一步时省略默认值 0，只留下了执行或接管提示。
         when {
@@ -82,6 +83,7 @@ internal fun TaskSpace(state: PrototypeState, actions: PrototypeActions, compare
                         OutlinedButton({ openGroup(group.id) }) { Text("${group.name} · ${group.memberCardIds.size} 张卡") }
                     }
                 } else {
+                    if (PhoneTools.available) OutlinedButton({ PhoneTools.tasks(context) }) { Text("手机任务与回执") }
                     Button({ name = ""; steps = emptyList(); creating = true }, enabled = active == null) { Text("组合任务卡") }
                     flows.filter { visible == null || it.id in visible }.forEach { flow ->
                         HorizontalDivider()

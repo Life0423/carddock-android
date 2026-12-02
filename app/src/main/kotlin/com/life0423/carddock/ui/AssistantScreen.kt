@@ -183,7 +183,7 @@ internal fun AssistantScreen(
                                         candidates.forEachIndexed { index, card ->
                                             addJsonObject {
                                                 put("id", index + 1)
-                                                put("title", modelText(labels.getValue(card.id)).take(90))
+                                                put("title", if (card.phoneRoute) "手机路线卡" else modelText(labels.getValue(card.id)).take(90))
                                             }
                                         }
                                     }

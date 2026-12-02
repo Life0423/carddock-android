@@ -103,6 +103,10 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
                         actionLabel = "打开无障碍设置")
                     HorizontalDivider(Modifier.padding(start = 62.dp), color = DockColors.Outline.copy(alpha = .65f))
                     ModelSettingsScreen()
+                    if (PhoneTools.available) {
+                        HorizontalDivider(Modifier.padding(start = 62.dp), color = DockColors.Outline.copy(alpha = .65f))
+                        ProfileSettingRow(DockIcons.Layers, "手机助手", "连接与配对", "phone_settings", { PhoneTools.settings(context) })
+                    }
                     if (context.livePreviewAvailable()) {
                         HorizontalDivider(Modifier.padding(start = 62.dp), color = DockColors.Outline.copy(alpha = .65f))
                         ProfileSettingRow(DockIcons.AutoAwesomeMosaic, "应用内预览", null, "live_preview_experiment",
@@ -135,7 +139,7 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
         AlertDialog(
             onDismissRequest = { confirmReset = false },
             title = { Text("恢复初始演示内容？") },
-            text = { Text("这会清除你在本机添加的卡片，并停止当前运行。") },
+            text = { Text("将清除普通空间卡片并停止它们的运行。手机路线和回执会保留。") },
             confirmButton = {
                 TextButton(
                     onClick = { confirmReset = false; actions.resetDemo() },

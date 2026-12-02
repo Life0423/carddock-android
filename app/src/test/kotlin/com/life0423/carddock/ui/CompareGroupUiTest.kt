@@ -107,6 +107,22 @@ class CompareGroupUiTest {
     }
 
     @Test
+    fun categorySearchUsesCurrentCardMembership() {
+        val state = mutableStateOf(base.copy(cards = base.cards.map {
+            if (it.id == "delivery-card") it.copy(category = "续测资料分类") else it
+        }))
+        compose.setContent { CardDockApp(state.value, UiFixture.actions(mutableListOf())) }
+        compose.onNodeWithContentDescription("搜索卡片").performClick()
+        compose.onNodeWithTag("space_search").performTextInput("资料")
+        compose.onNodeWithTag("preview_delivery-card").assertIsDisplayed()
+        compose.onNodeWithTag("preview_express-card").assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = state.value.copy(cards = state.value.cards.map { it.copy(category = null) })
+        }
+        compose.onNodeWithText("没有匹配的卡片").assertIsDisplayed()
+    }
+
+    @Test
     fun memberSearchShowsOneGroupAndReturningPreservesFilters() {
         val events = mutableListOf<String>()
         compose.setContent { CardDockApp(base.copy(groups = listOf(group)), UiFixture.actions(events)) }

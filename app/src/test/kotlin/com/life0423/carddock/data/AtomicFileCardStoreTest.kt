@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
@@ -37,7 +38,7 @@ import org.robolectric.annotation.Config
  * 两把锁互不相让，读回校验会偶发失败。入口冒烟仍用真实 Application。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(application = Application::class)
 class AtomicFileCardStoreTest {
     private lateinit var context: Context
     private lateinit var baseFile: File
@@ -73,7 +74,7 @@ class AtomicFileCardStoreTest {
         store.save(emptyList())
 
         assertEquals(emptyList<CardRecord>(), newStore().load())
-        assertEquals("4", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
+        assertEquals("5", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
     }
 
     @Test
@@ -142,7 +143,7 @@ class AtomicFileCardStoreTest {
         newStore().saveSpace(space)
         File(baseFile.path + ".new").writeText("{ incomplete group replacement")
         assertEquals(space, newStore().loadSpace())
-        assertEquals("4", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
+        assertEquals("5", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
     }
 
     @Test
@@ -194,6 +195,109 @@ class AtomicFileCardStoreTest {
         val card = CardRecord("native", "我的显示设置", page = PageTarget(null, 123, route))
         newStore().saveSpace(SpaceRecords(listOf(card)))
         assertEquals(card, newStore().loadSpace()?.cards?.single())
+    }
+
+    @Test
+    fun devVersionOneKeepsPrivateFieldsAndOnlyRunsSupportedRules() = runBlocking {
+        val rule = Json.encodeToString(exampleCard().rule)
+        val file = """{"version":1,"cards":[
+            {"id":"old-demo","title":"原快递","kind":"EXPRESS","rule":$rule,"favorite":true,
+             "display":[{"key":"status","label":"我的字段"}],"theme":"PARCEL"},
+            {"id":"old-query","title":"旧查询","kind":"QUERY",
+             "rule":{"id":"count","sourceId":"com.example.source","targetKey":"learned",
+                     "steps":[{"type":"assertTarget","expectedKey":"learned"},
+                              {"type":"readField","sourceField":"quantity","outputKey":"count","label":"件数"}],
+                     "countRoute":{"page":null,"subject":"Unread",
+                         "label":{"role":"TextView","parentRole":"ViewGroup"},
+                         "quantity":{"role":"TextView","parentRole":"ViewGroup"}}},
+             "localTarget":{"orderNumber":"unit-test-order"},
+             "snapshot":{"fields":[{"key":"count","label":"件数","value":"3"}],"fetchedAt":123,
+                         "sourceLabel":"本机核验","evidenceDigest":"fixture-only"}}
+        ]}"""
+        baseFile.writeText(file)
+        val original = Json.parseToJsonElement(file).jsonObject.getValue("cards").jsonArray
+        val store = newStore()
+        val loaded = store.loadSpace()!!
+        val (demo, archived) = loaded.cards
+        assertEquals(file, baseFile.readText())
+        assertEquals(exampleCard().rule, demo.rule)
+        assertEquals("old-query", archived.id)
+        assertNull(archived.rule)
+        assertEquals("3", archived.snapshot!!.fields.single().value)
+        assertEquals(123L, archived.snapshot!!.fetchedAt)
+        val edited = loaded.copy(cards = listOf(demo.copy(title = "新名称"), archived))
+        store.saveSpace(edited)
+        assertEquals(edited, newStore().loadSpace())
+        val saved = Json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("cards").jsonArray
+        assertEquals(original, saved.map { it.jsonObject.getValue("legacyDev") })
+    }
+
+    @Test
+    fun mainVersionThreeKeepsPageTargetsAndPinsOnNextWrite() = runBlocking {
+        val page = CardRecord("page", "旧页面", page = PageTarget("https://example.com", 42), pinOrder = 1)
+        baseFile.writeText("""{"version":3,"cards":${Json.encodeToString(listOf(page))}}""")
+        val loaded = newStore().loadSpace()!!
+        assertEquals(SpaceRecords(listOf(page)), loaded)
+        newStore().saveSpace(loaded)
+        assertEquals(loaded, newStore().loadSpace())
+    }
+
+    @Test
+    fun mainVersionFourRetainsPrivateAndCloudReferences() = runBlocking {
+        val raw = """{"version":4,"cards":[{"id":"cloud-ref","title":"资料","category":"文件",
+            "page":{"url":"https://example.com/books","verifiedAt":321},"originalPrompt":"打开书架",
+            "cloud":{"scope":"s","id":"remote-ref"},"coverUri":"content://photos/item",
+            "attachments":[{"uri":"content://docs/item","name":"附件","mime":"text/plain","addedAt":234}]
+        }]}"""
+        baseFile.writeText(raw)
+        val store = newStore()
+        val space = store.loadSpace()!!
+        val saved = space.cards.single()
+        assertEquals("cloud-ref", saved.id)
+        assertEquals("remote-ref", saved.cloud!!.id)
+        assertEquals("content://docs/item", saved.attachments.single().uri)
+        assertEquals("content://photos/item", saved.coverUri)
+        assertEquals("文件", saved.category)
+        assertEquals("打开书架", saved.originalPrompt)
+        store.saveSpace(space)
+        assertEquals(space, newStore().loadSpace())
+    }
+
+    @Test
+    fun personalTemplateArchiveShowsBothRevisionsAndOnlyOffersSupportedTrials() {
+        val template = TemplateCatalog.templates.first()
+        val rule = Json.encodeToString(template.rule)
+        val file = File(context.filesDir, "personal-templates-v1.json")
+        val raw = """[{"id":"mine","published":{"id":"mine","title":"我的模板","description":"已验证",
+            "rule":$rule,"revision":3}, "edit":{"title":"取件草稿","description":"旧用途","prompt":"本机原始需求",
+            "candidate":{"title":"去取件","description":"需要绑定","rule":$rule,"opensPickupList":true}}}]"""
+        file.writeText(raw)
+        val (published, draft) = readLegacyTemplates(context.filesDir, TemplateCatalog.templates)
+        assertEquals("已发布 · 第 3 版", published.version)
+        assertEquals(template.rule, published.runnable!!.rule)
+        assertEquals("我的模板", published.runnable!!.title)
+        assertEquals("本机原始需求", draft.prompt)
+        assertNull(draft.runnable)
+        assertEquals(raw, file.readText())
+    }
+
+    @Test
+    fun enhancedCatalogRestoresArchivedRuleAfterBasicVersionSavedIt() = runBlocking {
+        val template = TemplateCatalog.templates.first()
+        val extended = template.copy(rule = template.rule.copy(sourceId = "phone-only"))
+        val rule = Json.encodeToString(extended.rule)
+        baseFile.writeText("""{"version":1,"cards":[{"id":"keep-id","title":"旧记录","kind":"QUERY",
+            "favorite":true,"rule":$rule}]}""")
+        val basic = newStore().loadSpace()!!
+        val archived = basic.cards.single()
+        assertNull(archived.rule)
+        newStore().saveSpace(basic.copy(cards = listOf(archived.copy(title = "保留改名", pinOrder = 1))))
+        val enhanced = AtomicFileCardStore(context, json, listOf(extended)).loadSpace()!!.cards.single()
+        assertEquals("keep-id", enhanced.id)
+        assertEquals("保留改名", enhanced.title)
+        assertEquals(1, enhanced.pinOrder)
+        assertEquals(extended.rule, enhanced.rule)
+        assertEquals(archived.legacyDev, enhanced.legacyDev)
     }
 
     private fun newStore() = AtomicFileCardStore(context, json)

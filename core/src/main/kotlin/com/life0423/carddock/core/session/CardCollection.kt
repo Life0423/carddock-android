@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 
 internal data class CardCollectionState(
     val loading: Boolean = true,
+    val readable: Boolean = true,
     val cards: List<CardRecord> = emptyList(),
     val groups: List<CompareGroup> = emptyList(),
 )
@@ -36,7 +37,6 @@ internal class CardCollection(
     private val lock = Mutex()
     private val mutableState = MutableStateFlow(CardCollectionState())
     val state = mutableState.asStateFlow()
-    private var readable = true
 
     /**
      * 启动时加载。load 返回 null 表示没有文件，用 [initialCards] 创建。
@@ -48,8 +48,7 @@ internal class CardCollection(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            readable = false
-            mutableState.value = CardCollectionState(loading = false)
+            mutableState.value = CardCollectionState(loading = false, readable = false)
             notify("本地演示数据无法读取，原文件未覆盖。可在“我的”中重置演示。")
             return@withLock
         }
@@ -90,7 +89,7 @@ internal class CardCollection(
 
     /** 卡片顺序和组关系共享既有提交锁，失败对齐也读取整个空间。 */
     suspend fun updateSpace(transform: (SpaceRecords) -> SpaceRecords): Boolean = lock.withLock {
-        if (!readable || state.value.loading) {
+        if (!state.value.readable || state.value.loading) {
             notify("本地数据尚不可写，请先完成加载或重置演示。")
             return@withLock false
         }
@@ -102,9 +101,7 @@ internal class CardCollection(
 
     /** 整表替换。成功时恢复为可写；读失败后只有这条路径能重新允许 update。 */
     suspend fun replace(cards: List<CardRecord>): Boolean = lock.withLock {
-        val saved = persist(SpaceRecords(cards))
-        if (saved) readable = true
-        saved
+        persist(SpaceRecords(cards))
     }
 
     private suspend fun persist(space: SpaceRecords): Boolean {
@@ -143,7 +140,7 @@ internal class CardCollection(
             // 取消不是读失败，不能在这里当成未提交。外层会在不可取消的协调之后再传播取消。
             throw cancelled
         } catch (_: Exception) {
-            readable = false
+            mutableState.value = mutableState.value.copy(readable = false)
             notify("保存结果无法确认，已暂停写入，避免覆盖磁盘上的卡片。")
             return false
         }
@@ -174,6 +171,7 @@ internal class CardCollection(
     }
 
     private fun interruptStaleBusy(card: CardRecord): CardRecord {
+        if (card.phoneRoute) return card // 运行仍由独立手机服务持有，只有它的回执能判定终态。
         val run = card.run ?: return card
         if (run.phase !in setOf(RunPhase.QUEUED, RunPhase.RUNNING, RunPhase.NEEDS_USER)) return card
         return card.copy(run = run.copy(

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:tools="http://schemas.android.com/tools" xmlns:android="http://schemas.android.com/apk/res/android">
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -11,7 +11,7 @@
             <data android:scheme="https" />
         </intent>
     </queries>
-    <application android:networkSecurityConfig="@xml/square_debug_network">
+    <application tools:replace="android:networkSecurityConfig" android:networkSecurityConfig="@xml/square_debug_network">
         <activity android:name=".platform.mika.LivePreviewActivity" android:exported="false" />
         <provider
             android:name=".platform.mika.LivePreviewHandoff"

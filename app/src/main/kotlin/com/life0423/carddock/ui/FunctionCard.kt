@@ -51,7 +51,7 @@ internal fun CardRecord.resultSource(): String = snapshot?.sourceLabel ?: when (
     FANQIE_PACKAGE -> "番茄免费小说"
     CAINIAO_PACKAGE -> "菜鸟"
     MEITUAN_PACKAGE, LUNCH_SOURCE -> "美团"
-    null -> page?.route?.appName ?: page?.url?.let { Uri.parse(it).host }.orEmpty()
+    null -> if (phoneRoute) "手机路线" else page?.route?.appName ?: page?.url?.let { Uri.parse(it).host }.orEmpty()
     else -> if (source.startsWith("demo.")) "模拟设备 · 演示数据" else source
 }
 
@@ -96,6 +96,7 @@ internal fun FunctionCard(
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
                             text = { Text("移除卡片") },
+                            enabled = !card.phoneRoute || PhoneTools.available,
                             onClick = { menuOpen = false; confirmDelete = true },
                             modifier = Modifier.testTag("remove_${card.id}"),
                         )
@@ -124,7 +125,10 @@ internal fun FunctionCard(
             if (phase.isBusy()) {
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = DockColors.Mint, trackColor = DockColors.Raised)
             }
-            CardActions(card.id, phase, onRefresh, onCancel, onResume)
+            val canRun = card.rule != null || card.phoneRoute && PhoneTools.available
+            if (canRun) CardActions(card.id, phase, onRefresh, onCancel, onResume)
+            else Text(if (card.phoneRoute) "手机路线快照 · 在增强版中刷新" else "旧版卡片 · 仅查看已有结果",
+                color = DockColors.Muted, style = MaterialTheme.typography.bodySmall)
             val sourceId = card.rule?.sourceId
             if (phase == RunPhase.NEEDS_USER && sourceId in setOf(CAINIAO_PACKAGE, MEITUAN_PACKAGE, LUNCH_SOURCE, FANQIE_PACKAGE) &&
                 CardDockAccessibilityService.instance == null) {
@@ -145,7 +149,11 @@ internal fun FunctionCard(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("移除这张卡片？") },
-            text = { Text("“${card.title}”将从空间移除，之后可以从模板重新添加。") },
+            text = { Text(when {
+                card.phoneRoute -> "将停止这张手机卡正在运行的查询，并从手机路线和空间中移除它。"
+                card.legacyDev != null -> "这会移除这张旧版卡片、原规则和本机结果。"
+                else -> "“${card.title}”将从空间移除，之后可以从模板重新添加。"
+            }) },
             confirmButton = {
                 TextButton(
                     onClick = { confirmDelete = false; onDelete() },

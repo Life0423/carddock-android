@@ -111,6 +111,9 @@ internal fun TemplatesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!files) {
+                if (PhoneTools.available) item(span = { GridItemSpan(maxLineSpan) }) { PhoneTools.Library() }
+                item(span = { GridItemSpan(maxLineSpan) }) { MarketEntry(cards, onUseTemplate) }
+                item(span = { GridItemSpan(maxLineSpan) }) { LegacyPersonalTemplates(templates, onUseTemplate) }
                 if (square != null) item(span = { GridItemSpan(maxLineSpan) }) {
                     Surface(onClick = { showSquare = true }, modifier = Modifier.fillMaxWidth().testTag("open_market"),
                         shape = RoundedCornerShape(16.dp), color = DockColors.Raised) {

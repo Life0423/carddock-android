@@ -41,6 +41,7 @@ data class PrototypeState(
     val draft: CreationDraft? = null,
     val scenario: DemoScenario = DemoScenario.NORMAL,
     val notice: String? = null,
+    val cardsReadable: Boolean = true,
 )
 
 /**

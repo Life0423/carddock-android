@@ -1,6 +1,7 @@
 package com.life0423.carddock.platform
 
 import android.view.accessibility.AccessibilityNodeInfo
+import android.os.Build
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.model.TemplateKind
 import com.life0423.carddock.core.port.DeviceResponse
@@ -76,9 +77,36 @@ private val officialPhoto = Regex("""https://(?:[a-zA-Z0-9-]+\.)*(?:meituan\.net
 
 internal fun isLunchPhoto(url: String): Boolean = officialPhoto.matches(url)
 
+private val monthlySales = Regex("""月售\s*\d+\+?""")
+private val addPortions = Regex("""增加，已添加\d+份""")
+private val priceInteger = Regex("""\d+""")
+private val priceFraction = Regex("""\.\d{1,2}""")
+
+/** 无资源 ID 的菜单把标题、月售和购买栏放在同一商品信息节点下。各分支缺失时跳过该菜。 */
+private fun splitPriceDish(row: LunchNode): LunchDish? {
+    if (row.children.size < 3) return null
+    fun LunchNode.labels() = subtree().map { it.text }.filter(String::isNotBlank)
+    val branches = row.children.filter { it.labels().any() }
+    if (branches.getOrNull(1)?.labels()?.firstOrNull()?.matches(monthlySales) != true) return null
+    val name = branches.first().labels().singleOrNull() ?: return null
+    // Android 对非重要容器的折叠会把增加控件并入价格栏，仍要求它与现价同属一个分支。
+    val purchase = branches.drop(2).singleOrNull { it.labels().any(addPortions::matches) } ?: return null
+    val labels = row.labels()
+    if (labels.any { it in setOf("起", "已售罄", "售罄", "已售完") }) return null
+    // ¥、整数、小数是直接相邻的三个节点。划线原价与立省金额均是独立文字。
+    val amount = purchase.subtree().mapNotNull { node ->
+        val parts = node.children
+        if (parts.size >= 3 && parts[0].text in setOf("¥", "￥") &&
+            priceInteger.matches(parts[1].text) && priceFraction.matches(parts[2].text))
+            (parts[1].text + parts[2].text).toBigDecimal() else null
+    }.singleOrNull() ?: return null
+    return LunchDish(name, amount, "", null, null, emptyList(), null)
+}
+
 internal fun visibleLunchDishes(root: LunchNode): List<LunchDish> {
     val all = root.subtree().toList()
     val rows = all.filter { it.id in dishRows }
+    if (rows.isEmpty()) return all.mapNotNull(::splitPriceDish).distinct()
     // 单店菜单共享页头的距离；多个店名时只能使用商品行内自己的绑定。
     val shops = all.filter { it.id == "poi_name" }.map { it.text }.filter(String::isNotBlank).distinct()
     val shop = shops.singleOrNull()
@@ -120,7 +148,8 @@ private fun reviewSummary(dish: LunchDish): String {
 internal fun lunchSnapshot(prefs: LunchPreferences, dishes: List<LunchDish>): DeviceResponse {
     val underBudget = dishes.filter { it.price <= prefs.budget.toBigDecimal() }
     val matching = underBudget.filter { dish -> prefs.taste.isEmpty() || prefs.taste in dish.name || prefs.taste in dish.taste }
-    if (matching.isEmpty()) return DeviceResponse.Failed("当前可见菜单没有同时标明这次预算和口味的餐品。")
+    if (underBudget.isEmpty()) return DeviceResponse.Failed("当前可见菜单没有 ¥${prefs.budget} 以内的餐品。")
+    if (matching.isEmpty()) return DeviceResponse.Failed("预算内的可见餐品没有标明「${prefs.taste}」口味。")
     val ranked = if (prefs.nearby) matching.sortedWith(compareBy<LunchDish> { it.meters == null }.thenBy { it.meters }.thenBy { it.price })
         else matching.sortedBy { it.price }
     val chosen = ranked.take(3)
@@ -146,6 +175,8 @@ internal suspend fun inspectLunch(target: String): DeviceResponse {
         var result: DeviceResponse? = null
         while (result == null) {
             val service = CardDockAccessibilityService.instance ?: return@withTimeoutOrNull DeviceResponse.NeedsUser("请启用页面读取后重试，再切到美团外卖菜单。")
+            // 同一 Activity 内切换商家菜单或分类后，原窗口可能仍有上一次采样的节点缓存。
+            if (Build.VERSION.SDK_INT >= 33) service.clearCache()
             val root = service.rootInActiveWindow
             if (root != null) {
                 var login = false

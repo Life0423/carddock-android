@@ -97,7 +97,7 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
             dismissButton = { TextButton({ confirmRemoval = false }) { Text("保留") } },
         )
     }
-    if (rule != null) FunctionCard(card, { actions.refreshCard(card.id) }, { actions.cancelCard(card.id) },
+    if (page == null) FunctionCard(card, { actions.refreshCard(card.id) }, { actions.cancelCard(card.id) },
         { actions.resumeCard(card.id) }, { actions.deleteCard(card.id) })
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         TextButton({ settings = !settings }, Modifier.testTag("card_materials")) {
@@ -111,6 +111,11 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
         CardCoverSettings(card) { actions.setCover(card.id, it) }
         CardCategorySetting(card, actions)
         CardAttachments(card, actions)
+    }
+    MarketCardHistory(card)
+    if (card.phoneRoute && PhoneTools.available) {
+        val context = LocalContext.current
+        OutlinedButton({ com.life0423.carddock.openPhoneCardReceipt(context, card.id) }) { Text("查看路线回执与参数") }
     }
     if (rule == null) return
     Surface(shape = RoundedCornerShape(16.dp), color = DockColors.Surface, border = BorderStroke(1.dp, DockColors.Outline)) {

@@ -8,6 +8,9 @@ import com.life0423.carddock.ai.TemplateRuleCompiler
 import com.life0423.carddock.ai.requestWorkspaceModel
 import com.life0423.carddock.core.engine.RuleEngine
 import com.life0423.carddock.core.session.PrototypeController
+import com.life0423.carddock.phone.business.phoneBusinessTemplates
+import com.life0423.carddock.phone.business.phoneBusinessSources
+import com.life0423.carddock.phone.business.inspectPhoneBusiness
 import com.life0423.carddock.data.AtomicFileCardStore
 import com.life0423.carddock.demo.DemoDeviceGateway
 import com.life0423.carddock.demo.TemplateCatalog
@@ -32,6 +35,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import com.life0423.carddock.platform.isMarketWatch
+import java.io.IOException
 import java.io.File
 
 /**
@@ -48,7 +55,7 @@ class AppContainer(context: Context) {
     private val device = DemoDeviceGateway()
     private val nativeDevice = CainiaoDeviceGateway()
     private val meituanDevice = MeituanDeviceGateway(appContext)
-    private val templates = TemplateCatalog.templates + listOf(cainiaoEmptyTemplate, cainiaoSummaryTemplate, lunchTemplate(defaultLunch), fanqieShelf)
+    private val templates = TemplateCatalog.templates + listOf(cainiaoEmptyTemplate, cainiaoSummaryTemplate, lunchTemplate(defaultLunch), fanqieShelf, displayRankTemplate) + phoneBusinessTemplates
     private val routedDevice = object : DeviceGateway {
         override suspend fun inspect(sourceId: String, targetKey: String): DeviceResponse =
             when (sourceId) {
@@ -58,15 +65,23 @@ class AppContainer(context: Context) {
                 MEITUAN_PACKAGE -> meituanDevice.inspect(sourceId, targetKey)
                 PAGE_FIELD_SOURCE -> PageRouteService.instance?.readField(Json.decodeFromString<PageFieldTarget>(targetKey), targetKey)
                     ?: DeviceResponse.NeedsUser("请在「我的」启用卡坞页面导航，再读取所选字段。")
+                com.life0423.carddock.platform.APPLE_STORE -> try {
+                    com.life0423.carddock.platform.loadDisplayCatalog().snapshot(targetKey)
+                } catch (_: IOException) {
+                    DeviceResponse.NeedsUser("官网价格暂未核验，请检查连接后重试。")
+                }
+                in phoneBusinessSources -> inspectPhoneBusiness(appContext, sourceId, targetKey)
                 else -> device.inspect(sourceId, targetKey)
             }
     }
 
+    internal val marketWatch by lazy { com.life0423.carddock.platform.MarketWatch(appContext) }
     internal val square = com.life0423.carddock.data.SquareClient(appContext)
 
     val controller = PrototypeController(
         // applicationContext：文件跟进程走，不跟某个 Activity。
-        store = AtomicFileCardStore(appContext, json),
+        store = AtomicFileCardStore(appContext, json, templates),
+        phoneCards = phoneCardSource(appContext),
         compiler = TemplateRuleCompiler(templates) { instructions, demand ->
             requestWorkspaceModel(appContext, instructions, demand)
         },
@@ -78,7 +93,14 @@ class AppContainer(context: Context) {
     )
 
     // 不阻塞构造。读成功才发布磁盘或种子；读失败则结束 loading，集合为空且不可写。
-    init { applicationScope.launch { controller.initialize() } }
+    init {
+        applicationScope.launch { controller.initialize() }
+        applicationScope.launch {
+            controller.state.map { state ->
+                if (state.loading || !state.cardsReadable) null else state.cards.filter { it.isMarketWatch() }
+            }.distinctUntilChanged().collect { watched -> if (watched != null) marketWatch.sync(watched) }
+        }
+    }
 
     /** 只清理由预览生成的私有文件，用户选择的文档只释放本应用的长期读取授权。 */
     private suspend fun releaseCover(value: String) = withContext<Unit>(Dispatchers.IO) {

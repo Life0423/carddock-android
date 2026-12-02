@@ -2,10 +2,11 @@ package com.life0423.carddock.core.model
 
 import com.life0423.carddock.core.rule.RuleSpec
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 /** 三种内置演示。编译器按这个分流，不是用户可扩展的分类。 */
 @Serializable
-enum class TemplateKind { EXPRESS, DELIVERY, TRAVEL, READING, PAGE }
+enum class TemplateKind { EXPRESS, DELIVERY, TRAVEL, READING, PAGE, SHOPPING }
 
 /** 规则读出的一项。key 是 outputKey，label 给界面。引擎写入时会去掉 value 的首尾空白。 */
 @Serializable
@@ -77,6 +78,10 @@ data class CardRecord(
     val attachments: List<CardAttachment> = emptyList(),
     val category: String? = null,
     val cloud: CloudCardKey? = null,
+    /** dev v1 原始记录只留本机；没有可移植规则时，这张卡仍可查看旧快照。 */
+    val legacyDev: JsonObject? = null,
+    /** id 同时是手机端保存的路线卡 UUID；规则和原始回执仍由手机服务持有。 */
+    val phoneRoute: Boolean = false,
 )
 
 @Serializable
@@ -95,10 +100,12 @@ data class PageRoute(
     val targetLabel: String,
     val windowTitle: String? = null,
     val secondLabel: String? = null,
+    val targetIsHeading: Boolean = false,
 ) {
     /** 子页和入口常有同名文字；核对录制时一起确认的窗口标题或第二项页面标识。 */
     fun matches(title: String?, labels: Set<String>, headings: Set<String> = emptySet()): Boolean =
-        targetLabel in labels && (windowTitle == null || windowTitle == title || title == appName && windowTitle in headings) &&
+        targetLabel in (if (targetIsHeading) headings else labels) &&
+            (windowTitle == null || windowTitle == title || title == appName && windowTitle in headings) &&
             (secondLabel == null || secondLabel in labels)
 }
 

@@ -17,6 +17,10 @@ internal class RouteWindow(
     val fields: Map<String, String>,
     val openingAdSkip: AccessibilityNodeInfo?,
 ) {
+    /** 常驻底栏也可能显示目标名；成为新页面的标题后才可用它辨认目标。 */
+    fun targetChoices(seenLabels: Set<String>, seenHeadings: Set<String>): Set<String> =
+        (headings - seenHeadings) + (labels - seenLabels)
+
     fun perform(step: PageNavigationStep): Boolean = (step.windowTitle == null || title == step.windowTitle) && when (step.scrollForward) {
         null -> actions[step.label]?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         true -> scrolls[step.copy(windowTitle = null)]?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
@@ -24,6 +28,8 @@ internal class RouteWindow(
     } == true
 
     companion object {
+        private val titleIds = setOf("action_bar_title", "toolbar_title", "collapsing_toolbar",
+            "originui_vtoolbar_normal_title_rom14_0")
         private val skipLabel = Regex("""(?:跳过广告|跳过|Skip ad|Skip)(?:\s*[（(]?\s*\d{1,2}\s*[s秒]?\s*[）)]?)?""", RegexOption.IGNORE_CASE)
 
         internal fun isAdSkip(label: String, viewId: String): Boolean = skipLabel.matches(label) &&
@@ -79,7 +85,7 @@ internal class RouteWindow(
                     labels += label
                     // 部分应用在虚拟屏上只报告应用名，但仍提供真实的当前页工具栏标题。
                     if ((Build.VERSION.SDK_INT >= 28 && node.isHeading) ||
-                        node.viewIdResourceName?.substringAfterLast('/') in setOf("action_bar_title", "toolbar_title", "collapsing_toolbar")) {
+                        id?.substringAfterLast('/') in titleIds) {
                         headings += label
                     }
                     if (listNode != null) {

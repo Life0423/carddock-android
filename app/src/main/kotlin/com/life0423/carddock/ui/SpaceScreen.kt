@@ -64,6 +64,7 @@ internal fun SpaceScreen(
     onOpenCard: (String) -> Unit,
     onOpenGroup: (String) -> Unit,
 ) {
+    val phoneContext = androidx.compose.ui.platform.LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
@@ -102,6 +103,7 @@ internal fun SpaceScreen(
                         creating = false
                         actions.openCreator(null)
                     }, modifier = Modifier.testTag("create_card"))
+                    if (PhoneTools.available) DropdownMenuItem({ Text("在手机中试查") }, { creating = false; PhoneTools.trial(phoneContext) })
                     DropdownMenuItem(text = { Text("保存页面") }, onClick = {
                         creating = false
                         onCreatePage()
@@ -119,7 +121,7 @@ internal fun SpaceScreen(
             BackHandler { query = ""; searchOpen = false }
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth()
                 .padding(horizontal = 20.dp).focusRequester(focus).testTag("space_search"),
-                label = { Text("搜索卡片、组或结果") }, singleLine = true,
+                label = { Text("搜索卡片、分类、组或结果") }, singleLine = true,
                 shape = RoundedCornerShape(16.dp))
             LaunchedEffect(Unit) { focus.requestFocus() }
         }
@@ -127,15 +129,16 @@ internal fun SpaceScreen(
             assignments = state.cards.mapNotNull { card -> card.category?.let { card.id to it } }.toMap(),
             onAssign = actions.setCategory) { visibleIds ->
             val inCategory = state.cards.filter { visibleIds == null || it.id in visibleIds }
+            val term = query.trim()
             val matchingCards = inCategory.filter { card ->
-                card.title.contains(query.trim(), ignoreCase = true) ||
-                    card.snapshot?.fields.orEmpty().any { it.value.contains(query.trim(), ignoreCase = true) }
+                card.title.contains(term, ignoreCase = true) || card.category?.contains(term, ignoreCase = true) == true ||
+                    card.snapshot?.fields.orEmpty().any { it.value.contains(term, ignoreCase = true) }
             }
             val matchingIds = matchingCards.map { it.id }.toSet()
             val pinned = matchingCards.filter { it.pinOrder != null }.sortedBy { it.pinOrder }
             val singles = matchingCards.filter { it.id !in groupedIds && it.pinOrder == null }
             val groups = state.groups.filter { group ->
-                (group.name.contains(query.trim(), ignoreCase = true) && group.memberCardIds.any { byId[it] in inCategory }) ||
+                (group.name.contains(term, ignoreCase = true) && group.memberCardIds.any { byId[it] in inCategory }) ||
                     group.memberCardIds.any { it in matchingIds }
             }
             LazyVerticalGrid(
@@ -281,7 +284,8 @@ private fun SpaceCard(card: CardRecord, expanded: Boolean,
                 val timestamp = card.snapshot?.fetchedAt?.let {
                     if (pendingResult && card.snapshot != null) "上次成功 ${formatShortTimestamp(it)}" else formatShortTimestamp(it)
                 }
-                val metadata = listOfNotNull(source.takeIf { it.isNotBlank() }, timestamp).joinToString(" · ")
+                val archived = "旧版仅查看".takeIf { card.legacyDev != null && card.rule == null }
+                val metadata = listOfNotNull(archived, source.takeIf { it.isNotBlank() }, timestamp).joinToString(" · ")
                 if (metadata.isNotEmpty()) Text(metadata, fontSize = 13.sp, lineHeight = 18.sp, color = DockColors.Muted)
             }
         }
@@ -297,7 +301,7 @@ private fun CardFace(card: CardRecord, compact: Boolean = false) {
         TemplateKind.EXPRESS -> R.drawable.demo_parcels
         TemplateKind.DELIVERY -> R.drawable.demo_meal
         TemplateKind.TRAVEL -> R.drawable.demo_canal
-        TemplateKind.READING, TemplateKind.PAGE, null -> null
+        TemplateKind.READING, TemplateKind.SHOPPING, TemplateKind.PAGE, null -> null
     } else null
     if (cover != null) Image(cover, if (sourcePhoto != null) "首选餐品的美团图片" else "卡片封面", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     else if (demoPhoto != null) Image(painterResource(demoPhoto), "演示封面",

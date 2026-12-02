@@ -5,16 +5,28 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val phoneEnabled = providers.gradleProperty("carddockPhone").orNull == "true"
+
 android {
     namespace = "com.life0423.carddock"
-    compileSdk = 35
+    compileSdk = if (phoneEnabled) 36 else 35
 
     defaultConfig {
         applicationId = "com.life0423.carddock"
-        minSdk = 26
+        minSdk = if (phoneEnabled) 30 else 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.1-prototype"
+        versionCode = 39
+        versionName = "0.2.1-integrated"
+    }
+
+    val engine = if (phoneEnabled) "phone" else "basic"
+    sourceSets.getByName("main").java.srcDir("src/$engine/kotlin")
+    sourceSets.getByName("test").resources.srcDir("src/${engine}Test/resources")
+    if (phoneEnabled) {
+        sourceSets.getByName("test").java.srcDir("src/phoneTest/kotlin")
+        sourceSets.getByName("main").manifest.srcFile("src/phone/AndroidManifest.xml")
+        packaging { jniLibs { useLegacyPackaging = true } }
+        androidResources { noCompress += "xz" }
     }
 
     buildTypes {
@@ -25,7 +37,16 @@ android {
         release {
             isMinifyEnabled = false
         }
+        // 现场包采用正式版的界面和网络配置，沿用验收包签名及数据目录。
+        create("field") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".prototype"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
     }
+
+    sourceSets.getByName("field").java.srcDir("src/release/kotlin")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -48,6 +69,9 @@ kotlin {
 
 dependencies {
     implementation(project(":core"))
+    if (phoneEnabled) {
+        implementation("com.wangzan101.mika:embedded:0.1.38")
+    }
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

@@ -16,7 +16,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowAccessibilityService
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class, shadows = [CurrentWindowShadow::class])
+@Config(application = Application::class, shadows = [CurrentWindowShadow::class])
 class CardDockAccessibilityServiceTest {
     @Test fun feedbackInterruptionKeepsConnectionButUnbindClearsIt() {
         val controller = Robolectric.buildService(CardDockAccessibilityService::class.java).create()

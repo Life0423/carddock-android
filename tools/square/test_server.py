@@ -117,6 +117,14 @@ class DisplayContractTest(unittest.TestCase):
                         self.assertEqual("PRICE", entry["theme"])
                         self.assertNotIn("localId", entry)
                     self.assertNotIn("theme", request("/templates/" + public_id, theme=False))
+                    price_recipe = [dict(key="amount", output="amount", label="展示价", required=True)]
+                    public_price = dict(localId="phone-price", version=1, title="核价规则", description="",
+                                        capability="jd-price-100305104289", recipe=price_recipe)
+                    price_id = request("/templates", "owner", public_price)["id"]
+                    retrieved = request("/templates/" + price_id + "/download", body={})
+                    self.assertEqual(price_recipe, retrieved["recipe"])
+                    self.assertNotIn("result", retrieved)
+                    request("/templates/" + price_id + "/unpublish", "owner", {})
                     recipe = [dict(key="scope", output="shown", label="当前范围", required=False),
                               dict(key="books", output="titles", label="候选书名", required=True)]
                     custom = dict(localId="shelf", version=1, title="未读完结", description="可见书架",

@@ -60,6 +60,7 @@ class PageRouteActivity : ComponentActivity() {
                         if (!available) {
                             Text("请启用「卡坞 · 页面导航」，返回后选择来源。")
                             Button({ startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("打开无障碍设置") }
+                            if (route != null) OpenSourceButton(route.packageName, route)
                         } else if (route != null) {
                             Button({ launchSource(route.packageName, route.appName, route) }) { Text("打开并核对「${route.targetLabel}」") }
                         } else {

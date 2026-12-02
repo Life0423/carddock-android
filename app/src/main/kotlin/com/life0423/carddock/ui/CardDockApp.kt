@@ -38,6 +38,8 @@ fun CardDockApp(
     actions: PrototypeActions,
     sharedPage: com.life0423.carddock.SharedPage? = null,
     onShareConsumed: () -> Unit = {},
+    phoneDestination: String? = null,
+    consumeDestination: () -> Unit = {},
     openAccessibilitySettings: () -> Unit = {},
 ) {
     CardDockTheme {
@@ -53,6 +55,15 @@ fun CardDockApp(
         var pageDraftTitle by rememberSaveable { mutableStateOf("") }
         var orderCreator by rememberSaveable { mutableStateOf(false) }
         var beforeSave by rememberSaveable { mutableStateOf<List<String>?>(null) }
+        LaunchedEffect(phoneDestination) {
+            if (phoneDestination != null) {
+                cardId = null
+                groupId = null
+                tab = if (phoneDestination == com.life0423.carddock.MainActivity.SHOW_ROUTE_DRAFTS) DockTab.Templates else DockTab.Space
+                space = SpacePage.Cards
+                consumeDestination()
+            }
+        }
         val card = state.cards.firstOrNull { it.id == cardId }
         val group = state.groups.firstOrNull { it.id == groupId }
         val pageState = rememberSaveableStateHolder()

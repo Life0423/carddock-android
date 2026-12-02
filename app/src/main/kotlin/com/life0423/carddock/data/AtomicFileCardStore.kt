@@ -1,10 +1,11 @@
 package com.life0423.carddock.data
 
 import android.content.Context
-import androidx.core.util.AtomicFile
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.model.SpaceRecords
+import com.life0423.carddock.core.model.TemplateDefinition
+import com.life0423.carddock.demo.TemplateCatalog
 import com.life0423.carddock.core.port.CardStore
 import com.life0423.carddock.core.rule.RuleValidator
 import java.io.File
@@ -21,6 +22,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
 
 /**
  * 把卡片集合写到应用私有目录的 cards-v1.json。
@@ -29,8 +34,12 @@ import kotlinx.serialization.json.Json
  * 所以同一进程里按规范化路径共用一把锁，读和写都走它。
  * load 也要占这把锁：openRead 在正式文件还在时会删掉未完成的 .new。
  */
-class AtomicFileCardStore(context: Context, private val json: Json) : CardStore {
-    private val file = AtomicFile(File(context.applicationContext.filesDir, FILE_NAME))
+class AtomicFileCardStore(
+    context: Context,
+    private val json: Json,
+    private val catalog: List<TemplateDefinition> = TemplateCatalog.templates,
+) : CardStore {
+    private val file = CollectionFile(File(context.applicationContext.filesDir, FILE_NAME))
     private val lock = lockFor(file.baseFile)
 
     /**
@@ -53,7 +62,19 @@ class AtomicFileCardStore(context: Context, private val json: Json) : CardStore 
             currentCoroutineContext().ensureActive()
             val stored = json.decodeFromString<StoredCards>(text)
             if (stored.version !in 1..STORAGE_VERSION) throw IOException("Unsupported card storage version: ${stored.version}")
-            val space = SpaceRecords(stored.cards, stored.groups)
+            val cards = stored.cards.map { raw ->
+                if (stored.version == 1) migrateVersionOne(json, raw, catalog)
+                else {
+                    val card = json.decodeFromJsonElement<CardRecord>(raw)
+                    val archived = card.legacyDev
+                    if (card.rule != null || archived == null) card else {
+                        // 基础版已保存过的归档，在增强版首次具备该来源时恢复执行入口，保留改名和组织关系。
+                        val restored = migrateVersionOne(json, archived, catalog)
+                        card.copy(rule = restored.rule, kind = restored.kind)
+                    }
+                }
+            }
+            val space = SpaceRecords(cards, stored.groups)
             validate(space)
             space
         }
@@ -70,7 +91,8 @@ class AtomicFileCardStore(context: Context, private val json: Json) : CardStore 
         lock.withLock {
             currentCoroutineContext().ensureActive()
             validate(space)
-            val bytes = json.encodeToString(StoredCards(STORAGE_VERSION, space.cards, space.groups)).toByteArray(Charsets.UTF_8)
+            val records = space.cards.map { json.encodeToJsonElement(it).jsonObject }
+            val bytes = json.encodeToString(StoredCards(STORAGE_VERSION, records, space.groups)).toByteArray(Charsets.UTF_8)
             currentCoroutineContext().ensureActive()
             val output = file.startWrite()
             try {
@@ -112,7 +134,9 @@ class AtomicFileCardStore(context: Context, private val json: Json) : CardStore 
                 throw IOException("Invalid or duplicate card identity")
             }
             val rule = card.rule
-            if (rule == null && card.page == null || rule != null && (card.page != null || card.kind == null)) {
+            if ((rule == null && card.page == null && card.legacyDev == null && !card.phoneRoute) ||
+                (rule != null && (card.page != null || card.kind == null)) ||
+                (card.phoneRoute && (rule != null || card.page != null))) {
                 throw IOException("Invalid card target")
             }
             card.page?.let { target ->
@@ -133,13 +157,13 @@ class AtomicFileCardStore(context: Context, private val json: Json) : CardStore 
     @Serializable
     private data class StoredCards(
         val version: Int,
-        val cards: List<CardRecord>,
+        val cards: List<JsonObject>,
         val groups: List<CompareGroup> = emptyList(),
     )
 
     private companion object {
         const val FILE_NAME = "cards-v1.json"
-        const val STORAGE_VERSION = 4
+        const val STORAGE_VERSION = 5
         private val locks = ConcurrentHashMap<String, Mutex>()
 
         /**

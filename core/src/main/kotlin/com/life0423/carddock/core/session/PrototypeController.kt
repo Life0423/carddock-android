@@ -6,12 +6,16 @@ import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateDefinition
+import com.life0423.carddock.core.port.PhoneCardSource
+import com.life0423.carddock.core.port.PhoneCardAction
 import com.life0423.carddock.core.port.CardStore
 import com.life0423.carddock.core.port.RuleCompiler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -36,6 +40,7 @@ class PrototypeController(
     now: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     releaseCover: suspend (String) -> Unit = {},
+    private val phoneCards: PhoneCardSource? = null,
 ) {
     private val notice = MutableStateFlow<String?>(null)
     private val scenario = MutableStateFlow(DemoScenario.NORMAL)
@@ -59,7 +64,7 @@ class PrototypeController(
     val state: StateFlow<PrototypeState> = combine(cards.state, creator.draft, scenario, notice) {
             collection, draft, selectedScenario, message ->
         PrototypeState(
-            loading = collection.loading, cards = collection.cards, groups = collection.groups, templates = templates,
+            loading = collection.loading, cardsReadable = collection.readable, cards = collection.cards, groups = collection.groups, templates = templates,
             draft = draft, scenario = selectedScenario, notice = message,
         )
     }.stateIn(scope, SharingStarted.Eagerly, PrototypeState(templates = templates))
@@ -90,15 +95,11 @@ class PrototypeController(
             creator.trial()
         },
         saveDraft = creator::save,
-        refreshCard = { if (!resetting) runs.start(it) },
-        runWorkflowStep = step@{ id ->
-            if (resetting) return@step false
-            val previous = cards.find(id)?.run?.id
-            val work = runs.start(id) ?: return@step false
-            try { work.join() } finally { if (work.isActive) work.cancel() }
-            cards.find(id)?.run?.let { it.id != previous && it.phase == RunPhase.SUCCEEDED } == true
+        refreshCard = { id ->
+            if (!resetting && !dispatchPhone(id, PhoneCardAction.REFRESH)) runs.start(id)
         },
-        cancelCard = runs::cancel,
+        runWorkflowStep = { refreshStoredCard(it) },
+        cancelCard = { id -> if (!dispatchPhone(id, PhoneCardAction.CANCEL)) runs.cancel(id) },
         resumeCard = {
             if (!resetting) {
                 // 继续会把场景拨回正常再读。否则若仍停在接管、读取失败或错目标，这次刷新不会核验通过。
@@ -106,11 +107,13 @@ class PrototypeController(
                 runs.start(it)
             }
         },
-        deleteCard = { id -> scope.launch {
-            // 先取消并等到协程结束再移除。不等的话，这次读取仍占着与试运行共用的通道。
-            runs.cancelAndJoin(id)
-            if (cards.update { it.filterNot { card -> card.id == id } }) notify("卡片已移除")
-        } },
+        deleteCard = { id ->
+            if (!dispatchPhone(id, PhoneCardAction.DELETE)) scope.launch {
+                // 先取消并等到协程结束再移除。不等的话，这次读取仍占着与试运行共用的通道。
+                runs.cancelAndJoin(id)
+                if (cards.update { it.filterNot { card -> card.id == id } }) notify("卡片已移除")
+            }
+        },
         changeScenario = ::changeScenario,
         resetDemo = ::reset,
         dismissNotice = { notice.value = null },
@@ -155,6 +158,18 @@ class PrototypeController(
         savePage = ::savePage,
         trialPreparedTemplate = { creator.trial(it) },
     )
+
+    /** 等待本次刷新独立完成。系统核价用 onVerified 记录这一次确实写入的快照。 */
+    suspend fun refreshStoredCard(id: String, onVerified: (CardRecord) -> Unit = {}): Boolean {
+        if (resetting) return false
+        val previous = cards.find(id)?.run?.id
+        val work = runs.start(id) ?: return false
+        try { work.join() } finally { if (work.isActive) work.cancel() }
+        val card = cards.find(id) ?: return false
+        if (card.run?.phase != RunPhase.SUCCEEDED || card.run.id == previous) return false
+        onVerified(card)
+        return true
+    }
 
     /** 页面卡与任务卡共享空间提交；页面打开不经过任务引擎。 */
     private suspend fun savePage(title: String, target: PageTarget): Boolean {
@@ -235,6 +250,37 @@ class PrototypeController(
         if (initialized) return
         initialized = true
         cards.initialize(initialCards())
+        val source = phoneCards ?: return
+        scope.launch {
+            source.cards.catch { notify("手机路线回执暂时无法读取，已保留上次结果。") }.collect { receipts ->
+                val byId = receipts.associateBy { it.id }
+                cards.update { current ->
+                    val existing = current.mapTo(mutableSetOf()) { it.id }
+                    current.mapNotNull { card ->
+                        if (!card.phoneRoute) card else byId[card.id]?.let { receipt ->
+                            card.copy(snapshot = receipt.snapshot, run = receipt.run)
+                        }
+                    } + receipts.filterNot { it.id in existing }
+                }
+            }
+        }
+    }
+
+    /** 手机卡操作交给持有回执的服务，直到它确认删除才从空间撤下。 */
+    private fun dispatchPhone(id: String, action: PhoneCardAction): Boolean {
+        val card = cards.find(id)?.takeIf { it.phoneRoute } ?: return false
+        val source = phoneCards
+        if (source == null) notify("此卡需在含手机执行服务的版本中操作。")
+        else scope.launch {
+            try {
+                source.perform(id, action, card.run?.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                notify(error.localizedMessage ?: "手机路线服务暂时不可用。")
+            }
+        }
+        return true
     }
 
     /** 前两张模板作为种子，不带快照，界面上是待运行。 */
@@ -259,7 +305,7 @@ class PrototypeController(
             try {
                 // 替换前停掉并等全部运行结束。否则还在通道里的读取会继续占锁，重置后的试运行要排在它后面。
                 runs.cancelAll()
-                if (cards.replace(initialCards())) {
+                if (cards.replace(initialCards() + cards.state.value.cards.filter { it.phoneRoute })) {
                     changeScenario(DemoScenario.NORMAL)
                     notify("已重置演示，可以重新开始")
                 }

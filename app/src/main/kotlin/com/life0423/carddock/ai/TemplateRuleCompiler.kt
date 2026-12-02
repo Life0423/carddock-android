@@ -32,6 +32,9 @@ internal class TemplateRuleCompiler(
             available.firstOrNull { it.id == fanqieShelf.id }?.let { return CompileResult.Success(it) }
         }
         available.firstOrNull { it.examplePrompt == demand }?.let { return CompileResult.Success(it) }
+        if (available.any { it.id == "jd-product-route" }) {
+            com.life0423.carddock.phone.business.jdParameterDemand(demand)?.let { return CompileResult.Success(it) }
+        }
         val instruction = """
             只匹配一个完全符合需求的现有只读模板。不要省略限定条件。
             如果涉及修改、下单、支付，或目录没有满足需求的模板，返回 {"templateId":null}。

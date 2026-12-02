@@ -1,6 +1,7 @@
 package com.life0423.carddock.ui
 
 import android.os.Looper
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -14,6 +15,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.life0423.carddock.CardDockApplication
 import com.life0423.carddock.MainActivity
+import com.life0423.carddock.core.model.PageRoute
+import com.life0423.carddock.platform.mika.NativeLiveCover
 import com.life0423.carddock.core.model.RunPhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -35,6 +38,19 @@ import java.time.Duration
 class MainActivitySmokeTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun unavailableNativePreviewOffersTheSourceOnItsCover() {
+        // Debug 和 Release 共用真实清单的入口，核对封面调用系统 launcher 的结果。
+        val pkg = compose.activity.packageName
+        val launcher = requireNotNull(compose.activity.packageManager.getLaunchIntentForPackage(pkg))
+        val route = PageRoute(pkg, "测试来源", emptyList(), "网络")
+        compose.runOnUiThread {
+            compose.activity.setContent { NativeLiveCover("network", route, packageName = pkg, expanded = false) }
+        }
+        compose.onNodeWithText("打开原应用").performClick()
+        assertEquals(launcher.component, shadowOf(compose.activity).nextStartedActivity.component)
+    }
 
     @Test
     fun orderedWorkflowUsesVerifiedCardsInSequenceAndSurvivesNavigation() {

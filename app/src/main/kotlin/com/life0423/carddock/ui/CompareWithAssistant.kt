@@ -55,6 +55,7 @@ internal fun CompareWithAssistant(members: List<CardRecord>, initiallyExpanded: 
     val metrics = comparisonMetrics(members)
     val visible = selected.mapNotNull { id -> metrics.firstOrNull { it.id == id } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.life0423.carddock.phone.business.sameSkuComparison(members)?.let { Text(it) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("按任务对比", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             TextButton({ expanded = !expanded }, Modifier.testTag("compare_with_assistant")) {

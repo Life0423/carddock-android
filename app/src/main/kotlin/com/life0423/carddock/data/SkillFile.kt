@@ -26,7 +26,11 @@ internal data class SkillFile(val format: String, val version: Int, val title: S
         fun portableTemplate(rule: RuleSpec, catalog: List<TemplateDefinition>): TemplateDefinition? =
             if (rule.sourceId == LUNCH_SOURCE && catalog.any { it.rule.sourceId == LUNCH_SOURCE })
                 LunchPreferences.fromKey(rule.targetKey)?.let(::lunchTemplate)
-            else catalog.firstOrNull { it.rule.sourceId == rule.sourceId && it.rule.targetKey == rule.targetKey }
+            else if (rule.sourceId == com.life0423.carddock.platform.APPLE_STORE &&
+                com.life0423.carddock.platform.displayPartNumber.matches(rule.targetKey) && catalog.any { it.id == com.life0423.carddock.displayRankTemplate.id }) {
+                com.life0423.carddock.displayRankTemplate.copy(id = "apple-watch-" + rule.targetKey.substringBefore('/'),
+                    title = "官网配置价格跟踪", rule = com.life0423.carddock.watchRule(rule.targetKey))
+            } else catalog.firstOrNull { it.rule.sourceId == rule.sourceId && it.rule.targetKey == rule.targetKey }
 
         /** 从系统选择器读取有界数据。导入的规则只能读取已适配来源的字段，进入草稿后再试运行。 */
         fun import(input: InputStream, catalog: List<TemplateDefinition>): TemplateDefinition {

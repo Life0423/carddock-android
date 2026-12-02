@@ -33,7 +33,7 @@ internal fun TemplateKind?.icon(): ImageVector = when (this) {
     TemplateKind.EXPRESS -> DockIcons.Inventory2
     TemplateKind.DELIVERY -> DockIcons.LocalShipping
     TemplateKind.TRAVEL -> DockIcons.Train
-    TemplateKind.READING, TemplateKind.PAGE -> DockIcons.Layers
+    TemplateKind.READING, TemplateKind.SHOPPING, TemplateKind.PAGE -> DockIcons.Layers
     null -> DockIcons.Folder
 }
 
@@ -41,7 +41,7 @@ internal fun TemplateKind?.accent(): Color = when (this) {
     TemplateKind.EXPRESS -> DockColors.Amber
     TemplateKind.DELIVERY -> DockColors.Mint
     TemplateKind.TRAVEL -> DockColors.Blue
-    TemplateKind.READING, TemplateKind.PAGE, null -> DockColors.Mint
+    TemplateKind.READING, TemplateKind.SHOPPING, TemplateKind.PAGE, null -> DockColors.Mint
 }
 
 @Composable

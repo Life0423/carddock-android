@@ -32,7 +32,7 @@ import org.robolectric.annotation.Config
  * 这个判断只用来排交错，断言仍是两次写入都成功，且读回是其中一份完整数据。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(application = Application::class)
 class AtomicFileCardStoreRaceTest {
     private lateinit var context: Context
     private lateinit var base: File
@@ -127,7 +127,7 @@ class AtomicFileCardStoreRaceTest {
         private val role: String,
         private val storeA: AtomicFileCardStore,
         private val storeB: AtomicFileCardStore,
-    ) : AtomicFile(base) {
+    ) : CollectionFile(base) {
         override fun finishWrite(stream: FileOutputStream?) {
             super.finishWrite(stream)
             if (role != "A") return

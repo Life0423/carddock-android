@@ -37,6 +37,7 @@ class PageRouteService : AccessibilityService() {
     private var appName = ""
     private val steps = mutableListOf<PageNavigationStep>()
     private val seenBefore = mutableSetOf<String>()
+    private val headingsBefore = mutableSetOf<String>()
     private var verifying = false
     private var nextStep = 0
     internal var navigationOwner: String? = null
@@ -81,6 +82,7 @@ class PageRouteService : AccessibilityService() {
         nextStep = 0
         steps.clear()
         seenBefore.clear()
+        headingsBefore.clear()
     }
 
     internal fun endNavigation(owner: String) {
@@ -106,14 +108,16 @@ class PageRouteService : AccessibilityService() {
             val step = if (forward) candidates.lastOrNull() else candidates.firstOrNull()
             if (step != null) navigation[if (forward) "向下浏览 · ${step.label}" else "向上浏览 · ${step.label}"] = step
         }
-        val choices = if (target) screen.labels - seenBefore else navigation.keys
+        val choices = if (target) screen.targetChoices(seenBefore, headingsBefore) else navigation.keys
         val message = if (choices.isEmpty()) "没有可区分的标识。请选另一页，或使用来源分享链接。"
             else if (target) "选择能辨认此页的文字" else "选择本次要进入的项目"
         show(message, listOf("返回" to { recordBar("已演示 ${steps.size} 步") }), choices.toList()) { label ->
             val current = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source)
-            if (target && current != null && label in current.labels && label !in seenBefore) {
+            if (target && current != null && label in current.targetChoices(seenBefore, headingsBefore)) {
                 if (steps.isEmpty()) {
                     recordBar("请先用「选导航」示范入口，再选择目标。已有直达页可用来源分享链接保存。")
+                } else if (label in current.headings && label !in headingsBefore) {
+                    verifyFromStart(PageRoute(source, appName, steps.toList(), label, targetIsHeading = true))
                 } else if (current.title != null && current.title != appName && current.title != label) {
                     verifyFromStart(PageRoute(source, appName, steps.toList(), label, current.title))
                 } else {
@@ -127,6 +131,7 @@ class PageRouteService : AccessibilityService() {
                 }
             } else if (!target && current != null && navigation[label]?.let(current::perform) == true) {
                 seenBefore.addAll(current.labels)
+                headingsBefore.addAll(current.headings)
                 steps += navigation.getValue(label).copy(windowTitle = current.title)
                 recordBar("已演示 ${steps.size} 步")
             } else recordBar("页面已经变化，请重新选择。")

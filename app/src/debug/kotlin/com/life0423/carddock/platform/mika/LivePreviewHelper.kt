@@ -110,8 +110,13 @@ private class DisplayService(private val shell: Context, private val ownerUid: I
             val launch = tasks.javaClass.methods.firstOrNull { it.name == "startActivityAsUser" && it.parameterCount == 12 }
                 ?: return@asShell -1
 
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-            val display = displayManager.createVirtualDisplay("carddock-live-preview", width, height, density, surface, DISPLAY_FLAGS)
+            // vivo 秒表会立即结束重复的 Timer 实例。复用后台任务，释放屏幕后让系统将它送回主屏。
+            val reuseTask = url == null && resolved.packageName == "com.android.BBKClock" &&
+                resolved.className == "com.android.BBKClock.Timer"
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!reuseTask) intent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            val flags = if (reuseTask) DISPLAY_FLAGS else DISPLAY_FLAGS or DESTROY_CONTENT_ON_REMOVAL
+            val display = displayManager.createVirtualDisplay("carddock-live-preview", width, height, density, surface, flags)
                 ?: return@asShell -1
             try {
                 val id = display.display.displayId
@@ -215,8 +220,9 @@ private class DisplayService(private val shell: Context, private val ownerUid: I
     }
 
     companion object {
-        // 复用 Mika 可信屏配置。保留独立焦点，释放屏时销毁仍留在该屏上的任务。
+        // 独立预览任务随屏释放；复用用户已有任务的来源保留系统默认移交行为。
+        private const val DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
         private const val DISPLAY_FLAGS = 1 or (1 shl 3) or (1 shl 6) or (1 shl 7) or
-            (1 shl 8) or (1 shl 10) or (1 shl 11) or (1 shl 12) or (1 shl 13) or (1 shl 14) or (1 shl 16)
+            (1 shl 10) or (1 shl 11) or (1 shl 12) or (1 shl 13) or (1 shl 14) or (1 shl 16)
     }
 }

@@ -10,8 +10,49 @@ import com.life0423.carddock.data.SkillFile
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
+import org.w3c.dom.Element
+import javax.xml.parsers.DocumentBuilderFactory
 
 class MeituanLunchTest {
+    /** 真机菜单裁出两行，仅保留资源名、显示文字、子节点顺序。 */
+    private fun vivoRows(): LunchNode {
+        fun read(node: Element): LunchNode = LunchNode(node.getAttribute("id"), node.getAttribute("text"),
+            (0 until node.childNodes.length).mapNotNull { (node.childNodes.item(it) as? Element)?.let(::read) })
+        return javaClass.getResourceAsStream("/meituan/vivo-menu-rows.xml")!!.use {
+            read(DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(it).documentElement)
+        }
+    }
+
+    @Test fun splitPricesStayWithTheirMenuRows() {
+        val chicken = "真的好吃❤️徐福鸡肉烩饭|【好好吃饭】"
+        val beef = "真牛肉..徐福牛肉烩饭【一碗封神】"
+        val dishes = visibleLunchDishes(vivoRows())
+        val budget = LunchPreferences("50", "", false)
+        val fields = (lunchSnapshot(budget, dishes) as DeviceResponse.Ready).snapshot.fields
+        assertEquals(listOf("$chicken · ¥16.88", "$beef · ¥21.88"), fields.getValue("meal").lines())
+        val lowBudget = lunchSnapshot(budget.copy(budget = "10"), dishes) as DeviceResponse.Failed
+        assertTrue(lowBudget.message.contains("10"))
+    }
+
+    @Test fun partialSiblingRowsNeverSupplyEachOthersPriceFragments() {
+        val page = vivoRows()
+        val (chicken, beef) = page.children
+        fun LunchNode.withoutFraction(): LunchNode = copy(children = children.filter { it.text != ".88" }.map { it.withoutFraction() })
+        val fragments = listOf(chicken.withoutFraction(), beef.copy(children = beef.children.drop(1)),
+            chicken.copy(children = chicken.children + LunchNode("", "起")),
+            beef.copy(children = beef.children + LunchNode("", "售罄")))
+        assertTrue(visibleLunchDishes(page.copy(children = fragments)).isEmpty())
+    }
+
+    @Test fun accessibilityMayFlattenAddControlIntoPriceBar() {
+        fun label(text: String) = LunchNode("", text)
+        val purchase = LunchNode("", "", listOf(label("¥"), label("17"), label(".88"), label("神券价"),
+            label("¥23.88"), LunchNode("", "", listOf(label("增加，已添加0份")))))
+        val row = LunchNode("", "", listOf(label("鸡肉烩饭"), label(""), label("月售700+"),
+            label("一件即送"), label(""), purchase, label("立省¥6")))
+        assertEquals("17.88", visibleLunchDishes(row).single().price.toPlainString())
+    }
+
     private fun entry(title: String, price: String, distance: String?, review: String? = null, photo: String? = null): LunchNode =
         LunchNode("layout_food_item","", listOfNotNull(
             LunchNode("txt_food_name", title), LunchNode("txt_food_price", price),

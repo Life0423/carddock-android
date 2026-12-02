@@ -142,7 +142,7 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, o
             val command = input.trimEnd('？', '?', '。')
             val reply = if (card == null) {
                 when {
-                    command == "空间概览" -> "共 ${cards.size} 张卡片，其中 ${cards.count { it.rule != null }} 张任务卡、${cards.count { it.pinOrder != null }} 张已置顶。"
+                    command == "空间概览" -> "共 ${cards.size} 张卡片，其中 ${cards.count { it.rule != null || it.phoneRoute }} 张任务卡、${cards.count { it.pinOrder != null }} 张已置顶。"
                     command == "列出卡片" || (command.startsWith("查找") && command.length > 2) -> {
                         val matches = if (command == "列出卡片") cards else cards.filter { it.title.contains(command.removePrefix("查找").trim(), true) }
                         matches.joinToString("\n") { it.title }.ifBlank { "没有找到卡片。" }
@@ -161,8 +161,11 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, o
                     } else if (page != null) append("已保存页面，上次确认于 ${formatShortTimestamp(page.verifiedAt)}。")
                     else append("当前状态 · ${card.latestPhase().label()}。尚无核验结果。")
                 }
-                "刷新", "刷新卡片" -> if (card.rule == null) "这张页面卡可以在详情中重新打开。" else {
-                    actions.refreshCard(card.id); "已请求刷新，可在卡片详情查看运行进度。"
+                "刷新", "刷新卡片" -> when {
+                    card.page != null -> "这张页面卡可以在详情中重新打开。"
+                    card.phoneRoute && !PhoneTools.available -> "此路线需在增强版中刷新。"
+                    card.rule == null && !card.phoneRoute -> "这张旧版卡片保留了上次的结果，当前仅支持查看。"
+                    else -> { actions.refreshCard(card.id); "已请求刷新，可在卡片详情查看运行进度。" }
                 }
                 "置顶", "置顶卡片", "取消置顶" -> {
                     val pin = command != "取消置顶"
@@ -188,8 +191,8 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, o
             scope.launch {
                 try {
                     val contextTitle = if (card == null) {
-                        "空间中的卡片：" + cards.joinToString("、") { modelText(it.title) }
-                    } else "卡片：${modelText(card.title)}"
+                        "空间中的卡片：" + cards.joinToString("、") { if (it.phoneRoute) "手机路线卡" else modelText(it.title) }
+                    } else if (card.phoneRoute) "卡片：手机路线卡" else "卡片：${modelText(card.title)}"
                     val answer = requestWorkspaceModel(context,
                         "你是卡坞助手，用中文回答。根据当前对话提供帮助，不编造卡片内容或声称执行操作。",
                         "$contextTitle\n$threadContext\n用户：${modelText(input)}")
@@ -304,8 +307,9 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, o
                         Box {
                             IconButton({ quickOpen = true }) { Icon(Icons.Rounded.Add, "快捷操作") }
                             DropdownMenu(quickOpen, { quickOpen = false }, shape = RoundedCornerShape(18.dp), containerColor = DockColors.Surface) {
+                                if (card == null && PhoneTools.available) DropdownMenuItem({ Text("自由操作") }, { quickOpen = false; PhoneTools.tasks(context) })
                                 if (card == null) DropdownMenuItem({ Text("跨卡整理") }, { quickOpen = false; onWorkspace() }, modifier = Modifier.testTag("assistant_workspace"))
-                                val quick = if (card == null) listOf("空间概览", "列出卡片") else listOfNotNull("查看近况", "刷新卡片".takeIf { card.rule != null }, if (card.pinOrder == null) "置顶卡片" else "取消置顶")
+                                val quick = if (card == null) listOf("空间概览", "列出卡片") else listOfNotNull("查看近况", "刷新卡片".takeIf { card.rule != null || card.phoneRoute && PhoneTools.available }, if (card.pinOrder == null) "置顶卡片" else "取消置顶")
                                 quick.forEach { label -> DropdownMenuItem({ Text(label) }, { quickOpen = false; send(label) }, enabled = !busy) }
                             }
                         }

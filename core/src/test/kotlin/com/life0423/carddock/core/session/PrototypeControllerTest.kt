@@ -9,6 +9,9 @@ import com.life0423.carddock.core.model.RunInfo
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.model.TemplateKind
+import com.life0423.carddock.core.port.PhoneCardSource
+import com.life0423.carddock.core.port.PhoneCardAction
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.life0423.carddock.core.rule.RuleSpec
 import com.life0423.carddock.core.rule.RuleStep
 import com.life0423.carddock.core.testing.FixedCompiler
@@ -308,14 +311,51 @@ class PrototypeControllerTest {
         assertFalse(fixture.store.disk!!.any { it.id == id })
     }
 
-    private fun TestScope.fixture(stored: List<CardRecord>? = null): Fixture {
+    @Test fun `phone receipts share identity and retain user metadata when the route changes`() = runTest {
+        val original = CardRecord("route-card", "查进度", phoneRoute = true, snapshot = oldSnapshot,
+            run = RunInfo("receipt-1", RunPhase.SUCCEEDED))
+        val receipts = MutableStateFlow(listOf(original))
+        val commands = mutableListOf<Pair<PhoneCardAction, String?>>()
+        val source = object : PhoneCardSource {
+            override val cards = receipts
+            override suspend fun perform(id: String, action: PhoneCardAction, taskId: String?) {
+                assertEquals(original.id, id)
+                commands.add(action to taskId)
+            }
+        }
+        val fixture = fixture(phoneCards = source)
+        fixture.initialize()
+        fixture.actions.togglePin(original.id)
+        fixture.actions.renameCard(original.id, "我的进度")
+        runCurrent()
+        fixture.actions.refreshCard(original.id)
+        runCurrent()
+        receipts.value = listOf(original.copy(run = RunInfo("receipt-2", RunPhase.RUNNING)))
+        runCurrent()
+        fixture.actions.cancelCard(original.id)
+        fixture.actions.deleteCard(original.id)
+        runCurrent()
+        val visible = fixture.state.cards.single { it.phoneRoute }
+        assertEquals("我的进度", visible.title)
+        assertNotNull(visible.pinOrder)
+        assertEquals(oldSnapshot, visible.snapshot)
+        assertEquals(listOf(PhoneCardAction.REFRESH to "receipt-1", PhoneCardAction.CANCEL to "receipt-2",
+            PhoneCardAction.DELETE to "receipt-2"), commands)
+        assertEquals(0, fixture.device.calls)
+        receipts.value = emptyList()
+        runCurrent()
+        assertFalse(fixture.state.cards.any { it.phoneRoute })
+        assertFalse(fixture.store.disk!!.any { it.phoneRoute })
+    }
+
+    private fun TestScope.fixture(stored: List<CardRecord>? = null, phoneCards: PhoneCardSource? = null): Fixture {
         val store = MemoryCardStore(stored)
         val device = ObservedDevice(templates.associate { it.rule.sourceId to it.rule.targetKey })
         var id = 0
         // 控制器挂在 backgroundScope 上，用例结束会取消它。设备和 now 都用虚拟时钟，避免两套时间。
         val controller = PrototypeController(
             store, FixedCompiler(templates.first()), RuleEngine(device) { testScheduler.currentTime }, templates,
-            backgroundScope, device::setScenario, now = { testScheduler.currentTime }, newId = { "id-${++id}" },
+            backgroundScope, device::setScenario, now = { testScheduler.currentTime }, newId = { "id-${++id}" }, phoneCards = phoneCards,
         )
         return Fixture(controller, store, device, this)
     }

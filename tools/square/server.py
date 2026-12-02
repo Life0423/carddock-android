@@ -26,6 +26,22 @@ REQUIRED_FIELDS = {
     **{name: FIELD_KEYS[name] for name in ("express-pickup", "delivery-status", "travel-overview", "cainiao-empty")},
     "cainiao-summary": {"count"}, "fanqie-finished-unread": {"books"}, "meituan-lunch": {"meal"},
 }
+# 专项模板仅交换字段名和读取规则。SKU 为内置公开商品，运行后取得的值留在本机。
+PHONE_FIELDS = {
+    "apple-display-rank": ({"ranking", "scope", "basis"}, "ranking"),
+    "official-pickup-code": ({"page"}, "page"),
+    "file-visible-count": ({"quantity"}, "quantity"),
+    "calendar-next-reminder": ({"名称", "通知时间"}, "名称"),
+    "meituan-latest": ({"status", "orderTime"}, "status"),
+    "jd-price-100305104289": ({"amount", "currency", "basis", "discount", "variant", "sku", "title"}, "amount"),
+    "jd-price-100312915069": ({"amount", "currency", "basis", "discount", "variant", "sku", "title"}, "amount"),
+    "taobao-visible-books": ({"titles"}, "titles"),
+    "mcd-visible-menu": ({"items", "store"}, "items"),
+}
+for capability, (fields, required) in PHONE_FIELDS.items():
+    FIELD_KEYS[capability] = fields
+    REQUIRED_FIELDS[capability] = fields if capability == "apple-display-rank" else {required}
+
 LISTING_FIELDS = """id, author, version, title, description, capability, display, theme, recipe,
     (SELECT count(*) FROM downloads WHERE listing_id = listings.id) AS downloads"""
 SCHEMA = """
