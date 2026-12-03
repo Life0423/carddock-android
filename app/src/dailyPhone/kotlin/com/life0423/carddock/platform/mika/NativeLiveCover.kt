@@ -9,6 +9,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,6 +55,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.text.DateFormat
 import java.util.Date
 import java.util.WeakHashMap
+import kotlin.math.roundToInt
 
 internal const val DAILY_NATIVE_PREVIEW = true
 
@@ -69,6 +76,11 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
     packageName: String, expanded: Boolean) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val metrics = context.resources.displayMetrics
+    val shortSide = minOf(metrics.widthPixels, metrics.heightPixels)
+    // 让来源使用本机的纵横比和逻辑宽度，在较小的卡面中再等比缩放整帧。
+    val displayHeight = (540f * maxOf(metrics.widthPixels, metrics.heightPixels) / shortSide).roundToInt()
+    val displayDpi = (540f * metrics.densityDpi / shortSide).roundToInt()
     val phone = remember(context) { PhoneServices.of(context) }
     val transition = remember(cardId) { cardTransitions.getOrPut(cardId) { Mutex() } }
     val connected by phone.hub.shell.collectAsStateWithLifecycle()
@@ -113,7 +125,7 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
                             message = "等待预览窗口"
                             previewSlots.withPermit {
                                 message = null
-                                val failure = showSource(shell, context.getSystemService(DisplayManager::class.java), packageName) { session, task ->
+                                val failure = showSource(shell, context.getSystemService(DisplayManager::class.java), packageName, displayHeight, displayDpi) { session, task ->
                                     source = session
                                     if (route != null && followedTask != task) navigation = launch {
                                         val service = PageRouteService.instance
@@ -159,8 +171,33 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
         val session = source.takeIf { requested && connected === it?.shell }
+        // 先留出可操作的工具栏，再把剩余宽高分给完整画面。
+        if (session != null) {
+            var menuOpen by remember(session) { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically) {
+                TextButton({
+                    operate(session, { s, task -> s.shell.moveTask(task, Display.DEFAULT_DISPLAY) }) { requestedOverride = false }
+                }, enabled = !delivering, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text("移交原应用", maxLines = 1)
+                }
+                Box {
+                    IconButton({ menuOpen = true }) { Icon(Icons.Rounded.MoreVert, "预览操作") }
+                    DropdownMenu(menuOpen, { menuOpen = false }) {
+                        navigation?.let { job -> DropdownMenuItem({ Text("我来操作") }, {
+                            menuOpen = false; followedTask = -1; job.cancel()
+                        }) }
+                        if (expanded) DropdownMenuItem({ Text("应用返回") }, {
+                            menuOpen = false
+                            operate(session, { s, _ -> s.shell.injectKey(s.display.displayId, KeyEvent.KEYCODE_BACK) })
+                        }, enabled = !delivering && navigation == null)
+                        DropdownMenuItem({ Text("收起预览") }, { menuOpen = false; requestedOverride = false })
+                    }
+                }
+            }
+        }
         frame?.let { bitmap ->
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 key(session) {
                     val dimensions = remember(session, bitmap.width, bitmap.height) {
                         session?.display?.let { it.width to it.height }
@@ -170,10 +207,12 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
                             operate(session, { s, _ -> s.shell.injectStroke(s.display.displayId, xs, ys, times) })
                         } else Modifier
                     val label = if (session == null) "预览快照" else "实时画面"
+                    val ratio = bitmap.width.toFloat() / bitmap.height
+                    val width = minOf(maxWidth, maxHeight * ratio)
                     Image(bitmap.asImageBitmap(), "${route?.appName ?: packageName}$label",
-                        Modifier.aspectRatio(bitmap.width.toFloat() / bitmap.height)
+                        Modifier.size(width, width / ratio)
                             .then(interactive).testTag(if (session == null) "preview_snapshot_$cardId" else "live_frame_$cardId"),
-                        contentScale = ContentScale.FillBounds)
+                        contentScale = ContentScale.Fit)
                 }
             }
             if (session == null) Text("快照 · ${DateFormat.getTimeInstance().format(Date(frameAt))}",
@@ -186,25 +225,14 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
             message != null && session == null -> TextButton({ attempt++ }) { Text("重试预览") }
             session == null -> Text("正在打开来源", style = MaterialTheme.typography.labelSmall)
         }
-        if (frame != null && session != null) {
-            Row(horizontalArrangement = Arrangement.Center) {
-                navigation?.let { job -> TextButton({ followedTask = -1; job.cancel() }) { Text("我来操作") } }
-                if (expanded) TextButton({
-                    operate(session, { s, _ -> s.shell.injectKey(s.display.displayId, KeyEvent.KEYCODE_BACK) })
-                }, enabled = !delivering && navigation == null) { Text("应用返回") }
-                TextButton({ requestedOverride = false }) { Text("收起预览") }
-                TextButton({
-                    operate(session, { s, task -> s.shell.moveTask(task, Display.DEFAULT_DISPLAY) }) { requestedOverride = false }
-                }, enabled = !delivering) { Text("移交原应用") }
-            }
-        } else OpenSourceButton(packageName, route) { requestedOverride = false }
+        if (session == null) OpenSourceButton(packageName, route) { requestedOverride = false }
     }
 }
 
 /** 在 IO 线程创建并归还此来源的虚拟屏，只在收到目标任务的帧后将会话交给界面。 */
 private suspend fun showSource(shell: IMikaShell, manager: DisplayManager, packageName: String,
-    show: suspend kotlinx.coroutines.CoroutineScope.(LiveSource, Int) -> String?): String? = withContext(Dispatchers.IO) {
-    val display = AgentDisplay(shell, 540, 960, 240, manager)
+    displayHeight: Int, displayDpi: Int, show: suspend kotlinx.coroutines.CoroutineScope.(LiveSource, Int) -> String?): String? = withContext(Dispatchers.IO) {
+    val display = AgentDisplay(shell, 540, displayHeight, displayDpi, manager)
     var started = false
     try {
         when (shell.startApp(display.displayId, packageName)) {

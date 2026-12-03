@@ -23,6 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -317,19 +320,31 @@ private data class PreviewPage(val id: String, val title: String, val target: Pa
 @Composable
 private fun DailyPageDialog(pages: List<PreviewPage>, close: () -> Unit) {
     val context = LocalContext.current
-    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+    // 部分系统会按整屏测量对话框，再把实际窗口裁到系统栏之间，需以宿主的可见范围约束内容。
+    val host = LocalView.current.rootView
+    val configuration = LocalConfiguration.current
+    val usableHeight = with(LocalDensity.current) {
+        val visible = android.graphics.Rect().also(host::getWindowVisibleDisplayFrame)
+        val insets = androidx.core.view.ViewCompat.getRootWindowInsets(host)?.getInsetsIgnoringVisibility(
+            androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+        val height = minOf(visible.height(), host.height - (insets?.top ?: 0) - (insets?.bottom ?: 0))
+        if (height > 0) height.toDp() else configuration.screenHeightDp.dp
+    }
+    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+        securePolicy = SecureFlagPolicy.SecureOn)) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding()) {
+            Column(Modifier.safeDrawingPadding().wrapContentSize(androidx.compose.ui.Alignment.TopCenter)
+                .heightIn(max = usableHeight).fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text(if (pages.size == 1) pages.first().title else "双应用对照", Modifier.weight(1f))
                     TextButton(close) { Text("关闭") }
                 }
-                BoxWithConstraints(Modifier.fillMaxSize()) {
+                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                     val pane: @Composable (PreviewPage, Modifier) -> Unit = { (id, title, page), modifier ->
                         Column(modifier) {
                             if (pages.size > 1) Text(title, Modifier.padding(horizontal = 12.dp), maxLines = 1)
                             val route = page.route
-                            if (route != null) NativeLiveCover(id, route, Modifier.fillMaxSize(), route.packageName, true)
+                            if (route != null) NativeLiveCover(id, route, Modifier.fillMaxWidth().weight(1f), route.packageName, true)
                             else page.url?.let { url ->
                                 var unavailable by remember(url) { mutableStateOf(false) }
                                 WebLiveCover(url, Modifier.fillMaxWidth().weight(1f))
