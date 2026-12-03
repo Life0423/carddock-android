@@ -40,6 +40,10 @@ internal val phoneBusinessTemplates = buildList {
     }
     template("meituan-latest", "查看美团最近一笔已完成外卖", "在近一个月的外卖列表核对下单时间，并打开最新一笔核验详情。",
         LATEST_SOURCE, MEITUAN_LATEST, TemplateKind.DELIVERY, "status" to "订单状态", "orderTime" to "下单时间")
+    template("meituan-latest-total", "核对最近一笔美团外卖合计", "核对最近已完成外卖的订单信息与同一详情内的人民币合计。",
+        LATEST_SOURCE, MEITUAN_AMOUNT, TemplateKind.DELIVERY, "total" to "订单合计（元）", "orderTime" to "下单时间")
+    template("meituan-monthly-paid", "统计近一个月美团外卖原实付", "逐单核对已完成外卖，按订单号去重。需要反查支付时，请在美团打开我的账单。",
+        LATEST_SOURCE, MONTHLY_ORDERS, TemplateKind.DELIVERY, "paid" to "退款前原实付（元）", "orders" to "订单数", "period" to "核对期间")
     template("official-pickup-code", "打开菜鸟官方取件身份码", "从菜鸟入口打开官方身份码并交还该页面；卡片只记录是否核验到官方页面。",
         PICKUP_SOURCE, "pickup-code", TemplateKind.EXPRESS, "page" to "官方页面")
     template("file-visible-count", "查看文件管理的文件页中安装包的数量", "定位 vivo 文件管理的文件页，读取安装包分类同行的实际数量。",
@@ -48,10 +52,12 @@ internal val phoneBusinessTemplates = buildList {
         AGENDA, "visible-reminder", TemplateKind.PAGE, "名称" to "日程名称", "通知时间" to "通知时间")
     JdProduct.entries.forEach { product ->
         template("jd-price-${product.sku}", "核对${product.titlePrefix}京东展示价",
-            "试运行后在京东打开「${product.variant}」，从商品分享复制链接并返回卡坞。以该 SKU 当前详情及公开页为准。",
+            "试运行后在京东打开「${product.currentVariant}」，从商品分享复制链接并返回卡坞。以该 SKU 当前详情及公开页为准。",
             JD_PACKAGE, product.sku, TemplateKind.PAGE, "amount" to "展示价格", "currency" to "币种",
             "basis" to "价格口径", "discount" to "已标明优惠", "variant" to "核验规格", "sku" to "SKU", "title" to "商品名称")
     }
+    template("jd-monitor-comparison", "对比海信 GX 与华硕 ROG 显示器", "重读两款京东公开商品页，按已核验规格生成选购建议。在选购工具中可指定用途、重点和预算。",
+        JD_PACKAGE, MONITOR_PAIR, TemplateKind.PAGE, "advice" to "选购建议", "hisense" to "海信 GX", "rog" to "华硕 ROG", "check" to "待核对条件")
     template("jd-product-route", "按京东商品和规格创建核价路线", "为其他京东商品填写链接或名称、规格和价格口径，进入本机参数路线试运行。",
         JD_ROUTE, "product-price", TemplateKind.PAGE, "amount" to "核验价格")
     template("taobao-visible-books", "查找淘宝当前可见的悬疑小说", "试运行后切到淘宝「悬疑小说」搜索结果，读取标题明确匹配的商品行。",
@@ -78,6 +84,7 @@ internal suspend fun inspectPhoneBusiness(context: Context, sourceId: String, ta
             .putExtra("goal", goal).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return DeviceResponse.NeedsUser("请在参数路线中核对目标、试运行并保存。")
     }
+    if (sourceId == JD_PACKAGE) monitorConditions(targetKey)?.let { return compareMonitors(context, it) }
     if (phoneBusinessTemplates.none { it.rule.sourceId == sourceId && it.rule.targetKey == targetKey })
         return DeviceResponse.Failed("这条专项规则的来源或目标不匹配。")
     val service = CardDockAccessibilityService.instance ?: return DeviceResponse.NeedsUser("请先启用卡坞页面读取，再试运行。")
@@ -108,15 +115,36 @@ internal suspend fun inspectPhoneBusiness(context: Context, sourceId: String, ta
     if (sourceId == LATEST_SOURCE) {
         val route = Uri.Builder().scheme("imeituan").authority("www.meituan.com").path("/msc")
             .appendQueryParameter("appId", "003f9bc374244937").appendQueryParameter("targetPath", "/pages/order/index").build()
-        try {
+        fun openOrders(): Boolean = try {
             context.startActivity(Intent(Intent.ACTION_VIEW, route).setPackage(MEITUAN_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: ActivityNotFoundException) {
-            return DeviceResponse.NeedsUser("无法打开美团订单页，请确认已安装官方美团。")
-        }
+            true
+        } catch (_: ActivityNotFoundException) { false }
         val observe = { service.observeDetail(MEITUAN_PACKAGE) }
         val tap = { node: DetailNode -> service.tapDetail(MEITUAN_PACKAGE, node) }
+        val connected = { CardDockAccessibilityService.instance === service }
+        if (targetKey == MONTHLY_ORDERS) {
+            val scan = OrderCollection(sourceId, java.time.ZonedDateTime.now(), emptyList())
+            var frame: DetailWindow? = null
+            val read = { observe()?.also { frame = it } }
+            val tapOrder = { node: DetailNode ->
+                val area = frame?.orderActionBounds(node)
+                area != null && service.tapDetail(MEITUAN_PACKAGE, node, area)
+            }
+            do {
+                if (scan.needsReceipt) {
+                    val launcher = context.packageManager.getLaunchIntentForPackage(MEITUAN_PACKAGE)
+                        ?: return DeviceResponse.NeedsUser("无法打开美团账单入口。")
+                    context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } else if (!openOrders()) return DeviceResponse.NeedsUser("无法打开美团订单页。")
+                val answer = scan.runWindow(connected, read, tapOrder, service::advanceOrders, null,
+                    tapReceipt = { node -> read()?.exposesReceiptTarget(node) == true && tapOrder(node) })
+                if (answer !== nextOrderWindow) return answer
+            } while (connected())
+            return DeviceResponse.NeedsUser("页面读取已断开。")
+        }
+        if (!openOrders()) return DeviceResponse.NeedsUser("无法打开美团订单页，请确认已安装官方美团。")
         return LatestTakeout({ CardDockAccessibilityService.instance === service }, observe, tap,
-            { node -> observe()?.filterSelection(node) }, tap).inspect()
+            { node -> observe()?.filterSelection(node) }, tap).inspect(targetKey)
     }
     return withTimeoutOrNull(25_000) {
         while (CardDockAccessibilityService.instance === service) {

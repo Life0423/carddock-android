@@ -5,7 +5,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -33,7 +32,7 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class CompareGroupUiTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = dockComposeRule()
 
     private val base = UiFixture.state(TemplateCatalog.templates).let {
         it.copy(cards = it.cards + UiFixture.card.copy(id = "travel-card", title = "周末行程", kind = TemplateKind.TRAVEL))

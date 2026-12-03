@@ -153,7 +153,7 @@ internal fun SpaceScreen(
                     items(pinned, key = { "card:${it.id}" }, span = { card ->
                         GridItemSpan(if (expandedId == card.id) maxLineSpan else 1)
                     }) { card ->
-                        SpaceCard(card, expandedId == card.id,
+                        SpaceCard(card, expandedId == card.id, !grouping,
                             { expandedId = if (expandedId == card.id) null else card.id }) { onOpenCard(card.id) }
                     }
                 }
@@ -192,7 +192,7 @@ internal fun SpaceScreen(
                     items(singles, key = { "card:${it.id}" }, span = { card ->
                         GridItemSpan(if (expandedId == card.id) maxLineSpan else 1)
                     }) { card ->
-                        SpaceCard(card, expandedId == card.id,
+                        SpaceCard(card, expandedId == card.id, !grouping,
                             { expandedId = if (expandedId == card.id) null else card.id }) { onOpenCard(card.id) }
                     }
                 }
@@ -227,7 +227,7 @@ internal fun CardRecord.livePackage(): String? = when (val source = rule?.source
 }
 
 @Composable
-private fun SpaceCard(card: CardRecord, expanded: Boolean,
+private fun SpaceCard(card: CardRecord, expanded: Boolean, previewVisible: Boolean,
                       onExpand: () -> Unit, onOpen: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     val route = remember(card.page, card.rule) {
@@ -251,7 +251,7 @@ private fun SpaceCard(card: CardRecord, expanded: Boolean,
                 .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                 .background(DockColors.Raised), contentAlignment = Alignment.Center) {
                 when {
-                    live && appPackage != null -> NativeLiveCover(card.id, route, Modifier.fillMaxSize(), appPackage, expanded)
+                    live && appPackage != null && previewVisible -> NativeLiveCover(card.id, route, Modifier.fillMaxSize(), appPackage, expanded)
                     live && url != null -> WebLiveCover(url, Modifier.fillMaxSize())
                     else -> CardFace(card)
                 }
@@ -316,7 +316,11 @@ private fun CardFace(card: CardRecord, compact: Boolean = false) {
                 maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
         }
     }
-    else Icon(card.kind.icon(), null, Modifier.size(29.dp), tint = DockColors.Mint)
+    else Box(Modifier.fillMaxSize().background(when (card.phoneTone) {
+        "海蓝" -> DockColors.Blue.copy(alpha = .16f)
+        "琥珀" -> DockColors.Amber.copy(alpha = .18f)
+        else -> DockColors.Raised
+    }), contentAlignment = Alignment.Center) { Icon(card.kind.icon(), null, Modifier.size(29.dp), tint = DockColors.Mint) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

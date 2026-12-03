@@ -7,6 +7,9 @@ import androidx.compose.ui.Modifier
 import com.life0423.carddock.core.model.PageRoute
 import com.life0423.carddock.platform.routes.OpenSourceButton
 
+internal const val DAILY_NATIVE_PREVIEW = false
+
+/** 基础包没有设备助手，封面直接打开已保存的来源。 */
 @Composable
 internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifier = Modifier,
     packageName: String, expanded: Boolean) {

@@ -4,6 +4,7 @@ import android.graphics.Rect
 import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.FieldValue
 import com.life0423.carddock.core.port.DeviceResponse
+import com.life0423.carddock.core.port.DeviceSnapshot
 import com.life0423.carddock.core.rule.RuleStep
 import com.life0423.carddock.core.testing.UiFixture
 import kotlinx.coroutines.test.runTest
@@ -34,6 +35,37 @@ class BusinessCardsTest {
         assertTrue(sameSkuComparison(listOf(first, second))!!.contains("¥19.5"))
         assertFalse(sameSkuComparison(listOf(first, card("券后", actual.fields + ("basis" to "券后价"))))!!.contains("相差"))
         assertFalse(sameSkuComparison(listOf(first, card("换规格", actual.fields + ("variant" to "蓝色"))))!!.contains("相差"))
+        val unknown = card("未取得优惠条件", actual.fields + ("discount" to "未标明"))
+        assertFalse(sameSkuComparison(listOf(unknown, unknown.copy(id = "second")))!!.contains("相差"))
+    }
+
+    @Test fun monitorBudgetAndFocusAreRetainedAndEvidenceBelongsToEachSku() {
+        val sources = JdProduct.entries.map { DeviceSnapshot(JD_PACKAGE, it.sku,
+            mapOf("title" to "${it.titlePrefix} 27英寸", "variant" to it.variant)) }
+        val plan = MonitorComparison(MonitorUse.GAME, 4500, MonitorFocus.MOTION)
+        assertEquals(plan, monitorConditions(plan.key))
+        assertNull(monitorConditions("$MONITOR_PAIR/OFFICE/MOTION/4500"))
+        val result = (comparisonSnapshot(plan, sources, PairAdvice(1, 1, 2)) as DeviceResponse.Ready).snapshot
+        assertEquals(plan.key, result.targetKey)
+        assertTrue("240Hz" in result.fields.getValue("rog"))
+        assertFalse("240Hz" in result.fields.getValue("hisense"))
+        assertTrue("4500" in result.fields.getValue("check"))
+        assertTrue(comparisonSnapshot(plan, sources, PairAdvice(9, 1, 2)) is DeviceResponse.NeedsUser)
+    }
+
+    /** 2026-12-03 从京东两个公开页提取的商品主体字段。ROG 已更换规格文案。 */
+    @Test fun currentPublicPagesAcceptBothIdentitiesButNeverRelabelTheOldAppPrice() {
+        for (product in JdProduct.entries) {
+            val html = requireNotNull(javaClass.getResource("/jd/${product.sku}.html")).readText()
+            val ready = verifyJdPage(html, product) as DeviceResponse.Ready
+            assertEquals(product.currentVariant, ready.snapshot.fields["variant"])
+            assertFalse("amount" in ready.snapshot.fields)
+            val price = AppPrice("100", "CNY", product.currentVariant, "到手价", null, 1L)
+            assertTrue(verifyJdPage(html, product, price) is DeviceResponse.Ready)
+            if (product.variant != product.currentVariant) {
+                assertTrue(verifyJdPage(html, product, price.copy(variant = product.appVariant)) is DeviceResponse.Failed)
+            }
+        }
     }
 
     @Test fun arbitraryJdDemandReachesTheRouteWithItsOriginalGoal() {

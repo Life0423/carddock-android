@@ -11,6 +11,8 @@ internal val phoneBusinessSources = emptySet<String>()
 @Suppress("UNUSED_PARAMETER")
 internal fun jdParameterDemand(demand: String): TemplateDefinition? = null
 @Suppress("UNUSED_PARAMETER")
+internal fun portableMonitorTemplate(source: String, key: String, catalog: List<TemplateDefinition>): TemplateDefinition? = null
+@Suppress("UNUSED_PARAMETER")
 internal fun sameSkuComparison(members: List<CardRecord>): String? = null
 @Suppress("UNUSED_PARAMETER")
 internal suspend fun inspectPhoneBusiness(context: Context, sourceId: String, targetKey: String): DeviceResponse =

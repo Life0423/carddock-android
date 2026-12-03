@@ -113,6 +113,7 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
     val identity by client.state.collectAsState()
     var account by rememberSaveable { mutableStateOf(false) }
     var page by rememberSaveable { mutableIntStateOf(0) }
+    var popular by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     if (account) { SquareAccount(client) { account = false }; return }
@@ -124,11 +125,11 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
     var removing by remember { mutableStateOf<SquareEntry?>(null) }
     val (busy, error, act) = squareAction()
     LaunchedEffect(client, identity.endpoint) {
-        act { client.restore(); if (identity.endpoint.isNotBlank()) entries = client.search(query) }
+        act { client.restore(); if (identity.endpoint.isNotBlank()) entries = client.search(query, popular) }
     }
     val shown = when (page) { 1 -> favorites; 2 -> downloads; else -> entries }
     val browse = { page = 0 }
-    val search = { act { entries = client.search(query) } }
+    val search = { act { entries = client.search(query, popular) } }
     LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -141,6 +142,8 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
                     Box {
                         IconButton({ menu = true }) { Icon(DockIcons.MoreHoriz, "广场操作") }
                         DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem(text = { Text(if (popular) "按最新发布" else "按下载排行") }, enabled = !busy,
+                                onClick = { menu = false; page = 0; popular = !popular; search() })
                             if (identity.accountId != null) DropdownMenuItem(text = { Text("发布模板") }, enabled = !busy,
                                 onClick = { menu = false; publishing = true })
                             DropdownMenuItem(text = { Text(identity.accountName ?: "账号与服务器") },
@@ -180,7 +183,7 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
                     2 -> MarketEmpty(DockIcons.Folder, "尚未下载模板",
                         "浏览广场", browse)
                     else -> if (query.isNotBlank()) MarketEmpty(Icons.Rounded.Search, "没有匹配的模板",
-                        "清除搜索") { query = ""; act { entries = client.search("") } }
+                        "清除搜索") { query = ""; act { entries = client.search("", popular) } }
                     else MarketEmpty(DockIcons.Layers, "还没有公开模板",
                         if (identity.accountId == null) "登录后发布" else "发布模板") {
                         if (identity.accountId == null) account = true else publishing = true
@@ -251,14 +254,14 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
         publishing = false
         act {
             client.publish(card.id, title, description, publication, version)
-            entries = client.search("")
+            entries = client.search("", popular)
             query = ""; page = 0
         }
     }
     removing?.let { item ->
         AlertDialog(onDismissRequest = { removing = null }, title = { Text("下架「${item.title}」？") },
             text = { Text("下架后，其他人无法再下载，已下载的副本继续保留。") },
-            confirmButton = { TextButton({ removing = null; act { client.unpublish(item); entries = client.search(query) } }) { Text("确认下架") } },
+            confirmButton = { TextButton({ removing = null; act { client.unpublish(item); entries = client.search(query, popular) } }) { Text("确认下架") } },
             dismissButton = { TextButton({ removing = null }) { Text("取消") } })
     }
 }

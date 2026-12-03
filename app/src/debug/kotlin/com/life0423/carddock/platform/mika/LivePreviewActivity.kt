@@ -525,6 +525,7 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
     }
 }
 
+internal const val DAILY_NATIVE_PREVIEW = false
 private const val PHONE_ASPECT = 400f / 700f
 private val panes = mutableMapOf<String, PreviewMemory>()
 private data class PreviewPane(val id: String, val title: String, val choices: List<PreviewTarget>)

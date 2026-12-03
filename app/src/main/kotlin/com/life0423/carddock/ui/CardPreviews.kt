@@ -1,5 +1,8 @@
 package com.life0423.carddock.ui
 
+import com.life0423.carddock.launchSavedApp
+import com.life0423.carddock.reminderPlan
+
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.BackHandler
@@ -112,6 +115,13 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
         CardCategorySetting(card, actions)
         CardAttachments(card, actions)
     }
+    if (card.rule?.sourceId == com.life0423.carddock.LAUNCHER_SOURCE) {
+        val context = LocalContext.current
+        var issue by remember { mutableStateOf<String?>(null) }
+        OutlinedButton({ issue = context.launchSavedApp(requireNotNull(card.rule).targetKey) }) { Text("打开应用") }
+        issue?.let { Text(it) }
+    }
+    card.rule?.reminderPlan()?.let { ReminderOptions(it, card.id) }
     MarketCardHistory(card)
     if (card.phoneRoute && PhoneTools.available) {
         val context = LocalContext.current

@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 private val placedMinute = Regex("""下单时间[：:]\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})""")
+internal const val MEITUAN_AMOUNT = "meituan.takeout.latest.total"
 
 /** 只在筛选结果完整落于前景视口时返回唯一最新时间行。后方的旧订单页也在树中。 */
 internal fun DetailWindow.latestTakeoutRow(): DetailNode? {
@@ -96,7 +97,7 @@ internal class LatestTakeout(
         false
     } == true
 
-    suspend fun inspect(): DeviceResponse {
+    suspend fun inspect(target: String = MEITUAN_LATEST): DeviceResponse {
         for ((label, next) in listOf("筛选" to "订单筛选", "近1个月" to "", "外卖" to "", "确认" to "搜索我的订单")) {
             if (!open(label, next)) return DeviceResponse.NeedsUser("美团未显示可核验的「$label」状态。请在官方订单页核对，或使用本机参数路线。")
         }
@@ -118,12 +119,17 @@ internal class LatestTakeout(
             while (connected()) {
                 val detail = observe()
                 if (detail?.isLogin() == true) return@withTimeoutOrNull DeviceResponse.NeedsUser("请先在美团完成登录。")
-                val order = detail?.readOrder()
+                val order = detail?.readOrder(includeTotal = target == MEITUAN_AMOUNT)
                 if (order != null) {
                     if (order.time.substringBeforeLast(':') != expected)
                         return@withTimeoutOrNull DeviceResponse.Failed("列表与详情的下单时间不一致。")
+                    val fields = mutableMapOf("status" to order.status, "orderTime" to order.time)
+                    if (target == MEITUAN_AMOUNT) {
+                        val cents = order.totalCents ?: return@withTimeoutOrNull DeviceResponse.NeedsUser("该笔详情未提供唯一的人民币合计。")
+                        fields["total"] = java.math.BigDecimal.valueOf(cents, 2).toPlainString()
+                    }
                     return@withTimeoutOrNull DeviceResponse.Ready(DeviceSnapshot(
-                        LATEST_SOURCE, MEITUAN_LATEST, mapOf("status" to order.status, "orderTime" to order.time), "美团 · 最近外卖"))
+                        LATEST_SOURCE, target, fields, "美团 · 最近外卖"))
                 }
                 if (!expanded && detail?.hasCollapsedMeituanOrder() == true) {
                     val control = detail.nodes.singleOrNull { it.visible && it.label == "配送骑手/支付方式等" }

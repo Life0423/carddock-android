@@ -267,6 +267,8 @@ internal val DockRoute.detailBackLabel: String
     var saving by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var appearance by rememberSaveable(id) { mutableStateOf(false) }
+    var adopting by rememberSaveable(id) { mutableStateOf(false) }
     var editingGoal by rememberSaveable(id) { mutableStateOf(false) }
     var updatedGoal by rememberSaveable(id) { mutableStateOf("") }
     var asking by remember { mutableStateOf(false) }
@@ -327,11 +329,21 @@ internal val DockRoute.detailBackLabel: String
     if (editingGoal && row != null) AlertDialog({ editingGoal = false }, title = { Text("修改查询需求") },
         text = { OutlinedTextField(updatedGoal, { updatedGoal = it }, label = { Text("查询需求") }, minLines = 3) },
         confirmButton = { TextButton({
-            if (row.saved) id = store.trial(updatedGoal.trim(), templateId = if (row.isTemplate) row.id else row.templateId)
-            else store.restartTrial(row.id, updatedGoal)
+            id = store.saveGoal(updatedGoal, row)
             editingGoal = false
-        }, enabled = updatedGoal.trim().length in 1..RemoteTaskService.MAX_GOAL) { Text("开始试查") } },
+        }, enabled = updatedGoal.trim().length in 1..RemoteTaskService.MAX_GOAL) { Text("保存草稿") } },
         dismissButton = { TextButton({ editingGoal = false }) { Text("取消") } })
+    if (appearance && row != null) RouteAppearance(row, { appearance = false }) { fields, tone ->
+        store.setAppearance(row.id, fields, tone)
+        appearance = false
+    }
+    if (adopting && row != null) {
+        val template = rows.find { it.id == row.templateId }
+        if (template != null) AlertDialog({ adopting = false }, title = { Text("采用 v${template.version}？") },
+            text = { Text("新查询目标：${template.demand()}。采用后将使用模板默认参数，并清除这张卡原目标的核验结果。") },
+            confirmButton = { TextButton({ store.adopt(row.id); adopting = false }) { Text("采用新版") } },
+            dismissButton = { TextButton({ adopting = false }) { Text("取消") } })
+    }
 
     Surface(color = DockColors.Background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 18.dp)) {
@@ -376,10 +388,19 @@ internal val DockRoute.detailBackLabel: String
                     OutlinedTextField(goal, { goal = it }, minLines = 4, shape = DockButtonShape,
                         modifier = Modifier.fillMaxWidth().semantics { contentDescription = "查询需求" },
                         placeholder = { Text("例如，打开时钟，看看首页有哪些标签。") })
-                    Text("可以切去使用其他应用，试查进度会保留在卡坞。", color = DockColors.Muted)
+                    TextButton({ id = store.saveGoal(goal) }, enabled = goal.trim().length in 1..RemoteTaskService.MAX_GOAL) { Text("保存需求草稿") }
                 } else {
                     RouteStatus(row)
                     Text(row.demand(), style = MaterialTheme.typography.titleMedium)
+                    if (row.saved) Text("v${row.version} · " + (if (row.slots.isEmpty()) "固定路线" else "${row.slots.size} 个查询参数"),
+                        style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+                    if (row.isTemplate) {
+                        TextButton({ appearance = true }) { Text("展示字段与主题") }
+                        if (row.slots.isNotEmpty()) TextButton({ editing = true }) { Text("编辑默认参数") }
+                        row.previousVersion?.let { previous ->
+                            TextButton({ store.restorePrevious(row.id) }) { Text("恢复 v${previous.version} 定义") }
+                        }
+                    }
                     if (!row.saved && row.busy && !row.stopping) {
                         // 步骤只根据持久化阶段点亮，避免把模型的意图当成已完成的操作。
                         Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -455,8 +476,13 @@ internal val DockRoute.detailBackLabel: String
                         } else if (row.cardIntent?.price == true && row.price != null) {
                             Text(scopeText)
                             TextButton({ continuing = true }) { Text("更换商品、规格或价格口径") }
-                        } else OutlinedTextField(scopeText, { scopeText = it }, label = { Text("每次运行使用的查询口径") },
-                            modifier = Modifier.fillMaxWidth(), minLines = 2)
+                        } else {
+                            OutlinedTextField(scopeText, { scopeText = it }, label = { Text("每次运行使用的查询口径") },
+                                modifier = Modifier.fillMaxWidth(), minLines = 2)
+                            if (scopeText.trim() != row.scope) TextButton({
+                                runCatching { store.saveScopeDraft(row.id, scopeText) }.onFailure { issue = it.localizedMessage.orEmpty() }
+                            }, enabled = scopeText.isNotBlank() && scopeText.length <= 800) { Text("保存口径草稿") }
+                        }
                     } else if (row.scope.isNotBlank()) Text("复查口径 · " + row.scope)
                     if (!row.saved && !row.busy && row.phase != Phase.Draft) {
                         TextButton({ continuing = !continuing }) { Text("补充需求") }
@@ -465,7 +491,7 @@ internal val DockRoute.detailBackLabel: String
                             TextButton({ runCatching { store.continueExploration(row.id, direction.trim()); continuing = false }.onFailure { issue = it.localizedMessage.orEmpty() } }, enabled = direction.isNotBlank()) { Text("补充并重新试查") }
                         }
                     }
-                    if (!row.busy) TextButton({ updatedGoal = row.demand(); editingGoal = true }) { Text("修改需求并试查") }
+                    if (!row.busy) TextButton({ updatedGoal = row.demand(); editingGoal = true }) { Text("编辑需求草稿") }
                     if (!row.saved && row.phase in setOf(Phase.Failed, Phase.Scope) &&
                         (row.route != null || task?.state is TaskState.Succeeded))
                         OutlinedButton({ routeActions.launch {
@@ -473,8 +499,8 @@ internal val DockRoute.detailBackLabel: String
                                 .onFailure { issue = it.localizedMessage.orEmpty() }
                         } }) { Text("从原试查重新提取路线") }
                     val newer = rows.find { it.id == row.templateId && it.isTemplate }
-                    if (row.saved && !row.busy && newer != null && newer.route?.id != row.route?.id)
-                        TextButton({ store.adopt(row.id) }) { Text("采用新路线及默认参数") }
+                    if (row.isCard && !row.busy && newer != null && (newer.version != row.version || newer.route?.id != row.route?.id))
+                        TextButton({ adopting = true }) { Text("采用 v${newer.version} 路线及默认参数") }
                     if (row.phase == Phase.Ready && !row.saved) {
                         HorizontalDivider()
                         Text("以后点这张卡", style = MaterialTheme.typography.titleMedium)
@@ -541,6 +567,35 @@ internal val DockRoute.detailBackLabel: String
                 modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).heightIn(min = 48.dp)) { Text(label) }
         }
     }
+}
+
+/** 卡面只排序本路线有证据的字段；首项同时进入空间卡面与详情。 */
+@Composable private fun RouteAppearance(row: DockRoute, close: () -> Unit, save: (List<String>, String) -> Unit) {
+    val names = buildMap {
+        if (row.price != null) putAll(mapOf("price" to "价格", "product" to "商品", "variant" to "规格", "priceLabel" to "价格口径"))
+        put("result", "核验结果")
+        put("target", "核验对象")
+    }
+    var order by remember(row) { mutableStateOf((row.fieldOrder.filter(names::containsKey) + names.keys).distinct()) }
+    var tone by remember(row) { mutableStateOf(row.tone) }
+    AlertDialog(close, title = { Text("展示字段与主题") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            order.forEachIndexed { i, key ->
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text(names.getValue(key), Modifier.weight(1f))
+                    if (i > 0) TextButton({ order = order.toMutableList().apply { add(i - 1, removeAt(i)) } }) {
+                        Text("上移")
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("默认", "海蓝", "琥珀").forEach { option ->
+                    FilterChip(option == tone, { tone = option }, { Text(option) })
+                }
+            }
+        }
+    }, confirmButton = { TextButton({ save(order, tone) }) { Text("保存新版本") } },
+        dismissButton = { TextButton(close) { Text("取消") } })
 }
 
 /** 使用路线记录时绑定的槽位；默认沿用卡片参数，可为有槽位的卡片打开每次询问。 */

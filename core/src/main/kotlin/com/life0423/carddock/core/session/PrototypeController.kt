@@ -8,6 +8,7 @@ import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.port.PhoneCardSource
 import com.life0423.carddock.core.port.PhoneCardAction
+import com.life0423.carddock.core.port.PhoneStepResult
 import com.life0423.carddock.core.port.CardStore
 import com.life0423.carddock.core.port.RuleCompiler
 import kotlinx.coroutines.CancellationException
@@ -99,6 +100,17 @@ class PrototypeController(
             if (!resetting && !dispatchPhone(id, PhoneCardAction.REFRESH)) runs.start(id)
         },
         runWorkflowStep = { refreshStoredCard(it) },
+        runPhoneWorkflowStep = { id, receipt, resume ->
+            try {
+                phoneCards?.workflowStep(id, receipt, resume) ?: PhoneStepResult.FAILED
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                notify(error.localizedMessage ?: "手机路线服务暂时不可用。")
+                PhoneStepResult.FAILED
+            }
+        },
+        stopPhoneWorkflowStep = { id, receipt -> phoneCards?.perform(id, PhoneCardAction.CANCEL_WORKFLOW, receipt) },
         cancelCard = { id -> if (!dispatchPhone(id, PhoneCardAction.CANCEL)) runs.cancel(id) },
         resumeCard = {
             if (!resetting) {
@@ -258,7 +270,9 @@ class PrototypeController(
                     val existing = current.mapTo(mutableSetOf()) { it.id }
                     current.mapNotNull { card ->
                         if (!card.phoneRoute) card else byId[card.id]?.let { receipt ->
-                            card.copy(snapshot = receipt.snapshot, run = receipt.run)
+                            card.copy(snapshot = receipt.snapshot, run = receipt.run, phoneWorkflowAllowed = receipt.phoneWorkflowAllowed,
+                                phoneTone = receipt.phoneTone, phoneDefaultTitle = receipt.phoneDefaultTitle,
+                                title = if (card.title == card.phoneDefaultTitle) receipt.title else card.title)
                         }
                     } + receipts.filterNot { it.id in existing }
                 }

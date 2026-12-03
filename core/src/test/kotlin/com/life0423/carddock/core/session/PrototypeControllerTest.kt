@@ -318,6 +318,8 @@ class PrototypeControllerTest {
         val commands = mutableListOf<Pair<PhoneCardAction, String?>>()
         val source = object : PhoneCardSource {
             override val cards = receipts
+            override suspend fun workflowStep(id: String, receipt: String, resume: Boolean) =
+                com.life0423.carddock.core.port.PhoneStepResult.NEEDS_USER
             override suspend fun perform(id: String, action: PhoneCardAction, taskId: String?) {
                 assertEquals(original.id, id)
                 commands.add(action to taskId)

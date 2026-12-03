@@ -39,12 +39,18 @@ data class DockRoute(
     val daily: Boolean = false, val notifyDrop: Boolean = false, val scheduledRun: Boolean = false,
     val identityPageOnlySample: Boolean = false,
     val openPageOnRun: Boolean = LearnGate.identityCodeQuery(goal),
+    val version: Int = 1, val previousVersion: DockRoute? = null,
+    val fieldOrder: List<String> = emptyList(), val tone: String = "默认",
+    val resultTaskId: String? = null,
+    val scopePattern: String? = null, val defaultsAfterRun: List<String>? = null,
 ) {
     @Serializable data class PriceChange(val price: CardPrice, val at: Long)
     enum class Phase { Draft, Trial, Scope, Checking, Ready, Running, Failed, Stopped }
     val requiresParameters get() = askEachTime && slots.isNotEmpty()
     val busy get() = phase in setOf(Phase.Trial, Phase.Checking, Phase.Running)
     val isCard get() = saved && !isTemplate
+    /** 只有已复验的后台浏览路线可交给组合运行；前台展示和逐次询问都要用户亲自发起。 */
+    val workflowAllowed get() = isCard && route?.disabled == false && !requiresParameters && !openPageOnRun
     fun demand(values: List<String> = slots) = route?.let {
         Regex("\\{(\\d+)\\}").replace(it.template) { match -> values[match.groupValues[1].toInt() - 1] }
     } ?: goal
@@ -85,7 +91,22 @@ class DockRoutes(context: Context) {
     fun forTask(taskId: String?) = taskId?.let { id -> all().find { it.taskId == id && it.busy } }
     fun get(id: String) = prefs.getString(id, null)?.let { Json.decodeFromString(DockRoute.serializer(), it) }
     private fun put(row: DockRoute) {
-        prefs.edit().putString(row.id, Json.encodeToString(DockRoute.serializer(), row)).apply()
+        // 手动单次查询的临时槽只属于本次回执；终态还原卡片默认值，成功对象留在 resultGoal。
+        val stored = if (!row.busy && row.defaultsAfterRun != null)
+            row.withParameters(row.defaultsAfterRun).copy(defaultsAfterRun = null) else row
+        prefs.edit().putString(row.id, Json.encodeToString(DockRoute.serializer(), stored)).apply()
+    }
+    /** 只存本机需求；保存草稿时不启动试查，也不覆盖仍可使用的模板。 */
+    fun saveGoal(goal: String, editing: DockRoute? = null): String = synchronized(lock) {
+        val text = goal.trim()
+        require(text.length in 1..RemoteTaskService.MAX_GOAL)
+        val current = editing?.let { requireNotNull(get(it.id)) }
+        check(current?.busy != true)
+        val id = current?.takeUnless { it.saved }?.id ?: UUID.randomUUID().toString()
+        put(DockRoute(id, text, "", DockRoute.Phase.Draft,
+            templateId = if (current?.isTemplate == true) current.id else current?.templateId,
+            fieldOrder = current?.fieldOrder.orEmpty(), tone = current?.tone ?: "默认"))
+        id
     }
     fun trial(goal: String, isolated: Boolean = false, templateId: String? = null): String {
         val id = UUID.randomUUID().toString()
@@ -165,6 +186,14 @@ class DockRoutes(context: Context) {
         // 只取步骤与参数，保留本次试查的样例；新任务仍需从应用入口独立复验。
         launch(row.copy(taskId = UUID.randomUUID().toString(), route = other.route, slots = other.slots,
             phase = DockRoute.Phase.Checking, issue = ""))
+    }
+    /** 暂存编辑中的口径，重开后仍需用户确认才会独立重走。 */
+    fun saveScopeDraft(id: String, text: String) = synchronized(lock) {
+        val row = requireNotNull(get(id))
+        check(row.phase == DockRoute.Phase.Scope)
+        require(text.isNotBlank() && text.length <= 800)
+        require(!LearnGate.hasPickupCode(text)) { "查询口径中包含取件码，请移除具体码值。" }
+        put(row.copy(scope = text.trim()))
     }
     /** 在独立复验任务内使用用户接受的规则，具体价格和取值从新页面读取。 */
     fun confirmScope(id: String, scope: String) = synchronized(lock) {
@@ -296,7 +325,7 @@ class DockRoutes(context: Context) {
         check(template.saved && template.isTemplate && template.route != null)
         require(values.size == template.slots.size && values.none(String::isBlank))
         val card = UUID.randomUUID().toString()
-        launch(template.copy(priceChanges = emptyList(), previousPrice = null, id = card, taskId = card, templateId = id, isTemplate = false, slots = values,
+        launch(template.withParameters(values).copy(previousVersion = null, resultTaskId = null, priceChanges = emptyList(), previousPrice = null, id = card, taskId = card, templateId = id, isTemplate = false,
             phase = DockRoute.Phase.Running, result = "", resultAt = 0, resultGoal = "", sample = "", issue = ""))
         card
     }
@@ -304,10 +333,25 @@ class DockRoutes(context: Context) {
         val card = requireNotNull(get(id))
         val template = requireNotNull(card.templateId?.let(::get))
         check(card.saved && !card.busy && template.isTemplate && template.route != null)
-        put(card.copy(cardIntent = template.cardIntent, sourcePackage = template.sourcePackage, openPageOnRun = template.openPageOnRun,
+        put(card.copy(version = template.version, fieldOrder = template.fieldOrder, tone = template.tone,
+            askEachTime = template.askEachTime, resultTaskId = null,
+            cardIntent = template.cardIntent, sourcePackage = template.sourcePackage, openPageOnRun = template.openPageOnRun,
             daily = template.daily, notifyDrop = template.notifyDrop, price = template.price, previousPrice = null,
-            result = "", resultAt = 0, priceChanges = emptyList(), route = template.route, scope = template.scope, slots = template.slots, goal = template.goal,
+            result = "", resultAt = 0, priceChanges = emptyList(), route = template.route, scopePattern = template.scopePattern,
+            scope = template.scope, slots = template.slots, goal = template.goal,
             phase = DockRoute.Phase.Ready, issue = "", resultGoal = "上次路线 · " + card.resultGoal))
+    }
+    /** 仅在确认口径中重绑定录制所得的槽，单次替换避免多个参数相互覆盖。 */
+    private fun DockRoute.withParameters(values: List<String>): DockRoute {
+        if (values == slots) return this
+        val pattern = scopePattern ?: run {
+            val literals = slots.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
+            Regex(literals).replace(scope) { "{${slots.indexOf(it.value) + 1}}" }
+        }
+        val bound = Regex("\\{(\\d+)\\}").replace(pattern) {
+            values.getOrNull((it.groupValues[1].toIntOrNull() ?: 0) - 1) ?: it.value
+        }
+        return copy(slots = values, scope = bound, scopePattern = pattern)
     }
     /** 取件任务可以输出无标签码值；保存和旧卡迁移都只保留路线与口径。 */
     private fun templateSnapshot(row: DockRoute, target: String): DockRoute {
@@ -322,10 +366,12 @@ class DockRoutes(context: Context) {
 
     fun save(id: String): String = synchronized(lock) {
         val row = requireNotNull(get(id))
-        check(row.phase == DockRoute.Phase.Ready && row.route != null)
+        check(!row.saved && row.phase == DockRoute.Phase.Ready && row.route != null)
         val target = row.templateId?.takeIf { get(it)?.isTemplate == true } ?: id
         require(!LearnGate.hasPickupCode(row.scope)) { "查询口径中包含取件码，请修改口径后再验证。" }
-        val template = templateSnapshot(row, target)
+        val published = get(target)?.takeIf { it.isTemplate }
+        val template = templateSnapshot(row, target).copy(version = (published?.version ?: 0) + 1,
+            previousVersion = published?.copy(previousVersion = null))
         val previous = prefs.getString(target, null)
         val written = prefs.edit().also {
             if (id != target) it.remove(id)
@@ -343,19 +389,43 @@ class DockRoutes(context: Context) {
     fun configure(id: String, values: List<String>, ask: Boolean) = synchronized(lock) {
         val row = requireNotNull(get(id))
         require(row.saved && !row.busy && values.size == row.slots.size && values.none(String::isBlank))
-        put(row.copy(slots = values, askEachTime = ask, daily = row.daily && !(ask && values.isNotEmpty())))
+        val next = row.withParameters(values).copy(askEachTime = ask, daily = row.daily && !(ask && values.isNotEmpty()))
+        if (next != row) put(if (row.isTemplate) next.versionAfter(row) else next)
+    }
+    /** 每次发布保留上一份已验证定义，只复制一层；现有卡需用户主动采用。 */
+    private fun DockRoute.versionAfter(prior: DockRoute) = copy(version = prior.version + 1,
+        previousVersion = prior.copy(previousVersion = null))
+
+    fun setAppearance(id: String, fields: List<String>, tone: String) = synchronized(lock) {
+        val row = requireNotNull(get(id))
+        check(row.isTemplate)
+        put(row.copy(fieldOrder = fields, tone = tone).versionAfter(row))
+    }
+
+    fun restorePrevious(id: String) = synchronized(lock) {
+        val row = requireNotNull(get(id))
+        check(row.isTemplate)
+        put(requireNotNull(row.previousVersion).versionAfter(row))
     }
     fun setOpenPageOnRun(id: String, enabled: Boolean) = synchronized(lock) {
         val card = requireNotNull(get(id))
         check(card.isCard && !card.busy)
         put(card.copy(openPageOnRun = enabled))
     }
-    fun execute(id: String, values: List<String>? = null, scheduled: Boolean = false) = synchronized(lock) {
+    fun execute(id: String, values: List<String>? = null, scheduled: Boolean = false, workflowReceipt: String? = null): String? = synchronized(lock) {
         val row = requireNotNull(get(id))
-        if (row.busy || scheduled && (!row.daily || row.requiresParameters)) return@synchronized
+        if (row.busy || scheduled && (!row.daily || row.requiresParameters) ||
+            workflowReceipt != null && !row.workflowAllowed) return@synchronized null
         check(row.saved && !row.isTemplate && row.route != null)
-        launch(row.copy(taskId = UUID.randomUUID().toString(), phase = DockRoute.Phase.Running,
-            slots = values ?: row.slots, scheduledRun = scheduled, issue = ""))
+        require(values != null || !row.requiresParameters) { "请在路线回执中确认本次查询参数。" }
+        val bound = if (values == null) row else {
+            require(values.size == row.slots.size && values.none(String::isBlank))
+            row.withParameters(values)
+        }
+        val receipt = workflowReceipt ?: UUID.randomUUID().toString()
+        launch(bound.copy(taskId = receipt, phase = DockRoute.Phase.Running, scheduledRun = scheduled, issue = "",
+            defaultsAfterRun = row.slots.takeIf { values != null && values != it }))
+        receipt
     }
     /** 先持久化对应关系，再进普通 Mika 本机任务入口，服务启动时就能取到固定路线。 */
     private fun launch(row: DockRoute) = synchronized(lock) {
@@ -432,6 +502,11 @@ class DockRoutes(context: Context) {
         task
     }
 
+    /** 暂停组合仅撤回该组合发起的回执，已由其他入口发起的新查询继续。 */
+    fun stopWorkflow(id: String, receipt: String) = synchronized(lock) {
+        if (get(id)?.let { it.busy && it.taskId == receipt } == true) stop(id, expectedTaskId = receipt)
+    }
+
     /** 先取得取消回执，再显示停止中；回执已结束时保留真正的结果。 */
     fun stop(id: String, delete: Boolean = false, expectedTaskId: String? = null, scheduledIssue: String? = null) = synchronized(lock) {
         val row = get(id) ?: return@synchronized
@@ -480,7 +555,7 @@ class DockRoutes(context: Context) {
             val changes = if (row.isCard && quote != null && row.priceChanges.lastOrNull()?.price != quote)
                 (row.priceChanges + DockRoute.PriceChange(quote, at)).takeLast(60) else row.priceChanges
             put(row.copy(priceChanges = changes, price = quote ?: row.price, previousPrice = if (quote != null && row.isCard && row.resultAt > 0) row.price else row.previousPrice, stopping = false, phase = DockRoute.Phase.Ready, route = candidate ?: row.route, result = answer,
-                sourcePackage = sourcePackage ?: row.sourcePackage, resultGoal = row.demand(), resultAt = at, issue = ""))
+                sourcePackage = sourcePackage ?: row.sourcePackage, resultGoal = row.demand(), resultTaskId = taskId, resultAt = at, issue = ""))
         }
     }
 

@@ -8,7 +8,13 @@ import com.life0423.carddock.platform.MEITUAN_PACKAGE
 /** 仅在主动试运行中采样指定包。离开来源时只返回包名，密码控件始终不读。 */
 @Suppress("DEPRECATION")
 internal fun CardDockAccessibilityService.observeDetail(expected: String, project: (String) -> String = { it }): DetailWindow? {
-    val root = rootInActiveWindow ?: return null
+    return rootInActiveWindow?.readDetailFrame(expected, project)
+}
+
+/** 读取并释放传入的根节点副本，使加购前的全部字段来自同一次根窗口。 */
+@Suppress("DEPRECATION")
+internal fun AccessibilityNodeInfo.readDetailFrame(expected: String, project: (String) -> String = { it }): DetailWindow {
+    val root = this
     val source = root.packageName?.toString()
     val nodes = mutableListOf<DetailNode>()
     var password = false
@@ -26,7 +32,10 @@ internal fun CardDockAccessibilityService.observeDetail(expected: String, projec
                 .replace(formatCharacters, "").trim() else ""
             nodes += DetailNode(parent, node.viewIdResourceName, node.className?.toString(), project(text),
                 visible, Rect().also(node::getBoundsInScreen), node.isScrollable, node.isSelected,
-                node.isClickable, node.isCheckable, node.isChecked)
+                node.isClickable, node.isCheckable, node.isChecked,
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD in node.actionList,
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD in node.actionList,
+                node.collectionInfo?.rowCount, node.collectionItemInfo?.rowIndex, node.drawingOrder)
             for (i in 0 until node.childCount) node.getChild(i)?.let { read(it, index) }
         } finally { node.recycle() }
     }
@@ -72,4 +81,24 @@ internal fun DetailWindow.filterSelection(target: DetailNode): Boolean? {
     return generateSequence(index) { nodes[it].parent.takeIf { parent -> parent >= 0 } }
         .map(nodes::get).takeWhile { (it.bounds?.height() ?: 0) <= (target.bounds?.height() ?: 0) * 4 }
         .firstOrNull { it.checkable || it.selected }?.let { it.checked || it.selected }
+}
+
+
+/** 翻页前在当前官方窗口重新定位采样时的滚动容器。 */
+@Suppress("DEPRECATION")
+internal fun CardDockAccessibilityService.advanceOrders(target: DetailNode): Boolean {
+    val root = rootInActiveWindow ?: return false
+    fun advance(node: AccessibilityNodeInfo): Boolean {
+        if (node.packageName?.toString() != MEITUAN_PACKAGE) return false
+        if (node.isVisibleToUser && node.isScrollable && node.className?.toString() == target.role &&
+            Rect().also(node::getBoundsInScreen) == target.bounds) {
+            return node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            try { if (advance(child)) return true } finally { child.recycle() }
+        }
+        return false
+    }
+    return try { advance(root) } finally { root.recycle() }
 }

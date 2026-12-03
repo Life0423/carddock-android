@@ -82,6 +82,11 @@ data class CardRecord(
     val legacyDev: JsonObject? = null,
     /** id 同时是手机端保存的路线卡 UUID；规则和原始回执仍由手机服务持有。 */
     val phoneRoute: Boolean = false,
+    /** 手机服务确认此路线可按卡片参数在后台只读重走。 */
+    val phoneWorkflowAllowed: Boolean = false,
+    val phoneTone: String = "默认",
+    /** 自动生成的路线标题，用于在采用新定义时保留用户手动设置的名称。 */
+    val phoneDefaultTitle: String? = null,
 )
 
 @Serializable

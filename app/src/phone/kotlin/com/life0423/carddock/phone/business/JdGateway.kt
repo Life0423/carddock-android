@@ -19,11 +19,19 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 
-internal enum class JdProduct(val sku: String, val variant: String, val titlePrefix: String, val appVariant: String = variant) {
+internal enum class JdProduct(val sku: String, val variant: String, val titlePrefix: String, val appVariant: String = variant,
+    val currentVariant: String = variant) {
     A("100305104289", "GX 27款/27/黑曜屏/2304分区", "海信GX 27款"),
-    B("100312915069", "爆27\" 4K 240Hz双模DP2.1/OLED", "华硕ROG 超神27 二代PG27UCWM", "爆27\" 4K 240Hz双模");
+    B("100312915069", "爆27\" 4K 240Hz双模DP2.1/OLED", "华硕ROG 超神27 二代", "爆27\" 4K 240Hz双模", "【ROG 超神27二代】27英寸4K双模");
 
     val publicUri get() = URI("https://item.m.jd.com/product/$sku.html")
+
+    /** 旧京东详情的按钮截断规格名，先还原同版原文，再与本次公开页逐字比对。 */
+    fun fullVariant(label: String): String? = when (label) {
+        currentVariant -> currentVariant
+        variant, appVariant -> variant
+        else -> null
+    }
 }
 
 internal data class ShareClip(val text: String, val copiedAt: Long)
@@ -69,7 +77,7 @@ internal class JdGateway(
                     return@withContext DeviceResponse.Failed("分享链接与指定商品不匹配，未更新展示价。")
                 }
                 // 链接和公开页均核验同一 SKU 后，保存对应的完整规格。
-                verifyJdPage(readPage(product.publicUri), product, captured.price.copy(variant = product.variant))
+                verifyJdPage(readPage(product.publicUri), product, captured.price)
             } catch (_: IOException) {
                 DeviceResponse.Failed("京东公开页连接失败，请稍后重试。")
             }
@@ -88,7 +96,7 @@ internal class JdGateway(
                     val shareVisible = page.nodes.any { it.visible && it.label == "复制链接" }
                     val prior = evidence
                     evidence = when {
-                        detail != null && (detail.variant != product.variant && detail.variant != product.appVariant ||
+                        detail != null && (product.fullVariant(detail.variant) == null ||
                             !detail.title.startsWith(product.titlePrefix)) -> null
                         shareVisible && prior != null ->
                             prior.copy(shareSeenAt = prior.shareSeenAt ?: sampleTime, afterShare = null)
@@ -148,7 +156,7 @@ private fun <T> requestJd(uri: URI, read: (HttpURLConnection) -> T): T {
 private val assignment = Regex("""(?s)window\._itemOnly\s*=\s*\(\s*(\{.*?\})\s*\);""")
 
 /** SKU 必须来自商品主体，规格必须来自同 SKU 的映射项。 */
-internal fun verifyJdPage(html: String, product: JdProduct, price: AppPrice): DeviceResponse {
+internal fun verifyJdPage(html: String, product: JdProduct, price: AppPrice? = null): DeviceResponse {
     val payload = assignment.find(html)?.groupValues?.get(1)
         ?: return DeviceResponse.NeedsUser("京东公开页未提供身份字段，请稍后重新核验。")
     val item = runCatching { (Json.parseToJsonElement(payload) as? JsonObject)?.get("item") as? JsonObject }.getOrNull()
@@ -157,12 +165,19 @@ internal fun verifyJdPage(html: String, product: JdProduct, price: AppPrice): De
         (it["skuId"] as? JsonPrimitive)?.content == sku
     }?.get("1") as? JsonPrimitive)?.content
     val title = (item?.get("skuName") as? JsonPrimitive)?.takeIf { it.isString }?.content
-    if (sku != product.sku || variant != product.variant || title.isNullOrBlank()) {
+    if (sku != product.sku || variant == null || variant !in setOf(product.variant, product.currentVariant) ||
+        title.isNullOrBlank() || price != null && product.fullVariant(price.variant) != variant) {
         return DeviceResponse.Failed("京东公开页的 SKU、规格或商品名称未通过核验。")
     }
-    return DeviceResponse.Ready(DeviceSnapshot(
-        JD_PACKAGE, sku, mapOf("sku" to sku, "variant" to variant, "title" to title,
-            "amount" to price.amount, "currency" to price.currency, "basis" to price.label,
-            "discount" to (price.discount ?: "未标明")), "京东 · 同规格详情展示价",
-    ))
+    val fields = mutableMapOf("sku" to sku, "variant" to variant, "title" to title)
+    if (price != null) fields.putAll(mapOf("amount" to price.amount, "currency" to price.currency,
+        "basis" to price.label, "discount" to (price.discount ?: "未标明")))
+    return DeviceResponse.Ready(DeviceSnapshot(JD_PACKAGE, sku, fields,
+        if (price == null) "京东 · 公开商品页" else "京东 · 同规格详情展示价"))
+}
+
+/** 双商品选购只读官方公开身份与规格；展示价仍由详情和本次分享另行核验。 */
+internal suspend fun inspectJdIdentity(product: JdProduct): DeviceResponse = withContext(Dispatchers.IO) {
+    try { verifyJdPage(readPublicJdPage(product.publicUri), product) }
+    catch (_: IOException) { DeviceResponse.Failed("京东公开页连接失败，请稍后重试。") }
 }

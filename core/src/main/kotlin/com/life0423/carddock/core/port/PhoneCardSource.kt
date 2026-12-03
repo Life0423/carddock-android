@@ -7,6 +7,10 @@ import kotlinx.coroutines.flow.Flow
 interface PhoneCardSource {
     val cards: Flow<List<CardRecord>>
     suspend fun perform(id: String, action: PhoneCardAction, taskId: String?)
+    /** receipt 是组合为本步骤保存的运行 ID；恢复时只接收这个 ID 的结果。 */
+    suspend fun workflowStep(id: String, receipt: String, resume: Boolean): PhoneStepResult
 }
 
-enum class PhoneCardAction { REFRESH, CANCEL, DELETE }
+enum class PhoneCardAction { REFRESH, CANCEL, CANCEL_WORKFLOW, DELETE }
+
+enum class PhoneStepResult { VERIFIED, NEEDS_USER, FAILED }

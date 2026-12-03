@@ -40,4 +40,30 @@ class ShoppingHandoffTest {
         assertEquals(title, detail.mainBookTitle())
         assertNull(detail.copy(password = true).mainBookTitle())
     }
+
+    @Test fun onlyOneOfficialProductLinkMayBeReopened() {
+        val link = "https://e.tb.cn/h.ABC_xyz"
+        assertEquals(link, bookShareCandidate("淘宝分享 $link 点击打开"))
+        assertEquals("https://item.taobao.com/item.htm?id=123456", bookShareCandidate("https://item.taobao.com/item.htm?id=123456"))
+        assertNull(bookShareCandidate("$link https://e.tb.cn/h.other"))
+        assertNull(bookShareCandidate("https://e.tb.cn.example.org/h.ABC_xyz"))
+        assertNull(bookShareCandidate("https://item.taobao.com/item.htm?id=123456&redirect=elsewhere"))
+    }
+
+    @Test fun cartReceiptChecksAllBagRowsAndCountsOnlyTheExactCombination() {
+        val meal = MealQuote("门店", "套餐", listOf("中杯怡泉+C", "薯条"), "19.90")
+        fun row(parent: Int, id: String, label: String = "") = node(SHOP_MEAL, id, label, parent)
+        val rows = listOf(row(-1, "layout_select_standards"), row(0, "tv_tip_number", "8"),
+            row(-1, "cl_tip_number"), row(2, "tv_tip_number", "3"),
+            row(-1, "rc_car_list"), row(4, "root_view"), row(5, "tv_product_name", "套餐"),
+            row(5, "tv_customize_info", "薯条+可乐"), row(5, "tv_count", "2"),
+            row(4, "root_view"), row(9, "tv_product_name", "套餐"),
+            row(9, "tv_customize_info", "薯条+中杯怡泉+C"), row(9, "tv_count", "1"))
+        val frame = DetailWindow(SHOP_MEAL, rows, false)
+        assertEquals(3, menuCartCount(frame))
+        assertEquals(1, cartSelectionCount(frame, meal, 3))
+        assertEquals(0, cartSelectionCount(frame, meal.copy(choices = listOf("中杯怡泉", "薯条")), 3))
+        assertNull(cartSelectionCount(frame, meal, 4))
+        assertNull(menuCartCount(frame.copy(nodes = rows.take(2))))
+    }
 }

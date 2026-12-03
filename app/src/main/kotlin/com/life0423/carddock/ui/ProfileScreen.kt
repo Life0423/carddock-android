@@ -105,6 +105,7 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
                     ModelSettingsScreen()
                     if (PhoneTools.available) {
                         HorizontalDivider(Modifier.padding(start = 62.dp), color = DockColors.Outline.copy(alpha = .65f))
+                        ProfileSettingRow(DockIcons.Layers, "视觉模型", null, "vision_settings", { PhoneTools.vision(context) })
                         ProfileSettingRow(DockIcons.Layers, "手机助手", "连接与配对", "phone_settings", { PhoneTools.settings(context) })
                     }
                     if (context.livePreviewAvailable()) {

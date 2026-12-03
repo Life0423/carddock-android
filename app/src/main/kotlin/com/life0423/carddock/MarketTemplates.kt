@@ -20,7 +20,7 @@ internal fun watchRule(part: String) = nativeRule("apple-watch-v1", com.life0423
     "price" to "官网标价", "variant" to "商品配置", "part" to "订货号", "basis" to "价格来源")
 
 /** 所有指定字段均需通过非空核验后才会提交。 */
-private fun nativeRule(id: String, source: String, target: String, vararg fields: Pair<String, String>) =
+internal fun nativeRule(id: String, source: String, target: String, vararg fields: Pair<String, String>) =
     RuleSpec(id = id, sourceId = source, targetKey = target, steps = buildList {
         add(RuleStep.AssertTarget(target))
         fields.forEach { (key, label) ->

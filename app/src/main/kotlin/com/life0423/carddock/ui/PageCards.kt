@@ -29,10 +29,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.PageRoute
 import com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE
 import com.life0423.carddock.platform.routes.PageRouteActivity
+import com.life0423.carddock.platform.mika.NativeLiveCover
+import com.life0423.carddock.platform.mika.DAILY_NATIVE_PREVIEW
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.life0423.carddock.core.model.PageTarget
@@ -165,6 +168,10 @@ internal fun PageCardContent(cardId: String, page: PageTarget, setCover: (String
     Text(route?.let { "${it.appName} · ${it.targetLabel}" } ?: url?.let { Uri.parse(it).host }.orEmpty(), style = MaterialTheme.typography.titleLarge)
     Text("确认于 ${formatTimestamp(page.verifiedAt)}", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
     var reading by rememberSaveable(cardId) { mutableStateOf(false) }
+    if (route != null && DAILY_NATIVE_PREVIEW) {
+        Button({ reading = true }, Modifier.testTag("open_live_page")) { Text("在卡坞内打开") }
+        if (reading) DailyPageDialog(listOf(PreviewPage(cardId, route.appName, page))) { reading = false }
+    }
     if (url != null && route == null) {
         Button({ reading = true }, Modifier.testTag("open_live_page")) { Text("在卡坞内打开") }
         if (reading) WebPageDialog(Uri.parse(url).host.orEmpty(), url) { reading = false }
@@ -222,7 +229,7 @@ internal fun CardCoverSettings(card: CardRecord, setCover: (String?) -> Unit) {
     val source = when {
         card.page?.url != null -> "实时网页"
         card.page?.route != null || card.rule?.sourceId == PAGE_FIELD_SOURCE || card.livePackage() != null ->
-            if (context.livePreviewAvailable()) "实时应用" else "应用封面"
+            if (context.livePreviewAvailable() || DAILY_NATIVE_PREVIEW) "实时应用" else "应用封面"
         card.rule?.sourceId?.startsWith("demo.") == true -> "演示封面"
         else -> "卡片摘要"
     }
@@ -265,16 +272,21 @@ internal fun rememberCover(coverUri: String?): ImageBitmap? {
 }
 
 
-/** 从当前对比对象选择两张页面卡；只把页面目标交给应用内调试入口。 */
+/** 从当前对比对象选择两张页面卡，按安装版本打开日常或实验预览。 */
 @Composable
 internal fun ComparePagePreviews(members: List<CardRecord>) {
     val context = LocalContext.current
     val pages = members.filter { it.page != null }
-    if (pages.size < 2 || !context.livePreviewAvailable()) return
+    if (pages.size < 2 || (!DAILY_NATIVE_PREVIEW && !context.livePreviewAvailable())) return
     var selecting by rememberSaveable { mutableStateOf(false) }
     var picked by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var comparing by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    if (comparing.isNotEmpty()) DailyPageDialog(comparing.mapNotNull { id ->
+        pages.find { it.id == id }?.let { PreviewPage(it.id, it.title, requireNotNull(it.page)) }
+    }) { comparing = emptyList() }
     fun launch(cards: List<CardRecord>) {
-        context.startActivity(context.livePreviewIntent().apply {
+        if (DAILY_NATIVE_PREVIEW) comparing = cards.map { it.id }
+        else context.startActivity(context.livePreviewIntent().apply {
             putStringArrayListExtra("compare_ids", ArrayList(cards.map { it.id }))
             putStringArrayListExtra("compare_titles", ArrayList(cards.map { it.title }))
             putStringArrayListExtra("compare_pages", ArrayList(cards.map { Json.encodeToString(requireNotNull(it.page)) }))
@@ -297,4 +309,42 @@ internal fun ComparePagePreviews(members: List<CardRecord>) {
         } },
         confirmButton = { TextButton({ launch(picked.map { id -> pages.first { it.id == id } }) }, enabled = picked.size == 2) { Text("打开对照") } },
         dismissButton = { TextButton({ selecting = false }) { Text("取消") } })
+}
+
+private data class PreviewPage(val id: String, val title: String, val target: PageTarget)
+
+/** 每个可见面板持有自己的来源；退出对照时一并释放对应的手机画面。 */
+@Composable
+private fun DailyPageDialog(pages: List<PreviewPage>, close: () -> Unit) {
+    val context = LocalContext.current
+    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.safeDrawingPadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text(if (pages.size == 1) pages.first().title else "双应用对照", Modifier.weight(1f))
+                    TextButton(close) { Text("关闭") }
+                }
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val pane: @Composable (PreviewPage, Modifier) -> Unit = { (id, title, page), modifier ->
+                        Column(modifier) {
+                            if (pages.size > 1) Text(title, Modifier.padding(horizontal = 12.dp), maxLines = 1)
+                            val route = page.route
+                            if (route != null) NativeLiveCover(id, route, Modifier.fillMaxSize(), route.packageName, true)
+                            else page.url?.let { url ->
+                                var unavailable by remember(url) { mutableStateOf(false) }
+                                WebLiveCover(url, Modifier.fillMaxWidth().weight(1f))
+                                TextButton({ unavailable = !context.openSavedPage(page) }) { Text("用系统打开链接") }
+                                if (unavailable) Text("设备无法打开该链接。", color = DockColors.Error)
+                            }
+                        }
+                    }
+                    if (maxWidth > maxHeight) Row(Modifier.fillMaxSize()) {
+                        pages.forEach { pane(it, Modifier.weight(1f).fillMaxHeight()) }
+                    } else Column(Modifier.fillMaxSize()) {
+                        pages.forEach { pane(it, Modifier.weight(1f).fillMaxWidth()) }
+                    }
+                }
+            }
+        }
+    }
 }

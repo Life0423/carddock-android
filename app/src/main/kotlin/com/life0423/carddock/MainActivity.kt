@@ -8,6 +8,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.life0423.carddock.ui.CardDockApp
 import com.life0423.carddock.ui.pageLink
@@ -39,7 +42,15 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
-        val controller = (application as CardDockApplication).container.controller
+        val app = (application as CardDockApplication).container
+        val controller = app.controller
+        // 强停会移除系统闹钟。用户重新打开应用时重建，广播独立唤醒时仍可正常投递。
+        if (savedInstanceState == null) lifecycleScope.launch {
+            val data = controller.state.first { !it.loading }
+            if (data.cardsReadable) app.reminders.sync(data.cards.mapNotNull { card ->
+                card.rule?.reminderPlan()?.let { card.id to it }
+            }.toMap(), reset = true)
+        }
         setContent {
             val viewModel: CardDockViewModel = viewModel(factory = CardDockViewModel.factory(controller))
             val state = viewModel.state.collectAsStateWithLifecycle()

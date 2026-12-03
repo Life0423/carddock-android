@@ -9,10 +9,15 @@ import com.life0423.carddock.core.model.RunInfo
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.port.PhoneCardAction
 import com.life0423.carddock.core.port.PhoneCardSource
+import com.life0423.carddock.core.port.PhoneStepResult
 import com.life0423.carddock.ui.openRoutes
 import com.wangzan101.mika.task.DockRoute
 import com.wangzan101.mika.task.DockRoutes
+import com.wangzan101.mika.core.agent.TaskState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
@@ -41,12 +46,35 @@ internal fun phoneCardSource(context: Context): PhoneCardSource = object : Phone
     override suspend fun perform(id: String, action: PhoneCardAction, taskId: String?): Unit = withContext(Dispatchers.IO) {
         when (action) {
             PhoneCardAction.REFRESH -> {
-                val row = requireNotNull(routes.get(id)) { "这张手机路线卡已经移除。" }
-                check(!row.askEachTime || row.slots.isEmpty()) { "请在路线回执中确认本次查询参数。" }
                 routes.execute(id)
             }
             PhoneCardAction.CANCEL -> routes.stop(id, expectedTaskId = taskId)
+            PhoneCardAction.CANCEL_WORKFLOW -> routes.stopWorkflow(id, requireNotNull(taskId))
             PhoneCardAction.DELETE -> routes.stop(id, delete = true, expectedTaskId = taskId)
+        }
+    }
+
+    /** 轮询组合自己的回执；需要人工处理时留给详情页，暂停等待时只停止本次任务。 */
+    override suspend fun workflowStep(id: String, receipt: String, resume: Boolean): PhoneStepResult = withContext(Dispatchers.IO) {
+        if (!resume && routes.execute(id, workflowReceipt = receipt) == null) return@withContext PhoneStepResult.FAILED
+        try {
+            var row = routes.get(id)
+            while (row?.taskId == receipt && row.busy) {
+                when (routes.reconcile(receipt)?.state) {
+                    is TaskState.WaitingInput, is TaskState.WaitingTakeover, is TaskState.WaitingConfirmation, is TaskState.Held ->
+                        return@withContext PhoneStepResult.NEEDS_USER
+                    else -> Unit
+                }
+                row = routes.get(id)
+                if (row?.taskId == receipt && row.busy) delay(500)
+            }
+            if (row?.taskId == receipt && row.phase == DockRoute.Phase.Ready && row.resultTaskId == receipt)
+                PhoneStepResult.VERIFIED else PhoneStepResult.FAILED
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) {
+                routes.stopWorkflow(id, receipt)
+            }
+            throw cancelled
         }
     }
 }
@@ -62,7 +90,8 @@ internal fun DockRoute.spaceCard(): CardRecord {
                 add(FieldValue("priceLabel", "价格口径", quote.key.label))
             }
             add(FieldValue("result", "核验结果", result))
-        },
+            if (resultGoal.isNotBlank()) add(FieldValue("target", "核验对象", resultGoal))
+        }.sortedBy { field -> fieldOrder.indexOf(field.key).takeIf { it >= 0 } ?: Int.MAX_VALUE },
         fetchedAt = resultAt,
         sourceLabel = sourcePackage ?: "手机路线回执",
     ) else null
@@ -73,7 +102,9 @@ internal fun DockRoute.spaceCard(): CardRecord {
         DockRoute.Phase.Stopped -> RunPhase.CANCELLED
         DockRoute.Phase.Draft, DockRoute.Phase.Scope -> RunPhase.IDLE
     }
-    return CardRecord(id = id, title = goal.ifBlank { "手机路线" }.take(40), phoneRoute = true,
+    val title = demand(defaultsAfterRun ?: slots).ifBlank { "手机路线" }.take(40)
+    return CardRecord(id = id, title = title, phoneDefaultTitle = title, phoneRoute = true,
+        phoneWorkflowAllowed = workflowAllowed, phoneTone = tone,
         snapshot = snapshot, run = RunInfo(taskId, status, if (stopping) "正在等待停止回执" else issue,
             endedAt = snapshot?.fetchedAt?.takeIf { status == RunPhase.SUCCEEDED }))
 }

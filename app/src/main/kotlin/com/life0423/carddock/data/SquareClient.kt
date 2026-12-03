@@ -203,8 +203,8 @@ internal class SquareClient(
         }
     }
 
-    suspend fun search(query: String): List<SquareEntry> = withContext(Dispatchers.IO) {
-        val path = "/templates?sort=latest&q=" + URLEncoder.encode(query, "UTF-8")
+    suspend fun search(query: String, popular: Boolean = false): List<SquareEntry> = withContext(Dispatchers.IO) {
+        val path = "/templates?sort=${if (popular) "popular" else "latest"}&q=" + URLEncoder.encode(query, "UTF-8")
         json.decodeFromString(send(state.value.endpoint, path, null, null))
     }
 

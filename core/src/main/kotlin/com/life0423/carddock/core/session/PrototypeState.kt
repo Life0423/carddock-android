@@ -8,6 +8,7 @@ import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.core.model.CloudCardKey
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateDefinition
+import com.life0423.carddock.core.port.PhoneStepResult
 
 /** 演示设备的四种观察。已经进入延时的那次读取用进入时的值，不受等待期间切换的影响。 */
 enum class DemoScenario { NORMAL, NEEDS_USER, READ_FAILURE, WRONG_TARGET }
@@ -79,6 +80,8 @@ data class PrototypeActions(
     val saveCloudPage: suspend (String, PageTarget, CloudCardKey, String?, String?) -> Boolean = { _, _, _, _, _ -> false },
     val applyRule: (TemplateDefinition) -> Unit = {},
     val runWorkflowStep: suspend (String) -> Boolean = { false },
+    val runPhoneWorkflowStep: suspend (String, String, Boolean) -> PhoneStepResult = { _, _, _ -> PhoneStepResult.FAILED },
+    val stopPhoneWorkflowStep: suspend (String, String) -> Unit = { _, _ -> },
     val trialPreparedTemplate: (TemplateDefinition) -> Unit = {},
     val renameCard: (String, String) -> Unit = { _, _ -> },
 )

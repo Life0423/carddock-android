@@ -307,6 +307,10 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, o
                         Box {
                             IconButton({ quickOpen = true }) { Icon(Icons.Rounded.Add, "快捷操作") }
                             DropdownMenu(quickOpen, { quickOpen = false }, shape = RoundedCornerShape(18.dp), containerColor = DockColors.Surface) {
+                                if (card?.phoneRoute == true && PhoneTools.available) DropdownMenuItem({ Text("路线回执与接管") }, {
+                                    quickOpen = false
+                                    com.life0423.carddock.openPhoneCardReceipt(context, card.id)
+                                })
                                 if (card == null && PhoneTools.available) DropdownMenuItem({ Text("自由操作") }, { quickOpen = false; PhoneTools.tasks(context) })
                                 if (card == null) DropdownMenuItem({ Text("跨卡整理") }, { quickOpen = false; onWorkspace() }, modifier = Modifier.testTag("assistant_workspace"))
                                 val quick = if (card == null) listOf("空间概览", "列出卡片") else listOfNotNull("查看近况", "刷新卡片".takeIf { card.rule != null || card.phoneRoute && PhoneTools.available }, if (card.pinOrder == null) "置顶卡片" else "取消置顶")

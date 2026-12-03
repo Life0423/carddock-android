@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.port.PhoneCardAction
+import com.life0423.carddock.core.port.PhoneStepResult
+import com.wangzan101.mika.core.replay.Route
 import com.life0423.carddock.data.CloudCard
 import com.wangzan101.mika.core.verify.CardPrice
 import com.wangzan101.mika.core.verify.PriceKey
@@ -23,6 +25,71 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class PhoneCardBridgeTest {
+    /** 通过真实草稿、发布、实例化和回退入口验证两张卡的独立绑定；设备回执用预置读数。 */
+    @Test fun routeDraftVersionsAndInstancesKeepIndependentTargets() = runBlocking {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val store = DockRoutes(context)
+        val draft = store.saveGoal("查询上海天气")
+        assertEquals(DockRoute.Phase.Draft, DockRoutes(context).get(draft)!!.phase)
+        val route = Route("weather", "查询{1}天气", 1, listOf("weather.app"), emptyMap(), emptyList(), lastUsedMs = 42)
+        val verified = store.get(draft)!!.copy(route = route, slots = listOf("上海"), scope = "核对上海天气",
+            phase = DockRoute.Phase.Ready, resultAt = 123, result = "晴", resultGoal = "查询上海天气")
+        store.prefs.edit().putString(draft, Json.encodeToString(DockRoute.serializer(), verified)).commit()
+        val template = store.save(draft)
+        val a = store.createAndRun(template, listOf("北京"))
+        val b = store.createAndRun(template, listOf("成都"))
+        assertEquals("核对北京天气", store.get(a)!!.scope)
+        assertEquals("查询成都天气", store.get(b)!!.spaceCard().title)
+        val edit = store.saveGoal("查询明日天气", store.get(template))
+        assertEquals("查询上海天气", store.get(template)!!.demand())
+        assertEquals(template, DockRoutes(context).get(edit)!!.templateId)
+        store.setAppearance(template, listOf("target", "result"), "海蓝")
+        assertEquals(2, store.get(template)!!.version)
+        assertEquals(1, store.get(a)!!.version)
+        store.configure(template, listOf("广州"), ask = true)
+        store.adopt(a)
+        assertEquals("查询广州天气", store.get(a)!!.demand())
+        assertTrue(store.get(a)!!.requiresParameters)
+        assertFalse(store.get(a)!!.workflowAllowed)
+        assertEquals("海蓝", store.get(a)!!.spaceCard().phoneTone)
+        store.restorePrevious(template)
+        val restored = DockRoutes(context).get(template)!!
+        assertEquals("查询上海天气", restored.demand())
+        assertEquals(listOf("target", "result"), restored.fieldOrder)
+        assertEquals(listOf("target", "result"), restored.spaceCard().snapshot!!.fields.map { it.key })
+        assertEquals("查询成都天气", store.get(b)!!.demand())
+        assertEquals("核对成都天气", store.get(b)!!.scope)
+        assertTrue(store.get(b)!!.workflowAllowed)
+        assertFalse(store.get(b)!!.copy(openPageOnRun = true).workflowAllowed)
+        // 此测试没有真机服务；该次临时参数启动失败后也必须还原默认值。
+        store.execute(b, listOf("杭州"))
+        assertEquals("查询成都天气", store.get(b)!!.demand())
+        assertEquals("核对成都天气", store.get(b)!!.scope)
+    }
+
+    /** 组合恢复只能接受本步骤自身的已核验回执，缓存的成功时间不能推进组合。 */
+    @Test fun workflowResumeMatchesVerifiedReceiptAndRejectsConfirmation() = runBlocking {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val store = DockRoutes(context)
+        val bridge = phoneCardSource(context)
+        val row = DockRoute("weather", "查询上海天气", "current", DockRoute.Phase.Ready, saved = true,
+            templateId = "template", resultAt = 42, result = "晴", resultTaskId = "previous")
+        fun write(item: DockRoute) {
+            store.prefs.edit().putString(item.id, Json.encodeToString(DockRoute.serializer(), item)).commit()
+        }
+        write(row)
+        assertEquals(PhoneStepResult.FAILED, bridge.workflowStep(row.id, "current", true))
+        assertEquals(PhoneStepResult.FAILED, bridge.workflowStep(row.id, "previous", true))
+        write(row.copy(phase = DockRoute.Phase.Running))
+        store.settled("current", "多云", true, null, emptyList(), "", at = 43)
+        assertEquals(PhoneStepResult.VERIFIED, bridge.workflowStep(row.id, "current", true))
+        write(row.copy(phase = DockRoute.Phase.Failed))
+        assertEquals(PhoneStepResult.FAILED, bridge.workflowStep(row.id, "current", true))
+        write(row.copy(slots = listOf("上海"), askEachTime = true))
+        assertEquals(PhoneStepResult.FAILED, bridge.workflowStep(row.id, "new", false))
+        assertEquals("current", store.get(row.id)!!.taskId)
+    }
+
     @Test fun scheduledRefreshRespectsConfirmationOnAnOlderSubscribedCard() {
         val context: Context = RuntimeEnvironment.getApplication()
         val routes = DockRoutes(context)

@@ -112,6 +112,7 @@ internal fun TemplatesScreen(
         ) {
             if (!files) {
                 if (PhoneTools.available) item(span = { GridItemSpan(maxLineSpan) }) { PhoneTools.Library() }
+                item(span = { GridItemSpan(maxLineSpan) }) { ReminderEntry(onUseTemplate) }
                 item(span = { GridItemSpan(maxLineSpan) }) { MarketEntry(cards, onUseTemplate) }
                 item(span = { GridItemSpan(maxLineSpan) }) { LegacyPersonalTemplates(templates, onUseTemplate) }
                 if (square != null) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -166,7 +167,7 @@ internal fun TemplatesScreen(
                                 Text(card.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text("JSON · 规则 v${rule.schemaVersion}", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
                             }
-                            if (rule.sourceId in setOf(MEITUAN_PACKAGE, com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE)) {
+                            if (SkillFile.portableTemplate(rule, templates) == null || rule.sourceId in setOf(MEITUAN_PACKAGE, com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE)) {
                                 Text("仅本机", Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium, color = DockColors.Muted)
                             } else {
                                 TextButton({

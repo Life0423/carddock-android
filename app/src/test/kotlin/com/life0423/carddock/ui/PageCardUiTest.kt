@@ -4,7 +4,6 @@ import android.content.Intent
 import android.app.Activity
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -12,7 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import com.life0423.carddock.CardDockApplication
 import com.life0423.carddock.core.model.CardRecord
@@ -41,7 +39,7 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class PageCardUiTest {
     @get:Rule
-    val compose = createAndroidComposeRule<ComponentActivity>()
+    val compose = dockComposeRule()
 
     @Test
     fun pageSaveRequiresUserConfirmationAfterLaunch() {

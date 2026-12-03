@@ -40,13 +40,20 @@ android {
         // 现场包采用正式版的界面和网络配置，沿用验收包签名及数据目录。
         create("field") {
             initWith(getByName("release"))
-            applicationIdSuffix = ".prototype"
+            applicationIdSuffix = providers.gradleProperty("carddockFieldSuffix").orElse(".prototype").get()
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
     }
 
-    sourceSets.getByName("field").java.srcDir("src/release/kotlin")
+    // 日常包的应用画面来自内嵌设备助手，基础包保留来源应用入口。
+    val dailyCover = if (phoneEnabled) "dailyPhone" else "dailyBasic"
+    listOf("release", "field").forEach { type ->
+        sourceSets.getByName(type).java.srcDir("src/$dailyCover/kotlin")
+    }
+    if (phoneEnabled) listOf("testRelease", "testField").forEach { type ->
+        sourceSets.maybeCreate(type).java.srcDir("src/dailyPhoneTest/kotlin")
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

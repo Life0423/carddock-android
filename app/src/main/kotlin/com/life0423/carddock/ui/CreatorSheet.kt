@@ -216,6 +216,11 @@ internal fun CreatorSheet(
                             modifier = Modifier.fillMaxWidth().testTag("creator_prompt"),
                         )
                     }
+                    draft.template?.let { ShoppingRuleOptions(it, !busy, actions.applyRule) }
+                    if (!busy && (showOptions || draft.prompt.startsWith("打开"))) LocalAppPicker { selected ->
+                        actions.changePrompt(selected.examplePrompt)
+                        actions.applyRule(selected)
+                    }
                     if (draft.phase == RunPhase.NEEDS_USER && cover != null &&
                         com.life0423.carddock.platform.CardDockAccessibilityService.instance == null) {
                         val context = androidx.compose.ui.platform.LocalContext.current

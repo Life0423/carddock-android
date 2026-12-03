@@ -20,8 +20,17 @@ internal data class MealQuote(val store: String, val product: String, val choice
 
 private val cartLabel = Regex("""[¥￥]\s*([0-9]+(?:\.\d{1,2})?)\s*加入购物车""")
 private val listingLabel = Regex("""^(.+?)\s+[¥￥]?\d+(?:\.\d{1,2})?元(?:\s|$)""")
+private val bookUrl = Regex("""https://(?:e\.tb\.cn/h\.[A-Za-z0-9_-]{4,80}|item\.taobao\.com/item\.htm\?id=[1-9][0-9]{5,19})(?=$|[\s，。！、】)）])""")
 
-private fun DetailWindow.storeName(): String? = nodes.filter { it.visible && it.id == "$SHOP_MEAL:id/tv_address" }
+/** 分享文案须含唯一的官方商品地址。屏幕核对通过后才向用户展示这个地址。 */
+internal fun bookShareCandidate(text: String): String? = bookUrl.findAll(text).map { it.value }.distinct().singleOrNull()
+
+internal fun Context.openBookLink(link: String): Boolean = try {
+    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(SHOP_BOOKS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    true
+} catch (_: ActivityNotFoundException) { false } catch (_: SecurityException) { false }
+
+internal fun DetailWindow.storeName(): String? = nodes.filter { it.visible && it.id == "$SHOP_MEAL:id/tv_address" }
     .map { it.label }.distinct().singleOrNull()?.takeIf { it.isNotBlank() &&
         it !in setOf("选择餐厅", "请选择门店", "正在定位") && !it.startsWith("定位中") }
 
@@ -46,7 +55,7 @@ internal fun DetailWindow.mealQuote(store: String): MealQuote? {
 private fun CardDockAccessibilityService.addMealOnce(confirmed: MealQuote): Boolean {
     val root = rootInActiveWindow ?: return false
     try {
-        if (root.packageName?.toString() != SHOP_MEAL) return false
+        if (AccessibilityNodeInfo.obtain(root).readDetailFrame(SHOP_MEAL).mealQuote(confirmed.store) != confirmed) return false
         val buttons = root.findAccessibilityNodeInfosByViewId("$SHOP_MEAL:id/rl_add_cart")
         try {
             val button = buttons.singleOrNull { it.isVisibleToUser && it.isEnabled && it.isClickable } ?: return false
@@ -107,6 +116,7 @@ internal suspend fun CardDockAccessibilityService.readShoppingMeal(
     var store: String? = null
     var entered = false
     var last: MealQuote? = null
+    var before: MealCartCounts? = null
     return withTimeoutOrNull(120_000) {
         while (CardDockAccessibilityService.instance === this@readShoppingMeal) {
             delay(240)
@@ -129,13 +139,23 @@ internal suspend fun CardDockAccessibilityService.readShoppingMeal(
             if (mode != null) store = page.storeName().takeIf { mode == "到店取餐" }
             if (confirmed != null && store != null && store != confirmed.store)
                 return@withTimeoutOrNull "门店已变化，请重新核对。"
+            if (confirmed != null && mode == "到店取餐" && store == confirmed.store && page.mealQuote(confirmed.store) == null) {
+                val total = menuCartCount(page)
+                if (total != null && total != before?.total) {
+                    before = readMealBag(confirmed, total, close = true)
+                        ?: return@withTimeoutOrNull "未能核对加购前的购物袋明细，请重新核对搭配。"
+                }
+            }
             val selection = store?.let(page::mealQuote)
             last = selection
             if (confirmed != null && selection != null) {
                 if (selection != confirmed) return@withTimeoutOrNull "商品、搭配或实时价已变化，请重新核对。"
-                val clicked = addMealOnce(confirmed)
-                return@withTimeoutOrNull if (clicked) "已发送一次加购，请在官方购物车核对。"
-                    else "加购未确认受理，请查看官方购物车。"
+                val baseline = before ?: return@withTimeoutOrNull "未取得同店购物袋的初始件数，请从到店取餐菜单重试。"
+                if (!addMealOnce(confirmed)) return@withTimeoutOrNull "加购未确认受理，请查看官方购物车。"
+                val after = readMealBag(confirmed, baseline.total + 1, close = false)
+                return@withTimeoutOrNull if (after?.matching == baseline.matching + 1)
+                    "官方购物车已核对：${confirmed.product} 同一搭配由 ${baseline.matching} 份增至 ${after.matching} 份。"
+                else "已发出一次加购，未核对到相同搭配增加 1 份。请在官方购物车查看。"
             }
         }
         "页面读取已断开。"
@@ -144,7 +164,7 @@ internal suspend fun CardDockAccessibilityService.readShoppingMeal(
 
 /** 搜索只取可见候选。用户选择后重新匹配该行，只点一次，读回同一详情并留在官方应用。 */
 internal suspend fun CardDockAccessibilityService.readShoppingBooks(
-    keyword: String, count: Int, selected: String?, onResults: (List<String>) -> Unit,
+    keyword: String, count: Int, selected: String?, onDetail: (String) -> Unit = {}, onResults: (List<String>) -> Unit,
 ): String {
     var clicked = false
     var entered = false
@@ -160,8 +180,10 @@ internal suspend fun CardDockAccessibilityService.readShoppingBooks(
             if (page.isLogin()) return@withTimeoutOrNull "请先在淘宝完成登录。"
             if (clicked) {
                 val detail = page.mainBookTitle() ?: continue
-                return@withTimeoutOrNull if (detail.filterNot(Char::isWhitespace) == selected?.filterNot(Char::isWhitespace))
-                    "已核对同一商品，详情已交给淘宝。" else "详情标题与所选商品不一致，请在淘宝核对。"
+                if (detail.filterNot(Char::isWhitespace) != selected?.filterNot(Char::isWhitespace))
+                    return@withTimeoutOrNull "详情标题与所选商品不一致，请在淘宝核对。"
+                onDetail(detail)
+                return@withTimeoutOrNull "请从这件商品的官方分享菜单复制链接，再回卡坞核验。"
             }
             val rows = page.bookListings(keyword)
             if (selected == null && rows.isNotEmpty()) {
@@ -179,4 +201,32 @@ internal suspend fun CardDockAccessibilityService.readShoppingBooks(
         }
         "页面读取已断开。"
     } ?: "未在淘宝当前页面核对到目标，可在官方应用继续查找。"
+}
+
+/** 先读到独立搜索页，再复开用户粘贴的链接；旧商品详情不能充当复开回执。 */
+internal suspend fun CardDockAccessibilityService.verifyBookLink(
+    query: String, expected: String, link: String, onVerified: () -> Unit,
+): String {
+    var opened = false
+    return withTimeoutOrNull(35_000) {
+        while (CardDockAccessibilityService.instance === this@verifyBookLink) {
+            delay(250)
+            val page = observeDetail(SHOP_BOOKS) ?: continue
+            if (page.source != SHOP_BOOKS) continue
+            if (page.isLogin()) return@withTimeoutOrNull "请先在淘宝完成登录。"
+            if (!opened) {
+                if (page.bookListings(query).isEmpty() || page.mainBookTitle() != null) continue
+                if (!openBookLink(link)) return@withTimeoutOrNull "无法在官方淘宝打开分享链接。"
+                opened = true
+            } else {
+                val title = page.mainBookTitle() ?: continue
+                if (title != expected) return@withTimeoutOrNull "分享链接打开了不同的商品，未保存链接。"
+                onVerified()
+                startActivity(Intent(this@verifyBookLink, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                return@withTimeoutOrNull "分享链接已复开，官方详情标题一致。"
+            }
+        }
+        "页面读取已断开。"
+    } ?: "未能从分享链接复开并核对商品详情。"
 }

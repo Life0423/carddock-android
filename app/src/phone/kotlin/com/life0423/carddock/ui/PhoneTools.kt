@@ -18,6 +18,7 @@ internal object PhoneTools {
     const val available = true
     fun trial(context: Context) = context.openRoutes()
     fun tasks(context: Context) = context.openFreeTask()
+    fun vision(context: Context) = context.startActivity(Intent(context, VisionSettingsActivity::class.java))
     fun settings(context: Context) = context.startActivity(Intent(context, PhoneSettingsActivity::class.java))
 
     @Composable fun Library() {

@@ -82,6 +82,9 @@ internal fun ComparisonValue(card: CardRecord, metric: ComparisonMetric, modifie
             if (unavailable) Text("设备无法打开来源应用。", color = DockColors.Error)
         }
     }, dismissButton = {
+        if (card.phoneRoute && PhoneTools.available) TextButton({
+            com.life0423.carddock.openPhoneCardReceipt(context, card.id)
+        }) { Text("打开路线回执") }
         if (target != null) TextButton({
             try {
                 context.startActivity(target)

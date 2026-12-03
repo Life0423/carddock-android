@@ -60,6 +60,13 @@ class AppContainer(context: Context) {
         override suspend fun inspect(sourceId: String, targetKey: String): DeviceResponse =
             when (sourceId) {
                 cainiaoEmptyTemplate.rule.sourceId -> nativeDevice.inspect(sourceId, targetKey)
+                LAUNCHER_SOURCE -> {
+                    val app = appContext.launchableApps(targetKey.substringBefore('/')).resolveSaved(targetKey)
+                    if (app == null) DeviceResponse.NeedsUser("该应用入口已变化，请重新选择。")
+                    else DeviceResponse.Ready(com.life0423.carddock.core.port.DeviceSnapshot(
+                        sourceId, targetKey, mapOf("entry" to app.label), "本机桌面启动入口"))
+                }
+                REMINDER_SOURCE -> previewReminder(targetKey)
                 FANQIE_PACKAGE -> inspectShelf(targetKey)
                 LUNCH_SOURCE -> inspectLunch(targetKey)
                 MEITUAN_PACKAGE -> meituanDevice.inspect(sourceId, targetKey)
@@ -75,6 +82,7 @@ class AppContainer(context: Context) {
             }
     }
 
+    internal val reminders by lazy { com.life0423.carddock.platform.LocalAlarms(appContext) }
     internal val marketWatch by lazy { com.life0423.carddock.platform.MarketWatch(appContext) }
     internal val square = com.life0423.carddock.data.SquareClient(appContext)
 
@@ -82,7 +90,7 @@ class AppContainer(context: Context) {
         // applicationContext：文件跟进程走，不跟某个 Activity。
         store = AtomicFileCardStore(appContext, json, templates),
         phoneCards = phoneCardSource(appContext),
-        compiler = TemplateRuleCompiler(templates) { instructions, demand ->
+        compiler = TemplateRuleCompiler(templates, matchLaunch = appContext::compileLaunch) { instructions, demand ->
             requestWorkspaceModel(appContext, instructions, demand)
         },
         engine = RuleEngine(routedDevice),
@@ -95,6 +103,13 @@ class AppContainer(context: Context) {
     // 不阻塞构造。读成功才发布磁盘或种子；读失败则结束 loading，集合为空且不可写。
     init {
         applicationScope.launch { controller.initialize() }
+        applicationScope.launch {
+            controller.state.map { state ->
+                if (state.loading || !state.cardsReadable) null else state.cards.mapNotNull { card ->
+                    card.rule?.reminderPlan()?.let { card.id to it }
+                }.toMap()
+            }.distinctUntilChanged().collect { plans -> if (plans != null) reminders.sync(plans) }
+        }
         applicationScope.launch {
             controller.state.map { state ->
                 if (state.loading || !state.cardsReadable) null else state.cards.filter { it.isMarketWatch() }

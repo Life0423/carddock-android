@@ -13,6 +13,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.core.session.PrototypeActions
 import com.life0423.carddock.core.session.PrototypeState
+import com.life0423.carddock.core.port.PhoneStepResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -21,7 +23,8 @@ import kotlinx.serialization.json.Json
 import java.util.UUID
 
 @Serializable
-private data class CardWorkflow(val id: String, val name: String, val steps: List<String>, val next: Int? = null, val message: String = "")
+private data class CardWorkflow(val id: String, val name: String, val steps: List<String>, val next: Int? = null,
+    val message: String = "", val receipt: String? = null)
 
 @Composable
 internal fun TaskSpace(state: PrototypeState, actions: PrototypeActions, compare: Boolean, back: () -> Unit,
@@ -56,7 +59,7 @@ internal fun TaskSpace(state: PrototypeState, actions: PrototypeActions, compare
             Text("组合任务卡", style = MaterialTheme.typography.headlineSmall)
             OutlinedTextField(name, { name = it.take(40) }, label = { Text("流程名称") }, singleLine = true)
             Text("依次点选任务卡，序号就是执行顺序。")
-            state.cards.filter { it.rule != null }.forEach { card ->
+            state.cards.filter { it.rule != null || PhoneTools.available && it.phoneWorkflowAllowed }.forEach { card ->
                 val index = steps.indexOf(card.id)
                 FilterChip(index >= 0, { steps = if (index >= 0) steps - card.id else steps + card.id },
                     label = { Text((if (index >= 0) "${index + 1}. " else "") + card.title) })
@@ -109,17 +112,40 @@ internal fun TaskSpace(state: PrototypeState, actions: PrototypeActions, compare
                                         for (i in (pending ?: 0) until flow.steps.size) {
                                             val id = flow.steps[i]
                                             val title = byId[id]?.title ?: "已移除的卡"
-                                            record(flow.copy(next = i, message = ""))
-                                            if (!actions.runWorkflowStep(id)) {
-                                                record(flow.copy(next = i, message = "停在「$title」，请查看此卡的执行状态。"))
+                                            val saved = flow.receipt.takeIf { i == pending }
+                                            val receipt = if (byId[id]?.phoneRoute == true) saved ?: UUID.randomUUID().toString() else null
+                                            val current = flow.copy(next = i, message = "", receipt = receipt)
+                                            record(current)
+                                            val result = try {
+                                                if (receipt != null) actions.runPhoneWorkflowStep(id, receipt, saved != null)
+                                                else if (actions.runWorkflowStep(id)) PhoneStepResult.VERIFIED else PhoneStepResult.FAILED
+                                            } catch (cancelled: CancellationException) {
+                                                record(current.copy(receipt = null))
+                                                throw cancelled
+                                            }
+                                            if (result != PhoneStepResult.VERIFIED) {
+                                                val needsUser = result == PhoneStepResult.NEEDS_USER
+                                                record(current.copy(receipt = receipt.takeIf { needsUser },
+                                                    message = if (needsUser) "请打开「$title」的路线回执接管，处理后继续执行。"
+                                                        else "停在「$title」，请查看此卡的执行状态。"))
                                                 return@launch
                                             }
-                                            if (i + 1 == flow.steps.size) record(flow.copy(next = null, message = "全部 ${flow.steps.size} 张卡已核验"))
+                                            if (i + 1 == flow.steps.size) record(flow.copy(next = null, receipt = null, message = "全部 ${flow.steps.size} 张卡已核验"))
+                                            else record(flow.copy(next = i + 1, receipt = null, message = ""))
                                         }
                                     } finally { active = null }
                                 }
                             }, enabled = active == null && flow.steps.all { it in byId }) { Text(if (pending != null) "继续执行" else "执行流程") }
-                            TextButton({ removing = flow }, enabled = active == null) { Text("移除流程") }
+                            if (pending != null) TextButton({
+                                scope.launch {
+                                    try {
+                                        flow.receipt?.let { actions.stopPhoneWorkflowStep(flow.steps[pending], it) }
+                                        record(flow.copy(next = null, receipt = null, message = "流程已取消"))
+                                    } catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (error: Exception) { record(flow.copy(message = error.localizedMessage ?: "未收到停止回执")) }
+                                }
+                            }, enabled = active == null) { Text("取消流程") }
+                            else TextButton({ removing = flow }, enabled = active == null) { Text("移除流程") }
                         }
                     }
                 }
