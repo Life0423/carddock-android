@@ -38,8 +38,9 @@ internal class MikaTasksActivity : ComponentActivity() {
     }
 
     /** 页面上的显式返回空间动作可以跨过自由操作 Activity，同时保留旧编辑器的需求草稿。 */
-    private fun returnToSpace(drafts: Boolean) {
+    private fun returnToSpace(drafts: Boolean, publishedId: String?) {
         startActivity(Intent(this, MainActivity::class.java).setAction(if (drafts) MainActivity.SHOW_ROUTE_DRAFTS else MainActivity.SHOW_ROUTE_SPACE)
+            .putExtra(MainActivity.PUBLISHED_ROUTE_ID, publishedId)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
     }

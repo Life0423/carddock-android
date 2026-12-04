@@ -3,11 +3,14 @@ package com.life0423.carddock.platform.mika
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
+import android.media.ImageReader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.RemoteException
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.Surface as DisplaySurface
 import android.view.TextureView
@@ -56,12 +59,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.life0423.carddock.ui.theme.CardDockTheme
+import com.life0423.carddock.ui.HOME_FRAME_INTERVAL_MS
 import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.core.model.PageRoute
 import com.life0423.carddock.platform.routes.PageRouteActivity
@@ -76,6 +81,8 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** 用户手动选择调试目标。预览接管、操作、收起和原应用交接均不需要模型。 */
@@ -113,7 +120,7 @@ class LivePreviewActivity : ComponentActivity() {
                         Comparison(comparison)
                     } else {
                         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                            Experiment(choices, allowCoverCapture, panes.getOrPut(singleId) { PreviewMemory() }, selectSingle = requestedPackage != null)
+                            Experiment(choices, allowCoverCapture, panes.getOrPut(singleId) { PreviewMemory(singleId) }, selectSingle = requestedPackage != null)
                         }
                     }
                 }
@@ -166,7 +173,7 @@ class LivePreviewActivity : ComponentActivity() {
 
     @Composable
     private fun PairPane(pane: PreviewPane) {
-        val memory = panes.getOrPut(pane.id) { PreviewMemory() }
+        val memory = panes.getOrPut(pane.id) { PreviewMemory(pane.id) }
         var folded by remember { mutableStateOf(memory.folded) }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(pane.title, Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.labelLarge)
@@ -284,6 +291,7 @@ class LivePreviewActivity : ComponentActivity() {
                         val stamp = texture.frameTime
                         if (stamp > (memory.lastFrame?.time ?: 0)) {
                             texture.capture(256)?.let { memory.lastFrame = PreviewFrame(it, stamp) }
+                            texture.keepHomeFrame()
                         }
                     } else if (message == null && android.os.SystemClock.uptimeMillis() - start > 5_000) {
                         message = "目标应用暂未显示。"
@@ -442,7 +450,7 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val state by lifecycle.currentStateFlow.collectAsState()
     val helper by LivePreviewHandoff.display.collectAsStateWithLifecycle()
-    val memory = remember(cardId) { panes.getOrPut(cardId) { PreviewMemory() } }
+    val memory = remember(cardId) { panes.getOrPut(cardId) { PreviewMemory(cardId) } }
     val target = PreviewTarget(packageName, route?.appName ?: packageName, null, route)
     DisposableEffect(memory) {
         onDispose {
@@ -503,6 +511,7 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
                             }
                             if (!live && message == null && android.os.SystemClock.uptimeMillis() - started > 5000)
                                 message = "来源暂时无法显示"
+                            if (live && !navigating) view.keepHomeFrame()
                             delay(700)
                         }
                     }
@@ -525,6 +534,83 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
     }
 }
 
+private val thumbnailSlot = Mutex()
+
+/** 调试助手已连接时复用同卡会话，否则借一块虚拟屏；只为可见卡片取一帧。 */
+@Composable
+internal fun rememberNativeThumbnailCapture(key: NativeFrameKey): (suspend () -> Unit)? {
+    val helper by LivePreviewHandoff.display.collectAsStateWithLifecycle()
+    val display = helper ?: return null
+    if (Build.VERSION.SDK_INT < 34) return null
+    val context = LocalContext.current
+    return remember(key, display, context) {
+        val capture: suspend () -> Unit = {
+            thumbnailSlot.withLock {
+                if (key.route == null || PageRouteService.instance != null) {
+                    captureDebugThumbnail(key, context, display)
+                }
+            }
+        }
+        capture
+    }
+}
+
+/** ImageReader 直接接收 Android 合成到非安全虚拟屏的内容，取帧结束或取消即还屏。 */
+private suspend fun captureDebugThumbnail(key: NativeFrameKey, context: android.content.Context, helper: ILivePreviewDisplay) {
+    val target = PreviewTarget(key.packageName, key.route?.appName ?: key.packageName, null, key.route)
+    val memory = panes.getOrPut(key.cardId) { PreviewMemory(key.cardId) }
+    val previous = memory.running
+    if (previous != null && (!memory.target.sameSource(target) || previous.helper.asBinder() != helper.asBinder())) return
+    previous?.viewer?.let { it.keepHomeFrame(); return }
+    val metrics = context.resources.displayMetrics
+    val width = 360
+    val shortSide = minOf(metrics.widthPixels, metrics.heightPixels)
+    val height = width * maxOf(metrics.widthPixels, metrics.heightPixels) / shortSide
+    val dpi = width * metrics.densityDpi / shortSide
+    ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2).use { reader ->
+        val session = if (previous != null) {
+            if (helper.call { attachSurface(previous.id, reader.surface, width, height, dpi) } != true) return
+            previous
+        } else {
+            val id = helper.call { openPreview(reader.surface, width, height, dpi, key.packageName, null) } ?: return
+            if (id < 0) return
+            if (!memory.target.sameSource(target)) memory.lastFrame = null
+            memory.target = target
+            PreviewSession(helper, id, width, height).also { memory.running = it }
+        }
+        try {
+            key.captureVerified(session.id) { after ->
+                withContext(Dispatchers.IO) {
+                    reader.acquireLatestImage()?.use image@{ image ->
+                        if (image.timestamp <= after || helper.call { showsTarget(session.id) } != true) return@image null
+                        // ImageReader 每行可能有填充，只保留实际显示区域。
+                        val plane = image.planes[0]
+                        val rowBytes = width * plane.pixelStride
+                        val input = plane.buffer
+                        val packed = if (rowBytes == plane.rowStride) input else java.nio.ByteBuffer.allocateDirect(rowBytes * height).apply {
+                            for (y in 0 until height) {
+                                input.limit(y * plane.rowStride + rowBytes)
+                                input.position(y * plane.rowStride)
+                                put(input)
+                            }
+                            rewind()
+                        }
+                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.copyPixelsFromBuffer(packed) }
+                    }
+                }
+            }
+        } finally {
+            // 用户在取帧期间展开卡片时，纹理已接管同一会话，不能再关闭它。
+            if (memory.running === session && session.viewer == null) {
+                if (previous == null) {
+                    memory.end(keepFrame = true)
+                    if (memory.lastFrame == null) panes.remove(key.cardId, memory)
+                } else helper.call { attachSurface(session.id, null, 0, 0, 0) }
+            }
+        }
+    }
+}
+
 internal const val DAILY_NATIVE_PREVIEW = false
 private const val PHONE_ASPECT = 400f / 700f
 private val panes = mutableMapOf<String, PreviewMemory>()
@@ -536,13 +622,14 @@ private fun PreviewTarget?.sameSource(target: PreviewTarget): Boolean =
 private data class PreviewFrame(val bitmap: Bitmap, val time: Long)
 
 /** 在同一进程内按面板保留实验会话。收起释放本地 Surface，原任务留在同一个助手屏。 */
-private class PreviewMemory {
+private class PreviewMemory(val cardId: String) {
     var folded = false
     var target: PreviewTarget? = null
     var running: PreviewSession? = null
     var lastFrame: PreviewFrame? = null
 
     fun end(keepFrame: Boolean = false) {
+        running?.viewer?.keepHomeFrame(finalFrame = true)
         running?.let { session -> session.helper.call { closePreview(session.id); true } }
         running = null
         if (!keepFrame) {
@@ -577,6 +664,19 @@ private class PreviewTexture(
     var allowInput = false
     var frameTime: Long = 0
         private set
+    val homeKey = NativeFrameKey(memory.cardId, target.route, target.packageName)
+
+    /** 只将当前可见目标任务的纹理交给首页，复用活动已有的小图；收起时再留最后一帧。 */
+    fun keepHomeFrame(finalFrame: Boolean = false) {
+        val session = memory.running?.takeIf { it.viewer === this } ?: return
+        if (target.url != null || frameTime == 0L) return
+        val cached = nativeFrames.get(homeKey)
+        if (cached != null && (cached.capturedAt == frameTime || !finalFrame &&
+                SystemClock.elapsedRealtime() - cached.receivedAt < HOME_FRAME_INTERVAL_MS)) return
+        if (helper.call { showsTarget(session.id) } != true || !homeKey.matchesPage(session.id)) return
+        val bitmap = memory.lastFrame?.takeIf { it.time == frameTime }?.bitmap ?: capture(256) ?: return
+        homeKey.saveFrame(NativeFrame(bitmap, frameTime))
+    }
 
     init {
         contentDescription = "${target.label}实时画面"
@@ -633,6 +733,7 @@ private class PreviewTexture(
     }
 
     override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+        keepHomeFrame(finalFrame = true)
         memory.running?.takeIf { it.viewer === this }?.let { session ->
             session.viewer = null
             session.helper.call { attachSurface(session.id, null, 0, 0, 0) }

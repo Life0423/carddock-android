@@ -1,5 +1,6 @@
 package com.life0423.carddock.platform.mika
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.hardware.display.DisplayManager
 import android.os.RemoteException
@@ -70,17 +71,57 @@ private class LiveSource(val shell: IMikaShell, val display: AgentDisplay, val p
     }
 }
 
+/** 只复用用户已连接的助手。每次取一帧后交还后台任务，展开和缩略图共用同一组预览窗口。 */
+@Composable
+internal fun rememberNativeThumbnailCapture(key: NativeFrameKey): (suspend () -> Unit)? {
+    val context = LocalContext.current
+    val phone = remember(context) { PhoneServices.of(context) }
+    val connected by phone.hub.shell.collectAsStateWithLifecycle()
+    val shell = connected ?: return null
+    return remember(context, key, shell) {
+        val transition = cardTransitions.getOrPut(key.cardId) { Mutex() }
+        val capture: suspend () -> Unit = {
+            transition.withLock {
+                previewSlots.withPermit {
+                    if (key.route == null || PageRouteService.instance != null) previewFailure {
+                        showSource(shell, context, key.packageName) { session, task ->
+                            val display = session.display
+                            key.captureVerified(display.displayId) { after ->
+                                withContext(Dispatchers.IO) {
+                                    if ((display.lastFrameAt() ?: 0L) <= after || session.task() != task) return@withContext null
+                                    display.frames.value
+                                }
+                            }
+                            null
+                        }
+                    }
+                }
+            }
+        }
+        capture
+    }
+}
+
+/** 两个预览入口共用系统拒绝原因，离开前台的协程取消仍交给窗口的 finally 处理。 */
+private suspend fun previewFailure(open: suspend () -> String?): String? = try {
+    open()
+} catch (cancelled: kotlinx.coroutines.CancellationException) {
+    throw cancelled
+} catch (_: RemoteException) {
+    "手机助手连接已断开"
+} catch (_: IllegalStateException) {
+    "系统未能创建预览屏"
+} catch (_: SecurityException) {
+    "系统限制了此来源的预览"
+}
+
 /** 已连接的助手直接呈现卡面。用户手工收起后保留最后一帧，展开可继续来源任务。 */
 @Composable
 internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifier = Modifier,
     packageName: String, expanded: Boolean) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val metrics = context.resources.displayMetrics
-    val shortSide = minOf(metrics.widthPixels, metrics.heightPixels)
-    // 让来源使用本机的纵横比和逻辑宽度，在较小的卡面中再等比缩放整帧。
-    val displayHeight = (540f * maxOf(metrics.widthPixels, metrics.heightPixels) / shortSide).roundToInt()
-    val displayDpi = (540f * metrics.densityDpi / shortSide).roundToInt()
+    val frameKey = remember(cardId, route, packageName) { NativeFrameKey(cardId, route, packageName) }
     val phone = remember(context) { PhoneServices.of(context) }
     val transition = remember(cardId) { cardTransitions.getOrPut(cardId) { Mutex() } }
     val connected by phone.hub.shell.collectAsStateWithLifecycle()
@@ -125,7 +166,7 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
                             message = "等待预览窗口"
                             previewSlots.withPermit {
                                 message = null
-                                val failure = showSource(shell, context.getSystemService(DisplayManager::class.java), packageName, displayHeight, displayDpi) { session, task ->
+                                val failure = previewFailure { showSource(shell, context, packageName) { session, task ->
                                     source = session
                                     if (route != null && followedTask != task) navigation = launch {
                                         val service = PageRouteService.instance
@@ -134,29 +175,32 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
                                         if (message == null) followedTask = task
                                     }.also { job -> job.invokeOnCompletion { if (navigation === job) navigation = null } }
                                     // 只展示本次来源任务的画面。来源跳到其他应用时关闭窗口并清掉快照。
-                                    session.display.frames.first { image ->
-                                        if (image == null) return@first false
-                                        if (withContext(Dispatchers.IO) { session.task() } != task) {
-                                            frame = null
-                                            navigation?.cancel()
-                                            true
-                                        } else {
-                                            frame = image
-                                            frameAt = System.currentTimeMillis()
-                                            false
+                                    var lastVerified: NativeFrame? = null
+                                    try {
+                                        session.display.frames.first { image ->
+                                            if (image == null) return@first false
+                                            if (withContext(Dispatchers.IO) { session.task() } != task) {
+                                                frame = null
+                                                lastVerified = null
+                                                navigation?.cancel()
+                                                true
+                                            } else {
+                                                frame = image
+                                                frameAt = System.currentTimeMillis()
+                                                lastVerified = NativeFrame(image, frameAt)
+                                                false
+                                            }
                                         }
+                                    } finally {
+                                        // 交还屏幕前才缓存在当前目标页看到的最后一帧，避免持续读取窗口树。
+                                        val last = lastVerified
+                                        if (last != null && frameKey.matchesPage(session.display.displayId)) frameKey.saveFrame(last)
                                     }
                                     "来源已切换，请在原应用继续或重试预览"
-                                }
+                                } }
                                 message = failure
                             }
                         }
-                    } catch (_: RemoteException) {
-                        message = "手机助手连接已断开"
-                    } catch (_: IllegalStateException) {
-                        message = "系统未能创建预览屏"
-                    } catch (_: SecurityException) {
-                        message = "系统限制了此来源的预览"
                     } finally {
                         source = null
                         navigation = null
@@ -230,8 +274,14 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
 }
 
 /** 在 IO 线程创建并归还此来源的虚拟屏，只在收到目标任务的帧后将会话交给界面。 */
-private suspend fun showSource(shell: IMikaShell, manager: DisplayManager, packageName: String,
-    displayHeight: Int, displayDpi: Int, show: suspend kotlinx.coroutines.CoroutineScope.(LiveSource, Int) -> String?): String? = withContext(Dispatchers.IO) {
+private suspend fun showSource(shell: IMikaShell, context: Context, packageName: String,
+    show: suspend kotlinx.coroutines.CoroutineScope.(LiveSource, Int) -> String?): String? = withContext(Dispatchers.IO) {
+    // 两种预览共用本机纵横比和逻辑宽度，在卡面中再缩放来源画面。
+    val metrics = context.resources.displayMetrics
+    val shortSide = minOf(metrics.widthPixels, metrics.heightPixels)
+    val displayHeight = (540f * maxOf(metrics.widthPixels, metrics.heightPixels) / shortSide).roundToInt()
+    val displayDpi = (540f * metrics.densityDpi / shortSide).roundToInt()
+    val manager = context.getSystemService(DisplayManager::class.java)
     val display = AgentDisplay(shell, 540, displayHeight, displayDpi, manager)
     var started = false
     try {

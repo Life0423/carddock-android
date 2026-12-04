@@ -40,6 +40,7 @@ internal const val MEITUAN_DELIVERY = "美团配送进度"
 /** 每张卡保存自己的订单绑定，确认前仍走同一个试运行通道。 */
 internal fun meituanOrderTemplate(order: MeituanOrderTarget) = TemplateDefinition(
     id = if (order.delivery) "meituan-delivery" else "meituan-history",
+    catalogCategory = if (order.delivery) com.life0423.carddock.core.model.TemplateCategory.FOOD else com.life0423.carddock.core.model.TemplateCategory.BILL,
     title = if (order.delivery) MEITUAN_DELIVERY else MEITUAN_HISTORY, kind = TemplateKind.DELIVERY,
     description = "打开并核验同一笔美团外卖订单。", examplePrompt = if (order.delivery) MEITUAN_DELIVERY else MEITUAN_HISTORY,
     rule = RuleSpec(

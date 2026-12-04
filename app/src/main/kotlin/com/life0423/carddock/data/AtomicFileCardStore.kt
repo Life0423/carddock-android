@@ -74,7 +74,15 @@ class AtomicFileCardStore(
                     }
                 }
             }
-            val space = SpaceRecords(cards, stored.groups)
+            val groups = if (stored.version < 6 && stored.groups.isNotEmpty()) {
+                val byId = cards.associateBy { it.id }
+                stored.groups.map { group ->
+                    val keys = group.memberCardIds.mapNotNull { byId[it]?.cloud }
+                    if (keys.size == group.memberCardIds.size && keys.map { it.scope }.distinct().size == 1)
+                        group.copy(legacyCloudMembers = keys) else group
+                }
+            } else stored.groups
+            val space = SpaceRecords(cards, groups)
             validate(space)
             space
         }
@@ -145,8 +153,8 @@ class AtomicFileCardStore(
             rule?.let(RuleValidator::validate)?.let { throw IOException("Invalid stored rule: ${it.code}") }
         }
         val groupIds = mutableSetOf<String>()
-        val assigned = mutableSetOf<String>()
         for (group in space.groups) {
+            val assigned = mutableSetOf<String>()
             if (group.id.isBlank() || !groupIds.add(group.id) || group.name.isBlank() || group.name.length > 30 ||
                 group.memberCardIds.size < 2 || group.memberCardIds.any { it !in ids || !assigned.add(it) }) {
                 throw IOException("Invalid comparison group or member reference")
@@ -163,7 +171,7 @@ class AtomicFileCardStore(
 
     private companion object {
         const val FILE_NAME = "cards-v1.json"
-        const val STORAGE_VERSION = 5
+        const val STORAGE_VERSION = 6
         private val locks = ConcurrentHashMap<String, Mutex>()
 
         /**

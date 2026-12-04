@@ -75,6 +75,7 @@ object UiFixture {
         changeScenario = { events += "scenario:${it.name}" },
         resetDemo = { events += "reset" },
         dismissNotice = { events += "notice" },
+        createBoard = { _, name, ids -> events += "group:create:$name:${ids.joinToString()}" },
         createGroup = { name, ids -> events += "group:create:$name:${ids.joinToString()}" },
         renameGroup = { id, name -> events += "group:rename:$id:$name" },
         renameCard = { id, name -> events += "card:rename:$id:$name" },

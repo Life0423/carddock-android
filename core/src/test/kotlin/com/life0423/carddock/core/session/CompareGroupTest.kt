@@ -30,7 +30,7 @@ class CompareGroupTest {
         runCurrent()
         val group = controller.state.value.groups.single()
         assertEquals("对比", group.name)
-        assertEquals(listOf("card-1", "card-4", "card-2", "card-5", "card-3"), store.disk!!.map { it.id })
+        assertEquals(originals, store.disk)
         assertEquals(originals.associateBy { it.id }, store.disk!!.associateBy { it.id })
 
         controller.actions.renameGroup(group.id, "修改后的名称")
@@ -39,7 +39,7 @@ class CompareGroupTest {
         controller.actions.removeGroupMember(group.id, "card-4")
         runCurrent()
         assertEquals(listOf("card-2", "card-5"), store.groups.single().memberCardIds)
-        assertEquals(listOf("card-1", "card-2", "card-5", "card-4", "card-3"), store.disk!!.map { it.id })
+        assertEquals(originals, store.disk)
 
         val restarted = controller(store)
         restarted.initialize()
@@ -50,6 +50,16 @@ class CompareGroupTest {
         runCurrent()
         assertTrue(store.groups.isEmpty())
         assertEquals(originals.associateBy { it.id }, store.disk!!.associateBy { it.id })
+    }
+
+    @Test fun `retrying the same named draft keeps its board identity`() = runTest {
+        val store = MemoryCardStore(originals)
+        val controller = controller(store)
+        controller.initialize()
+        runCurrent()
+        repeat(2) { controller.actions.createBoard("draft", "周末", listOf("card-2", "card-1")) }
+        runCurrent()
+        assertEquals("draft", store.groups.single().id)
     }
 
     @Test fun `invalid groups never partially change the space`() = runTest {
@@ -73,7 +83,16 @@ class CompareGroupTest {
         controller.actions.createGroup("重复归属", listOf("card-2", "card-3"))
         controller.actions.renameGroup(saved.single().id, " ")
         runCurrent()
-        assertEquals(saved, store.groups)
+        assertEquals(saved.single(), store.groups.first())
+        val second = store.groups.last()
+        assertEquals(listOf("card-2", "card-3"), second.memberCardIds)
+        controller.actions.updateBoardMembers(second.id, listOf("card-4", "card-2"))
+        runCurrent()
+        assertEquals(listOf("card-4", "card-2"), store.groups.last().memberCardIds)
+        controller.actions.dissolveGroup(saved.single().id)
+        runCurrent()
+        assertEquals(second.id, store.groups.single().id)
+        assertEquals(originals, store.disk)
     }
 
     @Test fun `two member removal dissolves and card deletion cleans references`() = runTest {

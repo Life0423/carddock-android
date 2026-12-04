@@ -10,7 +10,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.performTextInput
+import com.life0423.carddock.core.model.FieldValue
 import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.model.TemplateKind
 import com.life0423.carddock.core.testing.UiFixture
@@ -43,27 +47,37 @@ class CompareGroupUiTest {
     fun groupEditorRequiresNameAndTwoCardsAndWaitsForSavedState() {
         val events = mutableListOf<String>()
         val state = mutableStateOf(base)
-        compose.setContent { CardDockApp(state.value, UiFixture.actions(events)) }
+        var savedId = ""
+        val actions = UiFixture.actions(events).let { fixture ->
+            fixture.copy(createBoard = { id, name, ids -> savedId = id; fixture.createBoard(id, name, ids) })
+        }
+        compose.setContent { CardDockApp(state.value, actions) }
 
-        compose.onNodeWithTag("open_creator").performClick()
-        compose.onNodeWithTag("create_group").performClick()
+        compose.onNodeWithText("看板").performClick()
+        compose.onNodeWithText("新建看板").performClick()
+        compose.onNodeWithTag("compare_selected").assertIsNotEnabled()
+        compose.onNodeWithTag("select_express-card").performClick()
+        compose.onNodeWithTag("compare_selected").assertIsNotEnabled()
+        compose.onNodeWithTag("select_delivery-card").performClick()
+        compose.onNodeWithTag("compare_selected").performClick()
+        compose.onNodeWithText("字段对比").assertDoesNotExist()
+        compose.onNodeWithText("保存为看板").performClick()
         compose.onNodeWithTag("save_group").assertIsNotEnabled()
         compose.onNodeWithTag("group_name").performTextInput("今日对比")
-        compose.onNodeWithTag("select_express-card").performClick()
-        compose.onNodeWithTag("save_group").assertIsNotEnabled()
-        compose.onNodeWithTag("select_delivery-card").performClick()
         compose.onNodeWithTag("save_group").assertIsEnabled().performClick()
         assertEquals(listOf("group:create:今日对比:express-card, delivery-card"), events)
         // 点击并不代表提交成功：领域尚未回传新组时表单仍在，输入不会丢失。
         compose.onNodeWithTag("group_name").assertTextContains("今日对比")
         compose.runOnIdle {
-            state.value = base.copy(groups = listOf(CompareGroup("saved", "今日对比", listOf("express-card", "delivery-card"))))
+            state.value = base.copy(groups = listOf(CompareGroup(savedId, "今日对比", listOf("express-card", "delivery-card"))))
         }
         compose.onNodeWithTag("group_name").assertDoesNotExist()
-        compose.onNodeWithTag("preview_saved").assertIsDisplayed()
-        compose.onNodeWithTag("preview_express-card").assertDoesNotExist()
-        compose.onNodeWithTag("preview_delivery-card").assertDoesNotExist()
-        compose.onNodeWithTag("preview_travel-card").assertIsDisplayed()
+        compose.onNodeWithTag("member_delivery-card").assertIsDisplayed()
+        compose.onNodeWithTag("preview_back").performClick()
+        compose.onNodeWithTag("board_${savedId}").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("卡片").performClick()
+        compose.onNodeWithTag("preview_express-card").assertExists()
+        compose.onNodeWithTag("preview_delivery-card").assertExists()
         compose.captureScreen("07-comparison-feed")
     }
 
@@ -111,7 +125,7 @@ class CompareGroupUiTest {
             if (it.id == "delivery-card") it.copy(category = "续测资料分类") else it
         }))
         compose.setContent { CardDockApp(state.value, UiFixture.actions(mutableListOf())) }
-        compose.onNodeWithContentDescription("搜索卡片").performClick()
+        compose.onNodeWithText("搜索卡片").performClick()
         compose.onNodeWithTag("space_search").performTextInput("资料")
         compose.onNodeWithTag("preview_delivery-card").assertIsDisplayed()
         compose.onNodeWithTag("preview_express-card").assertDoesNotExist()
@@ -122,14 +136,37 @@ class CompareGroupUiTest {
     }
 
     @Test
+    fun closingSearchRestoresToolbarAndKeepsSelectedCategory() {
+        // 已有分类可能与汇总项同名，仍应能单独选择和恢复。
+        val cards = base.cards.map { if (it.id == "delivery-card") it.copy(category = "全部分类") else it }
+        compose.setContent { CardDockApp(base.copy(cards = cards), UiFixture.actions(mutableListOf())) }
+        compose.onNodeWithTag("category_filter").assertTextContains("全部分类").performClick()
+        compose.onNodeWithText("分类「全部分类」").performClick()
+        // 分别点击放大镜一侧和右侧留白，两个位置都应打开同一个输入框。
+        compose.onNodeWithText("搜索卡片").performTouchInput { click(percentOffset(0.12f, 0.5f)) }
+        compose.onNodeWithTag("space_search").assertIsFocused()
+        compose.onNodeWithContentDescription("关闭搜索").performClick()
+        compose.onNodeWithText("搜索卡片").performTouchInput { click(percentOffset(0.92f, 0.5f)) }
+        compose.onNodeWithTag("space_search").assertIsFocused()
+        compose.onNodeWithTag("open_creator").assertDoesNotExist()
+        compose.onNodeWithTag("space_search").performTextInput("没有这个标题")
+        compose.onNodeWithText("没有匹配的卡片").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭搜索").performClick()
+        compose.onNodeWithTag("category_filter").assertTextContains("分类「全部分类」")
+        compose.onNodeWithTag("open_creator").assertIsDisplayed()
+        compose.onNodeWithTag("preview_delivery-card").assertIsDisplayed()
+        compose.onNodeWithTag("preview_express-card").assertDoesNotExist()
+    }
+
+    @Test
     fun memberSearchShowsOneGroupAndReturningPreservesFilters() {
         val events = mutableListOf<String>()
         compose.setContent { CardDockApp(base.copy(groups = listOf(group)), UiFixture.actions(events)) }
 
-        compose.onNodeWithContentDescription("搜索卡片").performClick()
+        compose.onNodeWithText("搜索卡片").performClick()
         compose.onNodeWithTag("space_search").performTextInput("午餐")
         compose.onNodeWithTag("preview_weekend").assertIsDisplayed()
-        compose.onNodeWithTag("preview_delivery-card").assertDoesNotExist()
+        compose.onNodeWithTag("preview_delivery-card").assertExists()
         compose.onNodeWithTag("preview_weekend").performClick()
         compose.onNodeWithTag("preview_back").performClick()
         compose.onNodeWithTag("space_search").assertTextContains("午餐")
@@ -139,14 +176,23 @@ class CompareGroupUiTest {
 
     @Test
     fun returningToTheSameComparisonKeepsItsGoal() {
-        compose.setContent { CardDockApp(base, UiFixture.actions(mutableListOf())) }
+        val monitorA = UiFixture.card.copy(title = "显示器 A", snapshot = UiFixture.snapshot.copy(fields = listOf(
+            FieldValue("price", "官网标价", "¥2,499"), FieldValue("size", "尺寸", "27 英寸"), FieldValue("refresh", "刷新率", "144 Hz"))))
+        val monitorB = monitorA.copy(id = "travel-card", title = "显示器 B", snapshot = UiFixture.snapshot.copy(fields = listOf(
+            FieldValue("price", "官网标价", "¥2,899"), FieldValue("size", "尺寸", "27 英寸"))))
+        compose.setContent { CardDockApp(base.copy(cards = listOf(monitorA, monitorB)), UiFixture.actions(mutableListOf())) }
         compose.onNodeWithTag("open_creator").performClick()
+        compose.onNodeWithText("其他方式").performClick()
         compose.onNodeWithTag("create_group").performClick()
         compose.onNodeWithTag("select_express-card").performClick()
-        compose.onNodeWithTag("select_delivery-card").performClick()
+        compose.onNodeWithTag("select_travel-card").performClick()
         compose.onNodeWithTag("compare_selected").performClick()
+        compose.onNodeWithText("字段对比").performClick()
+        compose.onNodeWithText("暂无数据").performScrollTo().assertIsDisplayed()
+        compose.captureScreen("board-shared-fields")
+        compose.onNodeWithText("按目标对比").performScrollTo().performClick()
         compose.onNodeWithTag("compare_goal").performTextInput("今天能用哪个")
-        compose.onNodeWithText("返回选卡").performClick()
+        compose.onNodeWithTag("preview_back").performClick()
         compose.onNodeWithTag("compare_selected").performClick()
         compose.onNodeWithTag("compare_goal").assertTextContains("今天能用哪个")
     }

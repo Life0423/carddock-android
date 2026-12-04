@@ -129,7 +129,10 @@ class PrototypeController(
         changeScenario = ::changeScenario,
         resetDemo = ::reset,
         dismissNotice = { notice.value = null },
-        createGroup = ::createGroup,
+        createGroup = { name, ids -> saveBoard(name, ids) },
+        createBoard = { id, name, ids -> saveBoard(name, ids, draftId = id) },
+        importBoard = { name, ids, origin -> saveBoard(name, ids, origin = origin) },
+        updateBoardMembers = { id, ids -> saveBoard(null, ids, editingId = id) },
         renameGroup = ::renameGroup,
         renameCard = { id, name -> scope.launch {
             val title = name.trim()
@@ -168,6 +171,10 @@ class PrototypeController(
             cards.update { current -> current.map { if (it.id == id) it.copy(coverUri = uri) else it } }
         } },
         savePage = ::savePage,
+        openSpaceTemplate = { if (!resetting && !cards.state.value.loading) creator.open(it, fromSpacePicker = true) },
+        createAndRunTemplate = { template, created ->
+            if (!resetting) creator.createAndRun(template, { id -> runs.start(id) }, created)
+        },
         trialPreparedTemplate = { creator.trial(it) },
     )
 
@@ -189,27 +196,28 @@ class PrototypeController(
         return cards.update { it + CardRecord(id = newId(), title = title.trim().take(40), page = target) }
     }
 
-    /** 建组只收纳独立卡片，在最早被选卡位置插入有序成员，未选卡相对顺序不变。 */
-    private fun createGroup(name: String, memberIds: List<String>) {
+    /** 创建、取回及调整看板均写入有序引用；同一张原卡可以出现在多个看板中。 */
+    private fun saveBoard(name: String?, memberIds: List<String>, editingId: String? = null,
+        origin: com.life0423.carddock.core.model.CloudCardKey? = null, draftId: String? = null) {
         if (resetting) return
         scope.launch {
             cards.updateSpace { current ->
-                val title = name.trim()
-                val selected = memberIds.toSet()
-                val available = current.cards.map { it.id }.toSet() - current.groups.flatMap { it.memberCardIds }.toSet()
-                if (title.isEmpty() || title.length > 30) {
-                    notify("对比组名称需为 1～30 个字符")
+                // 一个命名草稿只生成一个看板，快速重复点击或失败后重试均沿用草稿 ID。
+                if (draftId != null && current.groups.any { it.id == draftId }) return@updateSpace current
+                if (origin != null && current.groups.any { it.cloud == origin }) return@updateSpace current
+                val existing = editingId?.let { id -> current.groups.find { it.id == id } }
+                val title = name?.trim() ?: existing?.name ?: return@updateSpace current
+                if (title.length !in 1..30) {
+                    notify("看板名称需为 1～30 个字符")
                     return@updateSpace current
                 }
-                if (selected.size < 2 || selected.size != memberIds.size || !available.containsAll(selected)) {
-                    notify("请选择至少 2 张不同的独立卡片")
+                val available = current.cards.map { it.id }.toSet()
+                if (memberIds.size < 2 || memberIds.distinct().size != memberIds.size || !available.containsAll(memberIds)) {
+                    notify("请选择至少两张不同的卡片")
                     return@updateSpace current
                 }
-                val byId = current.cards.associateBy { it.id }
-                val first = current.cards.indexOfFirst { it.id in selected }
-                val ordered = current.cards.take(first) + memberIds.map { byId.getValue(it) } +
-                    current.cards.drop(first).filterNot { it.id in selected }
-                current.copy(cards = ordered, groups = current.groups + CompareGroup(newId(), title, memberIds.toList()))
+                if (existing == null) current.copy(groups = current.groups + CompareGroup(draftId ?: newId(), title, memberIds.toList(), origin))
+                else current.copy(groups = current.groups.map { if (it.id == editingId) it.copy(memberCardIds = memberIds.toList()) else it })
             }
         }
     }
@@ -220,7 +228,7 @@ class PrototypeController(
         scope.launch {
             val title = name.trim()
             if (title.isEmpty() || title.length > 30) {
-                notify("对比组名称需为 1～30 个字符")
+                notify("看板名称需为 1～30 个字符")
                 return@launch
             }
             cards.updateSpace { current ->
@@ -229,7 +237,7 @@ class PrototypeController(
         }
     }
 
-    /** 移出者紧随原组；不足两名时解散关系，保留全部卡片。 */
+    /** 只移除本看板的引用；不足两张时解散本看板。 */
     private fun removeGroupMember(groupId: String, cardId: String) {
         if (resetting) return
         scope.launch {
@@ -237,19 +245,14 @@ class PrototypeController(
                 val group = current.groups.find { it.id == groupId } ?: return@updateSpace current
                 if (cardId !in group.memberCardIds) return@updateSpace current
                 val remaining = group.memberCardIds.filterNot { it == cardId }
-                val members = group.memberCardIds.toSet()
-                val first = current.cards.indexOfFirst { it.id in members }
-                val byId = current.cards.associateBy { it.id }
-                val ordered = current.cards.take(first) + (remaining + cardId).map { byId.getValue(it) } +
-                    current.cards.drop(first).filterNot { it.id in members }
-                current.copy(cards = ordered, groups = current.groups.mapNotNull {
+                current.copy(groups = current.groups.mapNotNull {
                     if (it.id != groupId) it else if (remaining.size < 2) null else it.copy(memberCardIds = remaining)
                 })
             }
         }
     }
 
-    /** 解散只删除关系；成员已按显示顺序保存在 cards 中，无需复制或删除 Skill。 */
+    /** 解散只删除关系；成员继续保留在空间和其他看板中。 */
     private fun dissolveGroup(groupId: String) {
         if (resetting) return
         scope.launch {

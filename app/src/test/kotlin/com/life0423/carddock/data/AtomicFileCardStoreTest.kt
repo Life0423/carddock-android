@@ -74,7 +74,7 @@ class AtomicFileCardStoreTest {
         store.save(emptyList())
 
         assertEquals(emptyList<CardRecord>(), newStore().load())
-        assertEquals("5", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
+        assertEquals("6", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
     }
 
     @Test
@@ -143,7 +143,7 @@ class AtomicFileCardStoreTest {
         newStore().saveSpace(space)
         File(baseFile.path + ".new").writeText("{ incomplete group replacement")
         assertEquals(space, newStore().loadSpace())
-        assertEquals("5", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
+        assertEquals("6", json.parseToJsonElement(baseFile.readText()).jsonObject.getValue("version").jsonPrimitive.content)
     }
 
     @Test
@@ -156,13 +156,16 @@ class AtomicFileCardStoreTest {
         val invalid = listOf(
             listOf(group.copy(memberCardIds = listOf(card.id, "missing"))),
             listOf(group.copy(memberCardIds = listOf(card.id, card.id))),
-            listOf(group, group.copy(id = "another")),
+            listOf(group, group.copy(name = "重复 ID")),
             listOf(group.copy(name = " ")),
         )
         invalid.forEach { groups ->
             assertThrows(IOException::class.java) { runBlocking { newStore().saveSpace(space.copy(groups = groups)) } }
             assertEquals(space, newStore().loadSpace())
         }
+        val shared = space.copy(groups = listOf(group, group.copy(id = "another", name = "周末")))
+        newStore().saveSpace(shared)
+        assertEquals(shared, newStore().loadSpace())
     }
 
     @Test

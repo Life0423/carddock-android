@@ -1,6 +1,8 @@
 package com.life0423.carddock.phone.business
 
 import android.graphics.Rect
+import com.life0423.carddock.data.SkillFile
+import com.life0423.carddock.core.model.TemplateCategory
 import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.FieldValue
 import com.life0423.carddock.core.port.DeviceResponse
@@ -18,6 +20,22 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class BusinessCardsTest {
+    /** 目录使用模板原用途；改名导入后，账单及各种页面读取仍沿用原分类。 */
+    @Test fun catalogCategorySurvivesRenamedRuleImport() {
+        val expected = mapOf(
+            "meituan-latest-total" to TemplateCategory.BILL,
+            "mcd-visible-menu" to TemplateCategory.FOOD,
+            "file-visible-count" to TemplateCategory.FILE,
+            "calendar-next-reminder" to TemplateCategory.CALENDAR,
+            "jd-price-${JdProduct.A.sku}" to TemplateCategory.PRICE,
+        )
+        for ((id, category) in expected) {
+            val template = phoneBusinessTemplates.single { it.id == id }
+            val data = SkillFile.export("自定义名称", template.rule)
+            assertEquals(category, SkillFile.import(data.byteInputStream(), phoneBusinessTemplates).catalogCategory)
+        }
+    }
+
     @Test fun jdPublicEvidenceAndComparisonRequireTheSameVariantAndBasis() {
         val product = JdProduct.A
         val price = AppPrice("2199", "CNY", product.variant, "到手价", "已直降100元", 1L)

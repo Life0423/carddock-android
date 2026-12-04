@@ -37,7 +37,7 @@ import kotlinx.serialization.json.Json
 @Composable
 internal fun ShoppingTools() {
     var open by rememberSaveable { mutableStateOf(false) }
-    TextButton({ open = true }) { Text("选购工具") }
+    TemplateListCard("选购工具", "选搭配、找书或对比商品", { open = true }, category = com.life0423.carddock.core.model.TemplateCategory.PRICE)
     if (!open) return
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("fixed-meal", 0) }

@@ -61,7 +61,7 @@ class MainActivitySmokeTest {
         }
         val members = controller.state.value.cards.take(2)
         compose.onNodeWithText("任务").performClick()
-        compose.onNodeWithText("组合任务卡").performClick()
+        compose.onNodeWithText("创建流程").performClick()
         compose.onNodeWithText("流程名称").performTextInput("早间核验")
         members.forEach { compose.onNodeWithText(it.title).performClick() }
         compose.onNodeWithText("保存流程").performClick()
@@ -76,6 +76,7 @@ class MainActivitySmokeTest {
         compose.onNodeWithText("任务").performClick()
         compose.onNodeWithText("早间核验").assertIsDisplayed()
         compose.onNodeWithText("全部 2 张卡已核验").performScrollTo().assertIsDisplayed()
+        compose.captureScreen("task-page-with-workflow")
     }
 
     @Test

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,6 +32,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.ai.comparisonMetrics
+import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.rule.RuleStep
@@ -67,7 +69,7 @@ internal fun PreviewWindow(
 }
 
 @Composable
-internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
+internal fun CardDetail(card: CardRecord, actions: PrototypeActions, templates: List<TemplateDefinition>) {
     var showRule by rememberSaveable(card.id) { mutableStateOf(false) }
     val rule = card.rule
     val page = card.page
@@ -100,7 +102,7 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
             dismissButton = { TextButton({ confirmRemoval = false }) { Text("保留") } },
         )
     }
-    if (page == null) FunctionCard(card, { actions.refreshCard(card.id) }, { actions.cancelCard(card.id) },
+    if (page == null) FunctionCard(card, templates, { actions.refreshCard(card.id) }, { actions.cancelCard(card.id) },
         { actions.resumeCard(card.id) }, { actions.deleteCard(card.id) })
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         TextButton({ settings = !settings }, Modifier.testTag("card_materials")) {
@@ -163,10 +165,14 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
 
 /** 阅读、查看成员与组管理是独立页面，返回阅读页时保留字段和滚动位置。 */
 @Composable
-internal fun GroupPreview(group: CompareGroup, cards: List<CardRecord>, notice: String?, actions: PrototypeActions, onClose: () -> Unit) {
+internal fun GroupPreview(group: CompareGroup, cards: List<CardRecord>, notice: String?, actions: PrototypeActions, templates: List<TemplateDefinition>, onClose: () -> Unit) {
     val members = group.memberCardIds.map(cards.associateBy { it.id }::getValue)
-    var assistant by rememberSaveable(group.id) { mutableStateOf(false) }
-    val comparisonState = rememberSaveableStateHolder()
+    var editing by rememberSaveable(group.id) { mutableStateOf(false) }
+    var selection by rememberSaveable(group.id) { mutableStateOf(emptyList<String>()) }
+    var saving by rememberSaveable(group.id) { mutableStateOf(false) }
+    LaunchedEffect(group.memberCardIds, saving) {
+        if (saving && group.memberCardIds == selection) { saving = false; editing = false }
+    }
     var memberId by rememberSaveable(group.id) { mutableStateOf<String?>(null) }
     var managing by rememberSaveable(group.id) { mutableStateOf(false) }
     var renaming by rememberSaveable(group.name) { mutableStateOf(false) }
@@ -175,28 +181,38 @@ internal fun GroupPreview(group: CompareGroup, cards: List<CardRecord>, notice: 
     val pages = rememberSaveableStateHolder()
     val active = members.firstOrNull { it.id == memberId }
     if (active != null) {
-        PreviewWindow(active.title, { memberId = null }) { CardDetail(active, actions) }
+        PreviewWindow(active.title, { memberId = null }) { CardDetail(active, actions, templates) }
+    } else if (editing) {
+        val cancel = { editing = false; saving = false }
+        BackHandler(onBack = cancel)
+        val liveIds = selection.filter { id -> cards.any { it.id == id } }
+        BoardPicker(cards, liveIds, { selection = it }, true, cancel, {
+            selection = liveIds
+            saving = true
+            actions.updateBoardMembers(group.id, liveIds)
+        }, notice)
     } else if (!managing) {
         pages.SaveableStateProvider("comparison") {
             PreviewWindow(group.name, onClose, trailing = {
-                TextButton({ managing = true }, Modifier.testTag("manage_group")) { Text("管理") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    WorkflowButton("调整卡片", { selection = group.memberCardIds; editing = true })
+                    OutlinedIconButton({ managing = true }, Modifier.testTag("manage_group"), shape = RoundedCornerShape(12.dp),
+                        colors = IconButtonDefaults.outlinedIconButtonColors(containerColor = DockColors.Raised)) {
+                        Icon(Icons.Rounded.MoreVert, "管理看板")
+                    }
+                }
             }) {
-                ComparePagePreviews(members)
-                TextButton({ assistant = !assistant }) { Text(if (assistant) "全部字段" else "按目标对比") }
-                if (assistant) {
-                    MemberLinks(members) { memberId = it }
-                    comparisonState.SaveableStateProvider("assistant") { CompareWithAssistant(members, initiallyExpanded = true) }
-                } else ComparisonFields(members) { memberId = it }
+                BoardContents(members) { memberId = it }
             }
         }
     } else {
-        PreviewWindow("管理对比组", { managing = false }) {
+        PreviewWindow("管理看板", { managing = false }) {
             notice?.let { Text(it, color = DockColors.Error) }
             Surface(shape = RoundedCornerShape(16.dp), color = DockColors.Surface) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(group.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    TextButton({ name = group.name; renaming = true }) { Text("重命名") }
+                    WorkflowButton("重命名", { name = group.name; renaming = true })
                 }
             }
             Text("成员 · ${members.size} 张", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -206,71 +222,30 @@ internal fun GroupPreview(group: CompareGroup, cards: List<CardRecord>, notice: 
                         if (index > 0) HorizontalDivider(color = DockColors.Outline)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(member.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                            TextButton({ actions.removeGroupMember(group.id, member.id) }, Modifier.testTag("ungroup_${member.id}")) {
-                                Text("移出")
-                            }
+                            WorkflowButton("移出", { actions.removeGroupMember(group.id, member.id) }, Modifier.testTag("ungroup_${member.id}"))
                         }
                     }
                 }
             }
             if (members.size == 2) Text("移出任一卡片会解散此组，两张卡片都将留在空间里。",
                 color = DockColors.Muted, style = MaterialTheme.typography.bodySmall)
-            TextButton({ dissolving = true }, Modifier.testTag("dissolve_group")) { Text("解散组", color = DockColors.Error) }
+            WorkflowButton("解散看板", { dissolving = true }, Modifier.testTag("dissolve_group"), destructive = true)
         }
     }
-    if (renaming) AlertDialog(onDismissRequest = { renaming = false }, title = { Text("重命名对比组") },
+    if (renaming) AlertDialog(onDismissRequest = { renaming = false }, title = { Text("重命名看板") },
         text = { Column {
-            OutlinedTextField(name, { name = it }, label = { Text("组名，最多30字") }, singleLine = true)
+            OutlinedTextField(name, { name = it }, label = { Text("看板名称，最多30字") }, singleLine = true)
             notice?.let { Text(it, color = DockColors.Error) }
         } },
-        confirmButton = { TextButton({
+        confirmButton = { WorkflowButton("保存", {
             if (name.trim() == group.name) renaming = false else actions.renameGroup(group.id, name)
-        }, enabled = name.trim().length in 1..30) { Text("保存") } },
-        dismissButton = { TextButton({ renaming = false }) { Text("取消") } })
+        }, primary = true, enabled = name.trim().length in 1..30) },
+        dismissButton = { WorkflowButton("取消", { renaming = false }) })
     if (dissolving) AlertDialog(onDismissRequest = { dissolving = false }, title = { Text("解散「${group.name}」？") },
         text = { Text("全部 ${members.size} 张卡片会保留在空间中。") },
-        confirmButton = { TextButton({
+        confirmButton = { WorkflowButton("确认解散", {
             dissolving = false
             actions.dissolveGroup(group.id)
-        }, Modifier.testTag("confirm_dissolve")) { Text("确认解散", color = DockColors.Error) } },
-        dismissButton = { TextButton({ dissolving = false }) { Text("保留") } })
-}
-
-/** 指标按键和含义共同匹配。缺值保留空缺，点成员可以查看该卡的来源和刷新。 */
-@Composable
-private fun ComparisonFields(members: List<CardRecord>, onOpen: (String) -> Unit) {
-    val metrics = comparisonMetrics(members)
-    MemberLinks(members, onOpen)
-    if (metrics.isEmpty()) Text("暂无已核验字段", color = DockColors.Muted)
-    metrics.forEach { metric ->
-        Surface(color = DockColors.Surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, DockColors.Outline)) {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(metric.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                members.chunked(2).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { card ->
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(card.title, color = DockColors.Muted, style = MaterialTheme.typography.labelMedium)
-                                ComparisonValue(card, metric, Modifier.fillMaxWidth())
-                            }
-                        }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MemberLinks(members: List<CardRecord>, onOpen: (String) -> Unit) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        members.forEach { card ->
-            OutlinedButton({ onOpen(card.id) }, Modifier.testTag("member_${card.id}")) {
-                Text(card.title)
-                Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.padding(start = 4.dp).size(18.dp))
-            }
-        }
-    }
+        }, Modifier.testTag("confirm_dissolve"), destructive = true) },
+        dismissButton = { WorkflowButton("保留", { dissolving = false }) })
 }

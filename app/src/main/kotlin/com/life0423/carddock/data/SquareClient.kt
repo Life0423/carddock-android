@@ -101,6 +101,7 @@ internal data class SquareEntry(
 internal class SquareClient(
     context: Context,
     private val vault: PrivateCipherFile = PrivateCipherFile(File(context.noBackupFilesDir, "square-session.enc"), "carddock.square.v1"),
+    endpoint: String = context.getString(com.life0423.carddock.R.string.carddock_cloud_endpoint),
 ) {
     private val prefs = context.getSharedPreferences("square-main-v1", Context.MODE_PRIVATE)
     private val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -108,7 +109,8 @@ internal class SquareClient(
     private val lock = Mutex()
     private var restored = false
     private var session: SquareSession? = null
-    private val mutable = MutableStateFlow(SquareIdentity(prefs.getString("endpoint", "").orEmpty()))
+    // 地址只来自安装包。已有会话仍须与该地址匹配，才可恢复到当前账号。
+    private val mutable = MutableStateFlow(SquareIdentity(checkedEndpoint(endpoint, debug)))
     val state = mutable.asStateFlow()
 
     suspend fun restore() = withContext(Dispatchers.IO) {
@@ -117,21 +119,6 @@ internal class SquareClient(
                 val saved = vault.read()?.let { json.decodeFromString<SquareSession>(it) }
                 setSession(saved?.takeIf { it.endpoint == mutable.value.endpoint })
                 restored = true
-            }
-        }
-    }
-
-    suspend fun configure(address: String) {
-        val origin = checkedEndpoint(address, debug)
-        withContext(Dispatchers.IO) {
-            lock.withLock {
-                if (origin != mutable.value.endpoint) {
-                    vault.delete()
-                    prefs.edit().putString("endpoint", origin).commit()
-                    session = null
-                    mutable.value = SquareIdentity(origin)
-                    restored = true
-                }
             }
         }
     }
@@ -208,6 +195,11 @@ internal class SquareClient(
         json.decodeFromString(send(state.value.endpoint, path, null, null))
     }
 
+    /** 登录返回模板时按原条目 ID 取在架版本，不依赖列表当前页。 */
+    suspend fun listing(id: String): SquareEntry = withContext(Dispatchers.IO) {
+        json.decodeFromString(send(state.value.endpoint, "/templates/${UUID.fromString(id)}", null, null))
+    }
+
     suspend fun publish(cardId: String, title: String, description: String, publication: SquarePublication, version: Int) {
         authenticatedRequest("/templates", buildJsonObject {
             put("localId", cardId); put("title", title); put("description", description)
@@ -249,7 +241,6 @@ internal class SquareClient(
     }
 
     private fun send(endpoint: String, path: String, body: JsonObject?, token: String?): String {
-        require(endpoint.isNotEmpty()) { "请先配置广场服务器" }
         require(path.startsWith("/") && !path.startsWith("//")) { "无效的服务路径" }
         val connection = URI.create(endpoint + path).toURL().openConnection() as HttpURLConnection
         try {

@@ -27,6 +27,27 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrototypeControllerTest {
+    /** 选择与调整模板不落盘；确认后创建独立卡，首次运行的失败也保留在卡面。 */
+    @Test fun spaceTemplateCreatesOnlyOnConfirmationAndRunsTheEditedDemand() = runTest {
+        val fixture = fixture(emptyList())
+        fixture.initialize()
+        fixture.actions.openSpaceTemplate(templates.last())
+        fixture.actions.changePrompt("调整后的查询")
+        runCurrent()
+        assertTrue(fixture.state.cards.isEmpty())
+        fixture.actions.changeScenario(DemoScenario.READ_FAILURE)
+        var opened = ""
+        fixture.actions.createAndRunTemplate(null) { opened = it }
+        fixture.actions.createAndRunTemplate(null) { error("重复建卡") }
+        finishOperations()
+        val card = fixture.state.cards.single()
+        assertEquals(opened, card.id)
+        assertEquals(templates.first().rule, card.rule)
+        assertEquals("调整后的查询", card.originalPrompt)
+        assertEquals(RunPhase.FAILED, card.run?.phase)
+        assertNull(fixture.state.draft)
+    }
+
     @Test fun `verified cloud updates reuse the local card record`() = runTest {
         val fixture = fixture()
         fixture.initialize()

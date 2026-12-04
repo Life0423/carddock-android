@@ -230,11 +230,15 @@ class PageRouteService : AccessibilityService() {
         advanced: (Int) -> Unit = {}): String? {
         if (display == Display.DEFAULT_DISPLAY) return followSteps(route, display, from, checkFromStart, advanced)
         if (panel != null) return "请先结束前台的页面导航。"
-        // 会话只订阅所选包，确保虚拟屏切换后系统提供最新窗口树。
-        previewSources[display] = route.packageName
+        return withPreviewSource(display, route.packageName) { followSteps(route, display, from, checkFromStart, advanced) }
+    }
+
+    /** 在指定虚拟屏临时订阅已选应用，读取结束即撤销；订阅本身不触发导航。 */
+    internal suspend fun <T> withPreviewSource(display: Int, packageName: String, read: suspend () -> T): T {
+        previewSources[display] = packageName
         subscribeToSources()
         try {
-            return followSteps(route, display, from, checkFromStart, advanced)
+            return read()
         } finally {
             previewSources.remove(display)
             if (instance === this) subscribeToSources()

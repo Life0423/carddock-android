@@ -8,6 +8,20 @@ import kotlinx.serialization.json.JsonObject
 @Serializable
 enum class TemplateKind { EXPRESS, DELIVERY, TRAVEL, READING, PAGE, SHOPPING }
 
+/** 模板的展示用途；同一运行类型可以输出账单、日程或文件等不同内容。 */
+@Serializable
+enum class TemplateCategory { PARCEL, FOOD, BILL, PRICE, BOOK, TRAVEL, FILE, CALENDAR, PAGE }
+
+/** 普通模板沿用运行类型的默认图标，专项模板可在定义处指定更准确的用途。 */
+fun TemplateKind.defaultCategory(): TemplateCategory = when (this) {
+    TemplateKind.EXPRESS -> TemplateCategory.PARCEL
+    TemplateKind.DELIVERY -> TemplateCategory.FOOD
+    TemplateKind.TRAVEL -> TemplateCategory.TRAVEL
+    TemplateKind.READING -> TemplateCategory.BOOK
+    TemplateKind.SHOPPING -> TemplateCategory.PRICE
+    TemplateKind.PAGE -> TemplateCategory.PAGE
+}
+
 /** 规则读出的一项。key 是 outputKey，label 给界面。引擎写入时会去掉 value 的首尾空白。 */
 @Serializable
 data class FieldValue(
@@ -127,4 +141,5 @@ data class TemplateDefinition(
     val kind: TemplateKind,
     val examplePrompt: String,
     val rule: RuleSpec,
+    val catalogCategory: TemplateCategory = kind.defaultCategory(),
 )

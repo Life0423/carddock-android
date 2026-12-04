@@ -50,7 +50,7 @@ class WorkspaceAssistantUiTest {
         val show = mutableStateOf(true)
         compose.setContent {
             CardDockTheme {
-                if (show.value) AssistantScreen(listOf(UiFixture.card), emptyList(), { _, _ -> }, {}, onOpenSettings = {})
+                if (show.value) AssistantScreen(listOf(UiFixture.card), emptyList(), { _, _, _ -> }, {}, onOpenSettings = {})
             }
         }
 
@@ -70,9 +70,10 @@ class WorkspaceAssistantUiTest {
         val groups = mutableStateOf(emptyList<CompareGroup>())
         var request: WorkspaceProposal? = null
         var undoId: String? = null
+        var createdId = ""
         compose.setContent {
             CardDockTheme {
-                AssistantScreen(cards, groups.value, { name, members -> request = WorkspaceProposal(name, members) }, {
+                AssistantScreen(cards, groups.value, { id, name, members -> createdId = id; request = WorkspaceProposal(name, members) }, {
                     undoId = it
                     groups.value = emptyList()
                 }, onOpenSettings = {})
@@ -85,12 +86,12 @@ class WorkspaceAssistantUiTest {
         compose.onNodeWithTag("assistant_confirm_group").performClick()
         assertEquals(proposal, request)
         assertEquals("分组平板", preferences.getString("demand", null))
-        compose.runOnIdle { groups.value = listOf(CompareGroup("committed", proposal.name, proposal.cardIds)) }
+        compose.runOnIdle { groups.value = listOf(CompareGroup(createdId, proposal.name, proposal.cardIds)) }
 
         compose.onNodeWithTag("assistant_screen").performScrollToNode(hasTestTag("assistant_undo_group"))
         assertNull(preferences.getString("proposal", null))
         compose.onNodeWithTag("assistant_undo_group").performClick()
-        assertEquals("committed", undoId)
+        assertEquals(createdId, undoId)
     }
 
     @Test
@@ -122,7 +123,7 @@ class WorkspaceAssistantUiTest {
         compose.onNodeWithTag("compare_with_assistant").performClick()
         compose.onNodeWithText("库存").performClick()
         compose.onNodeWithText("有货").assertIsDisplayed()
-        compose.onAllNodesWithText("未取得").assertCountEquals(1)
+        compose.onAllNodesWithText("暂无数据").assertCountEquals(1)
         compose.onNodeWithText("小米商城", substring = true).assertIsDisplayed()
         compose.onNodeWithText("有货").performClick()
         compose.onNodeWithText("核验来源").assertIsDisplayed()

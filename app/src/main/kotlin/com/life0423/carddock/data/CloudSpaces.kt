@@ -31,20 +31,26 @@ internal data class CloudCard(
     }
 }
 
+/** 按账号与空间还原看板来源。旧版只有成员线索，仅在远端有唯一对应组时采用。 */
+internal fun CompareGroup.forCloud(scope: String, cardIds: Map<String, String>, remote: List<CompareGroup>): CompareGroup {
+    val origin = cloud?.takeIf { it.scope == scope }?.id
+    val legacy = legacyCloudMembers.takeIf { it.isNotEmpty() && it.first().scope == scope }
+    val previous = if (origin == null && legacy != null && remote.none { it.id == id }) {
+        val originalIds = legacy.map { it.id }.toSet()
+        remote.singleOrNull { it.memberCardIds.toSet() == originalIds }?.id
+    } else null
+    return copy(id = origin ?: previous ?: id, memberCardIds = memberCardIds.map(cardIds::getValue),
+        cloud = null, legacyCloudMembers = emptyList())
+}
+
 @Serializable
 internal data class CloudDocument(val cards: List<CloudCard>, val groups: List<CompareGroup>) {
     fun merge(selected: List<CloudCard>, localGroups: List<CompareGroup>): CloudDocument {
         val combined = (cards + selected).associateBy { it.id }
         val selectedIds = selected.map { it.id }.toSet()
         val addedGroups = localGroups.filter { g -> g.memberCardIds.all { it in selectedIds } }
-        // 本机取回的组有新的本地 ID，同一批云卡只能属于一个本地对比组。
-        val merged = groups.distinctBy { it.memberCardIds.toSet() }.associateBy { it.id }.toMutableMap()
-        for (group in addedGroups) {
-            val id = merged[group.id]?.id ?: merged.values.firstOrNull {
-                it.memberCardIds.toSet() == group.memberCardIds.toSet()
-            }?.id ?: group.id
-            merged[id] = group.copy(id = id)
-        }
+        // 看板以来源 ID 更新；相同成员也可以组成不同用途的看板。
+        val merged = (groups + addedGroups).associateBy { it.id }
         return CloudDocument(combined.values.toList(), merged.values.toList())
     }
 

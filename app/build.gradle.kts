@@ -6,6 +6,8 @@ plugins {
 }
 
 val phoneEnabled = providers.gradleProperty("carddockPhone").orNull == "true"
+// 广场和云空间共用开发侧配置的入口；本机联调可单独覆盖 debug 包。
+val cloudEndpoint = providers.gradleProperty("carddockCloudEndpoint").orElse("https://8.140.236.38")
 
 android {
     namespace = "com.life0423.carddock"
@@ -17,6 +19,7 @@ android {
         targetSdk = 35
         versionCode = 39
         versionName = "0.2.1-integrated"
+        resValue("string", "carddock_cloud_endpoint", cloudEndpoint.get())
     }
 
     val engine = if (phoneEnabled) "phone" else "basic"
@@ -33,6 +36,8 @@ android {
         debug {
             // Keep the demo installation separate from a future production app.
             applicationIdSuffix = ".prototype"
+            resValue("string", "carddock_cloud_endpoint",
+                providers.gradleProperty("carddockDebugCloudEndpoint").orElse(cloudEndpoint).get())
         }
         release {
             isMinifyEnabled = false

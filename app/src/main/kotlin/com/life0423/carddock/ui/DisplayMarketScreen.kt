@@ -188,7 +188,7 @@ private fun DisplayMarketScreen(cards: List<CardRecord>, history: Map<String, Pr
 internal fun MarketEntry(cards: List<CardRecord>, onUse: (TemplateDefinition) -> Unit) {
     val container = (LocalContext.current.applicationContext as? com.life0423.carddock.CardDockApplication)?.container ?: return
     var open by rememberSaveable { mutableStateOf(false) }
-    OutlinedButton({ open = true }) { Text("浏览官网显示器价格榜") }
+    TemplateListCard("官网显示器价格榜", "查看各型号官网价", { open = true })
     if (open) {
         val history by container.marketWatch.state.collectAsState()
         val use = { template: TemplateDefinition -> open = false; onUse(template) }

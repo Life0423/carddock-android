@@ -47,7 +47,7 @@ internal fun ComparisonValue(card: CardRecord, metric: ComparisonMetric, modifie
     val snapshot = card.snapshot
     val value = metric.value(card)
     if (snapshot == null || value == null) {
-        Text("未取得", modifier, style = MaterialTheme.typography.bodyMedium)
+        Text("暂无数据", modifier, style = MaterialTheme.typography.bodyMedium)
         return
     }
     val context = LocalContext.current

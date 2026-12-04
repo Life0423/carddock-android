@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.view.inspector.WindowInspector
 import android.accessibilityservice.AccessibilityService
+import com.life0423.carddock.core.model.TemplateCategory
+import com.life0423.carddock.core.model.defaultCategory
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.model.TemplateKind
 import com.life0423.carddock.core.port.DeviceResponse
@@ -30,36 +32,36 @@ private val bookTitle = Regex("""^(.+?)\s+[¥￥]?\d+(?:\.\d{1,2})?元(?:\s|$)""
 /** 专项核验也生成普通规则，保存、重跑、取消和导出均经过主应用同一引擎。 */
 internal val phoneBusinessTemplates = buildList {
     fun template(id: String, name: String, description: String, source: String, target: String,
-        kind: TemplateKind, vararg fields: Pair<String,String>) {
+        kind: TemplateKind, vararg fields: Pair<String,String>, category: TemplateCategory = kind.defaultCategory()) {
         add(TemplateDefinition(id, name, description, kind, name, RuleSpec(id = id, sourceId = source,
             targetKey = target, steps = buildList {
                 add(RuleStep.AssertTarget(target))
                 fields.forEach { (key, label) -> add(RuleStep.ReadField(key, key, label)) }
                 add(RuleStep.RequireField(fields.first().first))
-            })))
+            }), catalogCategory = category))
     }
     template("meituan-latest", "查看美团最近一笔已完成外卖", "在近一个月的外卖列表核对下单时间，并打开最新一笔核验详情。",
-        LATEST_SOURCE, MEITUAN_LATEST, TemplateKind.DELIVERY, "status" to "订单状态", "orderTime" to "下单时间")
+        LATEST_SOURCE, MEITUAN_LATEST, TemplateKind.DELIVERY, "status" to "订单状态", "orderTime" to "下单时间", category = TemplateCategory.BILL)
     template("meituan-latest-total", "核对最近一笔美团外卖合计", "核对最近已完成外卖的订单信息与同一详情内的人民币合计。",
-        LATEST_SOURCE, MEITUAN_AMOUNT, TemplateKind.DELIVERY, "total" to "订单合计（元）", "orderTime" to "下单时间")
+        LATEST_SOURCE, MEITUAN_AMOUNT, TemplateKind.DELIVERY, "total" to "订单合计（元）", "orderTime" to "下单时间", category = TemplateCategory.BILL)
     template("meituan-monthly-paid", "统计近一个月美团外卖原实付", "逐单核对已完成外卖，按订单号去重。需要反查支付时，请在美团打开我的账单。",
-        LATEST_SOURCE, MONTHLY_ORDERS, TemplateKind.DELIVERY, "paid" to "退款前原实付（元）", "orders" to "订单数", "period" to "核对期间")
+        LATEST_SOURCE, MONTHLY_ORDERS, TemplateKind.DELIVERY, "paid" to "退款前原实付（元）", "orders" to "订单数", "period" to "核对期间", category = TemplateCategory.BILL)
     template("official-pickup-code", "打开菜鸟官方取件身份码", "从菜鸟入口打开官方身份码并交还该页面；卡片只记录是否核验到官方页面。",
         PICKUP_SOURCE, "pickup-code", TemplateKind.EXPRESS, "page" to "官方页面")
     template("file-visible-count", "查看文件管理的文件页中安装包的数量", "定位 vivo 文件管理的文件页，读取安装包分类同行的实际数量。",
-        FILES, COUNT_TARGET, TemplateKind.PAGE, "quantity" to "安装包数量")
+        FILES, COUNT_TARGET, TemplateKind.PAGE, "quantity" to "安装包数量", category = TemplateCategory.FILE)
     template("calendar-next-reminder", "查看今天下一次日历提醒", "在 vivo 日历今日分组逐项核对日程名称、开始时间与提前提醒设置。",
-        AGENDA, "visible-reminder", TemplateKind.PAGE, "名称" to "日程名称", "通知时间" to "通知时间")
+        AGENDA, "visible-reminder", TemplateKind.PAGE, "名称" to "日程名称", "通知时间" to "通知时间", category = TemplateCategory.CALENDAR)
     JdProduct.entries.forEach { product ->
         template("jd-price-${product.sku}", "核对${product.titlePrefix}京东展示价",
             "试运行后在京东打开「${product.currentVariant}」，从商品分享复制链接并返回卡坞。以该 SKU 当前详情及公开页为准。",
             JD_PACKAGE, product.sku, TemplateKind.PAGE, "amount" to "展示价格", "currency" to "币种",
-            "basis" to "价格口径", "discount" to "已标明优惠", "variant" to "核验规格", "sku" to "SKU", "title" to "商品名称")
+            "basis" to "价格口径", "discount" to "已标明优惠", "variant" to "核验规格", "sku" to "SKU", "title" to "商品名称", category = TemplateCategory.PRICE)
     }
     template("jd-monitor-comparison", "对比海信 GX 与华硕 ROG 显示器", "重读两款京东公开商品页，按已核验规格生成选购建议。在选购工具中可指定用途、重点和预算。",
-        JD_PACKAGE, MONITOR_PAIR, TemplateKind.PAGE, "advice" to "选购建议", "hisense" to "海信 GX", "rog" to "华硕 ROG", "check" to "待核对条件")
+        JD_PACKAGE, MONITOR_PAIR, TemplateKind.PAGE, "advice" to "选购建议", "hisense" to "海信 GX", "rog" to "华硕 ROG", "check" to "待核对条件", category = TemplateCategory.PRICE)
     template("jd-product-route", "按京东商品和规格创建核价路线", "为其他京东商品填写链接或名称、规格和价格口径，进入本机参数路线试运行。",
-        JD_ROUTE, "product-price", TemplateKind.PAGE, "amount" to "核验价格")
+        JD_ROUTE, "product-price", TemplateKind.PAGE, "amount" to "核验价格", category = TemplateCategory.PRICE)
     template("taobao-visible-books", "查找淘宝当前可见的悬疑小说", "试运行后切到淘宝「悬疑小说」搜索结果，读取标题明确匹配的商品行。",
         TAOBAO, "悬疑小说", TemplateKind.READING, "titles" to "可见商品标题")
     template("mcd-visible-menu", "查看麦当劳当前门店可见菜单", "试运行后打开官方 App 的到店取餐菜单，核对门店并读取当前可见商品。",

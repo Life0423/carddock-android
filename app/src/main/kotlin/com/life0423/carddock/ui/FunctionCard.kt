@@ -1,5 +1,16 @@
 package com.life0423.carddock.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import com.life0423.carddock.core.model.TemplateDefinition
+import com.life0423.carddock.data.SkillFile
+import com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -13,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,6 +79,7 @@ internal fun CardRecord.latestPhase(): RunPhase =
 @Composable
 internal fun FunctionCard(
     card: CardRecord,
+    templates: List<TemplateDefinition>,
     onRefresh: () -> Unit,
     onCancel: () -> Unit,
     onResume: () -> Unit,
@@ -77,6 +90,29 @@ internal fun FunctionCard(
     // 按卡片 id 记住。列表复用到另一张卡时丢掉上一张的删除确认。
     var menuOpen by remember(card.id) { mutableStateOf(false) }
     var confirmDelete by remember(card.id) { mutableStateOf(false) }
+
+    val rule = card.rule
+    val canExport = rule != null && rule.sourceId !in setOf(MEITUAN_PACKAGE, PAGE_FIELD_SOURCE) &&
+        SkillFile.portableTemplate(rule, templates) != null
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // 文件选择器可能重建页面，保存点选导出时的规则版本。
+    var pending by rememberSaveable(card.id) { mutableStateOf<String?>(null) }
+    var exportMessage by remember(card.id) { mutableStateOf<String?>(null) }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val text = pending
+        pending = null
+        if (uri != null && text != null) scope.launch {
+            exportMessage = try {
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri) ?: throw IOException()
+                    output.bufferedWriter().use { it.write(text) }
+                }
+                "规则已导出"
+            } catch (_: IOException) { "导出失败，请重新选择保存位置" }
+              catch (_: SecurityException) { "无法写入所选位置，请重新选择" }
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("card_${card.id}"),
@@ -91,9 +127,14 @@ internal fun FunctionCard(
                 StatusBadge(phase)
                 Box {
                     IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("menu_${card.id}")) {
-                        Icon(DockIcons.MoreHoriz, contentDescription = "${card.title}的更多操作", tint = DockColors.Muted)
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "${card.title}的更多操作", tint = DockColors.Muted)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (canExport) DropdownMenuItem(text = { Text("导出规则") }, enabled = pending == null, onClick = {
+                            menuOpen = false
+                            pending = SkillFile.export(card.title, requireNotNull(rule))
+                            export.launch("carddock-skill.json")
+                        })
                         DropdownMenuItem(
                             text = { Text("移除卡片") },
                             enabled = !card.phoneRoute || PhoneTools.available,
@@ -103,6 +144,7 @@ internal fun FunctionCard(
                     }
                 }
             }
+            exportMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             val primary = fields.firstOrNull()
             if (primary != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -132,7 +174,6 @@ internal fun FunctionCard(
             val sourceId = card.rule?.sourceId
             if (phase == RunPhase.NEEDS_USER && sourceId in setOf(CAINIAO_PACKAGE, MEITUAN_PACKAGE, LUNCH_SOURCE, FANQIE_PACKAGE) &&
                 CardDockAccessibilityService.instance == null) {
-                val context = LocalContext.current
                 TextButton({ context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("打开无障碍设置") }
             }
             if (fields.size > 1) {

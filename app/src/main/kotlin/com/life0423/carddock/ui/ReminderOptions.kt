@@ -102,7 +102,7 @@ import java.time.format.DateTimeFormatter
 /** 与自然语言建卡使用相同的解析和试运行入口。 */
 @Composable internal fun ReminderEntry(use: (com.life0423.carddock.core.model.TemplateDefinition) -> Unit) {
     var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    OutlinedButton({ open = true }) { Text("创建定时提醒") }
+    TemplateListCard("定时提醒", "按指定时间提醒", { open = true })
     if (open) {
         var prompt by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
         val plan = parseLocalReminder(prompt, ZonedDateTime.now())

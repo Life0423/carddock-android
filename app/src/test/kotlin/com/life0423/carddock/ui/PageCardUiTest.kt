@@ -121,7 +121,7 @@ class PageCardUiTest {
         val controller = (compose.activity.application as CardDockApplication).container.controller
         var draft: TemplateDefinition? = null
         compose.setContent {
-            Column { CardDetail(card, controller.actions.copy(openCreator = { draft = it })) }
+            Column { CardDetail(card, controller.actions.copy(openCreator = { draft = it }), controller.state.value.templates) }
         }
         val host = shadowOf(compose.activity)
         val button = compose.onNodeWithText("从这页建读取任务")

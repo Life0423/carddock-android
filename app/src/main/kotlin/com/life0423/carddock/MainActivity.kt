@@ -23,10 +23,12 @@ data class SharedPage(val url: String, val title: String)
  */
 class MainActivity : ComponentActivity() {
     companion object {
+        internal const val PUBLISHED_ROUTE_ID = "publishedRouteId"
         internal const val SHOW_ROUTE_DRAFTS = "com.life0423.carddock.SHOW_ROUTE_DRAFTS"
         internal const val SHOW_ROUTE_SPACE = "com.life0423.carddock.SHOW_ROUTE_SPACE"
     }
 
+    private val publishedRouteId = mutableStateOf<String?>(null)
     private val phoneDestination = mutableStateOf<String?>(null)
     private val sharedPage = mutableStateOf<SharedPage?>(null)
 
@@ -55,7 +57,8 @@ class MainActivity : ComponentActivity() {
             val viewModel: CardDockViewModel = viewModel(factory = CardDockViewModel.factory(controller))
             val state = viewModel.state.collectAsStateWithLifecycle()
             CardDockApp(state = state.value, actions = viewModel.actions, sharedPage = sharedPage.value,
-                phoneDestination = phoneDestination.value, consumeDestination = { phoneDestination.value = null },
+                phoneDestination = phoneDestination.value, publishedRouteId = publishedRouteId.value,
+                consumeDestination = { phoneDestination.value = null; publishedRouteId.value = null },
                 onShareConsumed = { sharedPage.value = null }, openAccessibilitySettings = {
                 startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
             })
@@ -63,7 +66,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readSharedLink(intent: Intent) {
-        if (intent.action == SHOW_ROUTE_DRAFTS || intent.action == SHOW_ROUTE_SPACE) phoneDestination.value = intent.action
+        if (intent.action == SHOW_ROUTE_DRAFTS || intent.action == SHOW_ROUTE_SPACE) {
+            publishedRouteId.value = intent.getStringExtra(PUBLISHED_ROUTE_ID)
+            phoneDestination.value = intent.action
+        }
         if (intent.action != Intent.ACTION_SEND || intent.type != "text/plain") return
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: return
         sharedPage.value = pageLink(text.toString())?.let { link ->

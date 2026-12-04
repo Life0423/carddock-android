@@ -75,6 +75,7 @@ internal fun CreatorSheet(
     templates: List<TemplateDefinition>,
     actions: PrototypeActions,
     initialMeituan: Boolean = false,
+    onCardCreated: (String) -> Unit = {},
 ) {
     val busy = draft.phase.isBusy()
     val canSave = draft.phase == RunPhase.SUCCEEDED && draft.preview != null && draft.title.isNotBlank()
@@ -110,12 +111,14 @@ internal fun CreatorSheet(
         cover == TemplateCover.Books -> cover.title
         else -> null
     }
+    val directCreate = draft.fromSpacePicker
+    val runHint = if (directCreate) "开始运行" else "试运行"
     val subtitle = when {
         preview != null -> "试运行通过"
-        cover == TemplateCover.Lunch -> "美团外卖 · 试运行后 25 秒内打开菜单"
-        cover == TemplateCover.Books -> "番茄小说 · 试运行后 25 秒内打开书架"
+        cover == TemplateCover.Lunch -> "美团外卖 · ${runHint}后 25 秒内打开菜单"
+        cover == TemplateCover.Books -> "番茄小说 · ${runHint}后 25 秒内打开书架"
         cover == TemplateCover.Order -> if (delivery) "读取订单状态、预计送达和骑手距离" else "读取这笔订单的状态"
-        cover == TemplateCover.Empty || cover == TemplateCover.Parcels -> "试运行后 20 秒内打开菜鸟「取包裹」"
+        cover == TemplateCover.Empty || cover == TemplateCover.Parcels -> "${runHint}后 20 秒内打开菜鸟「取包裹」"
         source?.startsWith("demo.") == true -> "模拟设备 · 演示数据"
         else -> null
     }
@@ -303,8 +306,10 @@ internal fun CreatorSheet(
                                 val prepared = draft.template?.takeIf { template ->
                                     template.rule.sourceId == MEITUAN_PACKAGE && template.rule.targetKey == it.key
                                 } ?: meituanOrderTemplate(it)
-                                actions.trialPreparedTemplate(prepared)
+                                if (directCreate) actions.createAndRunTemplate(prepared, onCardCreated)
+                                else actions.trialPreparedTemplate(prepared)
                             }
+                            else if (directCreate) actions.createAndRunTemplate(draft.template, onCardCreated)
                             else actions.trialDraft()
                         },
                         enabled = !busy && (if (meituanSelected) order != null else draft.prompt.isNotBlank()),
@@ -314,6 +319,8 @@ internal fun CreatorSheet(
                         else Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
                         Text(
                             when {
+                                busy && directCreate -> "正在创建…"
+                                directCreate -> "创建并运行"
                                 busy -> "正在试运行…"
                                 draft.phase == RunPhase.NEEDS_USER -> "完成操作后重新试运行"
                                 else -> "试运行并预览"
@@ -376,7 +383,7 @@ private fun CreatorHeader(
             menu()
         }
         IconButton(onClick = onClose, modifier = Modifier.testTag("creator_close")) {
-            Icon(Icons.Rounded.Close, contentDescription = "关闭创建；正在试运行时会取消")
+            Icon(Icons.Rounded.Close, contentDescription = "关闭创建")
         }
     }
 }

@@ -66,7 +66,7 @@ import kotlinx.serialization.json.addJsonObject
 internal fun AssistantScreen(
     cards: List<CardRecord>,
     groups: List<CompareGroup>,
-    onCreateGroup: (String, List<String>) -> Unit,
+    onCreateGroup: (String, String, List<String>) -> Unit,
     onDissolveGroup: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onBack: (() -> Unit)? = null,
@@ -85,11 +85,9 @@ internal fun AssistantScreen(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val groupedIds = groups.flatMap { it.memberCardIds }.toSet()
-    val candidates = cards.filter { it.id !in groupedIds }
     val labels = remember(cards, references) { assistantCardLabels(cards, references) }
-    val missingSelection = references.values.any { id -> candidates.none { it.id == id } }
-    val direct = explicitGroup(demand, cards, references)?.takeIf { named -> named.cardIds.none { it in groupedIds } }
+    val missingSelection = references.values.any { id -> cards.none { it.id == id } }
+    val direct = explicitGroup(demand, cards, references)
     fun updateDemand(text: String, bindings: Map<String, String> = references) {
         demand = text.take(800)
         references = bindings.filterKeys { "「$it」" in demand }
@@ -98,14 +96,17 @@ internal fun AssistantScreen(
         message = null
         preferences.edit().putString("demand", demand).putString("references", Json.encodeToString(references)).remove("proposal").remove("submitted").apply()
     }
+    var submissionId by remember(preferences) { mutableStateOf(preferences.getString("submissionId", null)) }
     fun submit(group: WorkspaceProposal) {
+        val id = submissionId.takeIf { submitted && group == proposal } ?: java.util.UUID.randomUUID().toString()
+        submissionId = id
         proposal = group
         submitted = true
-        preferences.edit().putString("proposal", Json.encodeToString(group)).putBoolean("submitted", true).apply()
-        onCreateGroup(group.name, group.cardIds)
+        preferences.edit().putString("submissionId", id).putString("proposal", Json.encodeToString(group)).putBoolean("submitted", true).apply()
+        onCreateGroup(id, group.name, group.cardIds)
     }
     val resultingGroup = if (submitted) groups.firstOrNull {
-        it.name == proposal?.name && it.memberCardIds == proposal?.cardIds
+        (submissionId == null || it.id == submissionId) && it.name == proposal?.name && it.memberCardIds == proposal?.cardIds
     } else null
     val undoGroup = groups.firstOrNull { it.id == undoId }
 
@@ -158,10 +159,10 @@ internal fun AssistantScreen(
                         enabled = !busy,
                         maxLines = 4,
                     )
-                    if (missingSelection) Text("所选卡片已移除或已建组，请删掉对应卡名再选择。", color = DockColors.Error,
+                    if (missingSelection) Text("所选卡片已移除，请删掉对应卡名再选择。", color = DockColors.Error,
                         style = MaterialTheme.typography.bodySmall)
-                    else if (candidates.size < 2) Text(
-                        "选择或创建至少两张独立卡片后，可以请助手建议建组。",
+                    else if (cards.size < 2) Text(
+                        "选择或创建至少两张卡片后，可以请助手建议建组。",
                         style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
                     ) else if (demand.isNotBlank()) Text(
                         if (direct == null) "建议建组时，模型会收到任务描述和卡片标题。"
@@ -180,7 +181,7 @@ internal fun AssistantScreen(
                                 val input = buildJsonObject {
                                     put("task", modelText(demand))
                                     putJsonArray("cards") {
-                                        candidates.forEachIndexed { index, card ->
+                                        cards.forEachIndexed { index, card ->
                                             addJsonObject {
                                                 put("id", index + 1)
                                                 put("title", if (card.phoneRoute) "手机路线卡" else modelText(labels.getValue(card.id)).take(90))
@@ -194,7 +195,7 @@ internal fun AssistantScreen(
                                         只输出 JSON，例如 {"name":"换机备选","cards":[1,2]}。
                                         cards 只可使用输入序号，至少两张；信息不足或无法建组时返回空数组。
                                     """.trimIndent(), input.toString())
-                                    val next = decodeWorkspaceProposal(reply, candidates.map { it.id })
+                                    val next = decodeWorkspaceProposal(reply, cards.map { it.id })
                                     proposal = next
                                     submitted = false
                                     if (next == null) {
@@ -214,14 +215,14 @@ internal fun AssistantScreen(
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("assistant_propose"),
                         shape = RoundedCornerShape(12.dp),
-                        enabled = !busy && !missingSelection && demand.isNotBlank() && candidates.size >= 2,
+                        enabled = !busy && !missingSelection && demand.isNotBlank() && cards.size >= 2,
                     ) { Text(if (busy) "正在生成建议" else if (direct != null) "直接建组" else "建议建组") }
                     message?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodyMedium) }
                 }
             }
         }
         proposal?.let { suggestion ->
-            val members = suggestion.cardIds.mapNotNull { id -> candidates.firstOrNull { it.id == id } }
+            val members = suggestion.cardIds.mapNotNull { id -> cards.firstOrNull { it.id == id } }
             item {
                 Surface(color = DockColors.Surface, border = BorderStroke(1.dp, DockColors.Outline), shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -247,15 +248,15 @@ internal fun AssistantScreen(
                 }
             }
         }
-        if (candidates.isNotEmpty()) {
+        if (cards.isNotEmpty()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("插入卡名", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                         color = DockColors.Text, fontWeight = FontWeight.SemiBold)
-                    Text("${candidates.size} 张卡", color = DockColors.Muted, style = MaterialTheme.typography.labelMedium)
+                    Text("${cards.size} 张卡", color = DockColors.Muted, style = MaterialTheme.typography.labelMedium)
                 }
             }
-            items(candidates, key = { "candidate:${it.id}" }) { card ->
+            items(cards, key = { "candidate:${it.id}" }) { card ->
                 val title = labels.getValue(card.id)
                 val detail = if (title == card.title && cards.count { it.title == card.title } == 1) card.resultSource()
                     else listOfNotNull(card.resultSource(), card.category, card.snapshot?.fields?.firstOrNull {

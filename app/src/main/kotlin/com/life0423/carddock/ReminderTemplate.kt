@@ -15,7 +15,8 @@ internal const val REMINDER_SOURCE = "carddock.reminder"
 internal fun LocalReminder.asTemplate(): TemplateDefinition {
     val key = Json.encodeToString(LocalReminder.serializer(), this)
     return TemplateDefinition("local-reminder", subject, label, TemplateKind.PAGE, "$label 提醒我$subject",
-        nativeRule("local-reminder", REMINDER_SOURCE, key, "subject" to "提醒事项", "time" to "计划时间"))
+        nativeRule("local-reminder", REMINDER_SOURCE, key, "subject" to "提醒事项", "time" to "计划时间"),
+        catalogCategory = com.life0423.carddock.core.model.TemplateCategory.CALENDAR)
 }
 
 internal fun RuleSpec.reminderPlan(): LocalReminder? =

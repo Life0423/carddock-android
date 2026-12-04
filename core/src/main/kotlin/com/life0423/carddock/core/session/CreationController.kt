@@ -41,12 +41,12 @@ internal class CreationController(
     private var work: Job? = null
 
     /** 选择或导入的模板保留实际规则，直到用户改写需求；保存仍须本地试运行。 */
-    fun open(template: TemplateDefinition?) {
+    fun open(template: TemplateDefinition?, fromSpacePicker: Boolean = false) {
         close()
         mutableDraft.value = CreationDraft(
             prompt = template?.examplePrompt.orEmpty(),
             title = template?.title.orEmpty(),
-            template = template,
+            template = template, fromSpacePicker = fromSpacePicker,
         )
     }
 
@@ -164,6 +164,42 @@ internal class CreationController(
             } catch (_: Exception) {
                 edit(token) { it.copy(phase = RunPhase.FAILED, message = "试运行失败，请稍后重试。") }
             }
+        }
+    }
+
+    /** 用选定规则新建独立卡片，落盘后才启动首次运行。失败或需接管的回执也属于这张卡。 */
+    fun createAndRun(prepared: TemplateDefinition?, start: (String) -> Unit, onCreated: (String) -> Unit) {
+        val current = draft.value ?: return
+        if (!current.fromSpacePicker || current.phase.isBusy()) return
+        val token = generation
+        mutableDraft.value = current.copy(phase = RunPhase.RUNNING, message = "正在创建卡片…")
+        work = scope.launch {
+            // 修改预算、口味等文本会清除旧规则；沿用试运行的编译器解析本次输入。
+            val template = prepared ?: try {
+                when (val compiled = compiler.compile(current.prompt.trim())) {
+                    is CompileResult.Success -> compiled.template
+                    is CompileResult.Unsupported -> {
+                        edit(token) { current.copy(phase = RunPhase.FAILED, message = compiled.message) }
+                        return@launch
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                edit(token) { current.copy(phase = RunPhase.FAILED, message = "无法生成本次规则，请重试。") }
+                return@launch
+            }
+            ensureActive()
+            val card = CardRecord(newId(), current.title.ifBlank { template.title }, template.kind, template.rule,
+                originalPrompt = current.prompt)
+            if (cards.update { it + card }) {
+                start(card.id)
+                if (generation == token) {
+                    generation++
+                    mutableDraft.value = null
+                    onCreated(card.id)
+                }
+            } else edit(token) { current.copy(message = "创建失败，请重试。") }
         }
     }
 

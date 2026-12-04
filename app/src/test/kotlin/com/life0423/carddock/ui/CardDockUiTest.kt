@@ -37,12 +37,47 @@ class CardDockUiTest {
     @get:Rule
     val compose = dockComposeRule()
 
+    /** 同排长标题不撑高卡面，完整取件信息仍留在详情。 */
+    @Test
+    fun homeCardsKeepOneCaptionAndEqualRowBounds() {
+        val initial = UiFixture.state(emptyList())
+        val parcel = initial.cards.first()
+        val delivery = initial.cards.last().copy(title = "这是一张标题很长仍然只占一行的外卖配送状态卡片")
+        compose.setContent { CardDockApp(initial.copy(cards = listOf(parcel, delivery)), UiFixture.actions(mutableListOf())) }
+        val left = compose.onNodeWithTag("preview_${parcel.id}").fetchSemanticsNode().boundsInRoot
+        val right = compose.onNodeWithTag("preview_${delivery.id}").fetchSemanticsNode().boundsInRoot
+        assertEquals(left.top, right.top, 1f)
+        assertEquals(left.height, right.height, 1f)
+        compose.onNodeWithText("2 件包裹").assertIsDisplayed()
+        compose.onNodeWithText("配送途中").assertIsDisplayed()
+        compose.onNodeWithText("8-26-1088", substring = true).assertDoesNotExist()
+    }
+
+    /** 从模板直接选文件，从可移植卡片的更多菜单单独保存规则。 */
+    @Test
+    fun ruleFileActionsLaunchTheMatchingDocumentPickers() {
+        val catalog = TemplateCatalog.templates
+        val card = UiFixture.card.copy(rule = catalog.first().rule)
+        val state = UiFixture.state(catalog).copy(cards = listOf(card))
+        compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf())) }
+        val host = org.robolectric.Shadows.shadowOf(compose.activity)
+        compose.onNodeWithTag("tab_templates").performClick()
+        compose.onNodeWithTag("import_rule").performClick()
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, host.nextStartedActivity.action)
+        compose.onNodeWithTag("tab_space").performClick()
+        compose.onNodeWithTag("preview_${card.id}").performClick()
+        compose.onNodeWithTag("menu_${card.id}").performScrollTo().performClick()
+        compose.onNodeWithText("导出规则").performClick()
+        assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT, host.nextStartedActivity.action)
+    }
+
     @Test
     fun creationAndPermissionEntryAreReachable() {
         var settingsOpened = false
         val templates = TemplateCatalog.templates + com.life0423.carddock.cainiaoEmptyTemplate
         compose.setContent { CardDockApp(UiFixture.state(templates), UiFixture.actions(mutableListOf()), openAccessibilitySettings = { settingsOpened = true }) }
         compose.onNodeWithTag("open_creator").performClick()
+        compose.onNodeWithText("其他方式").performClick()
         compose.onNodeWithTag("create_card").performClick()
         compose.onNodeWithTag("tab_profile").performClick()
         compose.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("accessibility_settings"))
@@ -61,12 +96,17 @@ class CardDockUiTest {
         compose.captureScreen("01-space")
         compose.onNodeWithTag("open_creator").performClick()
 
+        compose.onNodeWithText("其他方式").performClick()
         compose.onNodeWithTag("create_card").performClick()
         compose.onNodeWithTag("tab_assistant").performClick()
-        compose.onNodeWithContentDescription("卡片会话").performClick()
+        // 主对话内即可切换一级标签，无需先退到会话列表。
+        compose.onNodeWithTag("card_chat_draft").assertIsDisplayed()
+        listOf("space", "assistant", "templates", "profile").forEach {
+            compose.onNodeWithTag("tab_$it").assertIsDisplayed()
+        }
         compose.onNodeWithTag("tab_assistant").assertIsSelected()
         compose.onNodeWithTag("tab_templates").performClick().assertIsSelected()
-        compose.onNodeWithText("规则文件").assertIsDisplayed()
+        compose.onNodeWithText("导入规则").assertIsDisplayed()
         compose.captureScreen("02-templates")
 
         compose.onNodeWithTag("tab_profile").performClick().assertIsSelected()

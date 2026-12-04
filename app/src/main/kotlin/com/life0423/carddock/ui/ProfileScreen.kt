@@ -64,6 +64,8 @@ import com.life0423.carddock.ui.theme.DockColors
 internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, openAccessibilitySettings: () -> Unit = {}) {
     val square = (LocalContext.current.applicationContext as? com.life0423.carddock.CardDockApplication)?.container?.square
     var showSquare by rememberSaveable { mutableStateOf(false) }
+    val (_, accountError, restoreAccount) = squareAction()
+    androidx.compose.runtime.LaunchedEffect(square) { if (square != null) restoreAccount { square.restore() } }
     if (showSquare && square != null) { SquareAccount(square) { showSquare = false }; return }
     val context = LocalContext.current
     var connected by remember { mutableStateOf(CardDockAccessibilityService.instance != null) }
@@ -87,9 +89,10 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
                         Icon(DockIcons.PersonOutline, null, Modifier.size(29.dp))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(identity.accountName ?: "本机空间", style = MaterialTheme.typography.titleLarge,
+                        Text(identity.accountName ?: "登录卡坞", style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("账号与服务器", fontSize = 14.sp, lineHeight = 20.sp, color = DockColors.Surface.copy(alpha = .75f))
+                        if (accountError != null || identity.accountId != null) Text(accountError ?: "账号管理", fontSize = 14.sp, lineHeight = 20.sp,
+                            color = DockColors.Surface.copy(alpha = .75f))
                     }
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(20.dp))
                 }

@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,7 +17,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -84,14 +82,24 @@ private fun DockRoute.status() = if (stopping) "正在停止" else when (phase) 
 }
 
 /** 成功和未完成同时用文字与底色区分；状态由服务回执驱动。 */
-@Composable private fun RouteStatus(row: DockRoute) {
+@Composable private fun RouteStatus(row: DockRoute, compact: Boolean = false) {
     val color = when (row.phase) {
         Phase.Ready -> DockColors.Mint
         Phase.Failed -> DockColors.Error
         else -> DockColors.Amber
     }
     Surface(color = color.copy(alpha = .10f), shape = RoundedCornerShape(8.dp)) {
-        Text(row.status(), Modifier.padding(horizontal = 10.dp, vertical = 5.dp), color = color,
+        val label = if (!compact) row.status() else if (row.stopping) "停止中" else when (row.phase) {
+            Phase.Draft -> "待试查"
+            Phase.Trial -> "试查中"
+            Phase.Scope -> "待确认"
+            Phase.Checking -> "验证中"
+            Phase.Ready -> row.status()
+            Phase.Running -> "查询中"
+            Phase.Stopped -> "已停止"
+            Phase.Failed -> "未完成"
+        }
+        Text(label, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), color = color,
             style = MaterialTheme.typography.labelLarge)
     }
 }
@@ -135,11 +143,33 @@ internal val DockRoute.detailBackLabel: String
     }
 }
 
-@Composable internal fun RouteTicket(row: DockRoute, enabled: Boolean, library: Boolean = false) {
+private val quotedPageTitle = Regex("""当前页(?:面)?标题\s*[为是：:]?\s*[「“"]([^」”"\n]+)[」”"]""")
+/** 返回路线最近结果的一行摘要；详细回执留在路线详情。 */
+internal fun DockRoute.catalogSummary(): String {
+    if (phase == Phase.Failed) {
+        if (issue.contains("没有能用的主模型")) return "缺少可用模型"
+        return issue.lineSequence().firstOrNull { it.isNotBlank() }?.substringBefore('。')?.ifBlank { null } ?: "查看未完成原因"
+    }
+    if (phase != Phase.Ready) return when (phase) {
+        Phase.Draft -> "打开后继续试查"
+        Phase.Scope -> "确认本次查询的范围"
+        Phase.Stopped -> "可在详情中继续"
+        else -> "查看执行进度"
+    }
+    price?.let { return it.display }
+    val text = result.ifBlank { sample.takeIf { sampleVerified }.orEmpty() }
+    if (demand().contains("标签") || demand().contains("页签")) {
+        quotedPageTitle.find(text)?.let { return "当前标签 · ${it.groupValues[1]}" }
+    }
+    return text.lineSequence().map { it.replace("**", "").trim().trimStart('#', '-', '•', ' ') }
+        .firstOrNull { it.isNotBlank() && !it.contains("包名") && !it.startsWith("本次结果") }
+        ?: if (text.isBlank()) "打开查看路线" else "查看已核验结果"
+}
+
+/** 模板页整行只打开详情，三点菜单处理对应路线的管理操作。 */
+@Composable internal fun RouteTicket(row: DockRoute) {
     val context = LocalContext.current
     val store = remember { DockRoutes(context) }
-    val toggleNotice = priceNoticeToggle(row, store)
-    var parameters by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
@@ -156,77 +186,32 @@ internal val DockRoute.detailBackLabel: String
                 .onFailure { problem = it.localizedMessage.orEmpty() }
         }
     }
-    fun open() {
-        if (!library && row.saved && !row.busy && row.askEachTime && row.slots.isNotEmpty()) parameters = true
-        else {
-            if (!library && row.saved && !row.busy) store.execute(row.id)
-            context.openRoutes(id = row.id)
+    val title = row.demand()
+    TemplateListCard(title, remember(row) { row.catalogSummary() }, { context.openRoutes(id = row.id) }) {
+        RouteStatus(row, compact = true)
+        Box {
+            IconButton({ menu = true }, modifier = Modifier.size(48.dp)) {
+                Icon(androidx.compose.material.icons.Icons.Rounded.MoreVert, "${title}的更多操作")
+            }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem(text = { Text("查看详情") }, onClick = { menu = false; context.openRoutes(id = row.id) })
+                if (row.taskId.isNotEmpty()) DropdownMenuItem(text = { Text("查看执行过程") }, onClick = {
+                    menu = false
+                    context.openTaskDetail(row.taskId, if (row.isTemplate) "返回模板库" else "返回模板草稿", row.id)
+                })
+                if (row.saved && !row.busy && row.slots.isNotEmpty()) DropdownMenuItem(text = { Text("编辑参数") },
+                    onClick = { menu = false; editing = true })
+                if (row.busy && !row.stopping) DropdownMenuItem(text = { Text("取消任务") }, onClick = {
+                    menu = false
+                    scope.launch { runCatching { withContext(Dispatchers.IO) { store.stop(row.id, expectedTaskId = row.taskId) } }
+                        .onFailure { problem = it.localizedMessage.orEmpty() } }
+                })
+                DropdownMenuItem(text = { Text(if (row.busy) "停止并删除" else if (row.isTemplate) "删除模板" else "删除草稿") },
+                    onClick = { menu = false; removing = true })
+            }
         }
     }
-    if (parameters) RouteParameters(row, false, { parameters = false }) { values, _ ->
-        parameters = false
-        store.execute(row.id, values)
-        context.openRoutes(id = row.id)
-    }
-    Surface(onClick = ::open, enabled = enabled, shape = RoundedCornerShape(16.dp),
-        color = DockColors.Surface, border = BorderStroke(1.dp, DockColors.Outline), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (row.isCard && row.price != null && row.resultAt > 0) {
-                val quote = requireNotNull(row.price)
-                Text("${quote.display} · ${quote.key.label}", style = MaterialTheme.typography.titleMedium)
-                Text((if (row.daily) "每日核价 · " else "") + "上次核实 " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(row.resultAt)) +
-                    row.previousPrice?.let(quote::changeFrom)?.let { " · $it" }.orEmpty(), style = MaterialTheme.typography.bodySmall)
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    RouteStatus(row)
-                    Text(row.demand(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                Box {
-                    IconButton({ menu = true }) { Icon(androidx.compose.material.icons.Icons.Rounded.MoreVert, "${row.demand()}的更多操作") }
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem(text = { Text("查看详情") }, onClick = { menu = false; context.openRoutes(id = row.id) })
-                        if (row.taskId.isNotEmpty()) DropdownMenuItem(text = { Text("查看执行过程") },
-                            onClick = {
-                                menu = false
-                                val back = if (!library) "返回卡片空间" else if (row.isTemplate) "返回模板库" else "返回模板草稿"
-                                context.openTaskDetail(row.taskId, back, row.id)
-                            })
-                        if (row.isCard && !row.busy && row.cardIntent?.price != true) DropdownMenuItem(
-                            text = { Text(if (row.openPageOnRun) "改为后台查询" else "改为运行后打开目标页") },
-                            onClick = { menu = false; store.setOpenPageOnRun(row.id, !row.openPageOnRun) })
-                        if (row.isCard && row.cardIntent?.price == true) {
-                            DropdownMenuItem(text = { Text(if (row.requiresParameters) "每次确认参数时暂停每日核价" else if (row.daily) "停止每日核价" else "开启每日核价") }, enabled = !row.requiresParameters,
-                                onClick = { menu = false; store.track(row.id, !row.daily, row.notifyDrop) })
-                            DropdownMenuItem(text = { Text(if (row.notifyDrop) "关闭降价提醒" else "开启降价提醒") },
-                                onClick = { menu = false; toggleNotice() })
-                        }
-                        if (row.saved && !row.busy && row.slots.isNotEmpty()) DropdownMenuItem(text = { Text("编辑参数") },
-                            onClick = { menu = false; editing = true })
-                        if (row.busy && !row.stopping) DropdownMenuItem(text = { Text("取消任务") }, onClick = {
-                            menu = false
-                            scope.launch { runCatching { withContext(Dispatchers.IO) { store.stop(row.id, expectedTaskId = row.taskId) } }
-                                .onFailure { problem = it.localizedMessage.orEmpty() } }
-                        })
-                        DropdownMenuItem(text = { Text(if (row.busy) "停止并删除" else if (row.isCard) "删除卡片" else if (row.isTemplate) "删除模板" else "删除草稿") }, onClick = { menu = false; removing = true })
-                    }
-                }
-            }
-            RouteSource(row)
-            HorizontalDivider(color = DockColors.Amber.copy(alpha = .25f))
-            if (row.result.isNotBlank()) {
-                Text(row.result, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("上次核对 · " + resultTime(row), style = MaterialTheme.typography.bodySmall)
-            }
-            if (row.issue.isNotBlank()) Text(row.issue, color = DockColors.Error, maxLines = 2)
-            if (row.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            OutlinedButton(::open, enabled = enabled, shape = DockButtonShape, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (row.busy) "查看进度" else if (library || !row.saved) "查看详情" else if (row.openPageOnRun) "运行并打开目标页" else "重新查询")
-            }
-            if (problem.isNotBlank()) Text(problem, color = DockColors.Error)
-        }
-    }
+    if (problem.isNotBlank()) Text(problem, color = DockColors.Error)
 }
 
 /** 单次确认同时说明停止和删除后果；实例、模板和草稿各自独立。 */
@@ -239,7 +224,7 @@ internal val DockRoute.detailBackLabel: String
         dismissButton = { TextButton(dismiss) { Text("取消") } })
 }
 
-@Composable internal fun RouteScreen(tasks: RemoteTaskService, initialId: String?, initialGoal: String, close: () -> Unit, returnToSpace: (Boolean) -> Unit) {
+@Composable internal fun RouteScreen(tasks: RemoteTaskService, initialId: String?, initialGoal: String, close: () -> Unit, returnToSpace: (Boolean, String?) -> Unit) {
     val context = LocalContext.current
     val store = remember { DockRoutes(context) }
     val routeActions = rememberCoroutineScope()
@@ -548,14 +533,17 @@ internal val DockRoute.detailBackLabel: String
             }
             if (!chooseIdentityScope && row?.sourceChoices.orEmpty().isEmpty()) Button(onClick = { when {
                 row == null -> id = store.trial(goal.trim())
-                row.busy -> returnToSpace(!row.saved)
+                row.busy -> returnToSpace(!row.saved, null)
                 row.phase == Phase.Draft -> store.restartTrial(row.id, row.goal)
                 row.phase == Phase.Scope -> runCatching { store.confirmScope(row.id, scopeText) }.onFailure { issue = it.localizedMessage.orEmpty() }
                 row.isTemplate -> if (row.slots.isEmpty()) id = store.createAndRun(row.id, emptyList()) else asking = true
                 !row.saved && row.phase == Phase.Ready -> {
                     saving = true
                     routeActions.launch {
-                        try { id = withContext(Dispatchers.IO) { store.save(row.id) } }
+                        try {
+                            val published = withContext(Dispatchers.IO) { store.save(row.id) }
+                            returnToSpace(true, published)
+                        }
                         catch (e: IllegalStateException) { issue = e.localizedMessage.orEmpty() }
                         finally { saving = false }
                     }
@@ -599,22 +587,24 @@ internal val DockRoute.detailBackLabel: String
 }
 
 /** 使用路线记录时绑定的槽位；默认沿用卡片参数，可为有槽位的卡片打开每次询问。 */
-@Composable private fun RouteParameters(row: DockRoute, edit: Boolean, close: () -> Unit, submit: (List<String>, Boolean) -> Unit) {
-    var values by remember(row) { mutableStateOf(row.slots) }
+@Composable internal fun RouteParameters(row: DockRoute, edit: Boolean, close: () -> Unit,
+    confirmLabel: String = if (edit) "保存" else "开始查询", submit: (List<String>, Boolean) -> Unit) {
+    var values by rememberSaveable(row.id) { mutableStateOf(ArrayList(row.slots)) }
     var ask by remember(row) { mutableStateOf(row.askEachTime) }
-    AlertDialog(close, title = { Text(if (edit) "编辑卡片参数" else "本次查询参数") }, text = {
+    AlertDialog(close, title = { Text(if (edit) "编辑卡片参数" else if (confirmLabel == "创建并运行") "从模板创建卡片" else "本次查询参数") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(row.demand(values))
             if (values.isEmpty()) Text("这条路线使用固定查询参数。", color = DockColors.Muted)
             values.forEachIndexed { i, v -> OutlinedTextField(v, { next ->
-                values = values.toMutableList().also { it[i] = next }
+                values = ArrayList(values).also { it[i] = next }
             }, label = { Text("参数 " + (i + 1)) }) }
             if (edit && values.isNotEmpty()) {
                 Row { Checkbox(ask, { ask = it }); Text("每次执行前询问") }
                 if (ask && row.daily) Text("保存后将停止每日自动核价。")
             }
         }
-    }, confirmButton = { TextButton({ submit(values.map(String::trim), ask) }, enabled = values.none(String::isBlank) &&
-        row.demand(values).length <= RemoteTaskService.MAX_GOAL) { Text(if (edit) "保存" else "开始查询") } },
-        dismissButton = { TextButton(close) { Text("取消") } })
+    }, confirmButton = {
+        WorkflowButton(confirmLabel, { submit(values.map(String::trim), ask) }, primary = true,
+            enabled = values.none(String::isBlank) && row.demand(values).length <= RemoteTaskService.MAX_GOAL)
+    }, dismissButton = { WorkflowButton("取消", close) })
 }

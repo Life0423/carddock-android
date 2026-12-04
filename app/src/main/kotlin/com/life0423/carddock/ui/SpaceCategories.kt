@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -45,11 +46,21 @@ internal fun SpaceCategories(
     items: Map<String, String>,
     assignments: Map<String, String> = emptyMap(),
     onAssign: ((String, String?) -> Unit)? = null,
+    retainedItemId: String? = null,
+    categoryToolbar: (@Composable (categoryMenu: @Composable () -> Unit) -> Unit)? = null,
     content: @Composable (Set<String>?) -> Unit,
 ) = key(scope) {
     val prefs = LocalContext.current.getSharedPreferences("space-categories", Context.MODE_PRIVATE)
     var stored by remember { mutableStateOf(Json.decodeFromString<Map<String, List<String>>>(
         prefs.getString(scope, "{}") ?: "{}")) }
+    // 撤销期间保留该流程的归类；退出任务页或移除另一条流程后清理失效的关联。
+    if (scope == "tasks") LaunchedEffect(items.keys, retainedItemId) {
+        val live = stored.mapValues { (_, ids) -> ids.filter { it in items || it == retainedItemId } }
+        if (live != stored) {
+            stored = live
+            prefs.edit().putString(scope, Json.encodeToString(live)).apply()
+        }
+    }
     val names = (stored.keys + assignments.values).toList()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val current = selected?.takeIf { it in names }
@@ -91,7 +102,12 @@ internal fun SpaceCategories(
         editing = false
     }
 
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (categoryToolbar != null) {
+        categoryToolbar {
+            CardCategoryMenu(names, current, outlined = scope == "tasks" || scope == "compare", onSelect = { selected = it },
+                onManage = { if (names.isEmpty()) edit(null) else managing = true })
+        }
+    } else Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             (listOf<String?>(null) + names).forEach { name ->
@@ -201,6 +217,44 @@ internal fun SpaceCategories(
                 }
                 Spacer(Modifier.height(12.dp))
             }
+        }
+    }
+}
+
+/** 卡片工具栏的分类入口。选择项过滤卡片，底部操作沿用已有的分类编辑面板。 */
+@Composable
+private fun CardCategoryMenu(names: List<String>, current: String?, outlined: Boolean, onSelect: (String?) -> Unit, onManage: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    // 分类名可由卡片详情录入；遇到与汇总入口同名的旧分类时，保留名称并标出它是具体分类。
+    fun label(name: String?) = when (name) {
+        null -> if (names.isEmpty()) "分类" else "全部分类"
+        "全部分类" -> "分类「全部分类」"
+        else -> name
+    }
+    Box {
+        Surface(shape = RoundedCornerShape(12.dp), color = if (outlined) DockColors.Raised else androidx.compose.ui.graphics.Color.Transparent,
+            border = if (outlined) BorderStroke(1.dp, DockColors.Outline) else null) {
+        Row(Modifier.testTag("category_filter").clickable(role = Role.DropdownList, onClickLabel = "选择分类") {
+            expanded = true
+        }.heightIn(min = 48.dp).padding(horizontal = if (outlined) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label(current), Modifier.weight(1f, fill = false),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(20.dp))
+        }
+        }
+        DropdownMenu(expanded, { expanded = false }) {
+            if (names.isNotEmpty()) {
+                (listOf<String?>(null) + names).forEach { name ->
+                    DropdownMenuItem(text = { Text(label(name)) }, onClick = {
+                        expanded = false
+                        onSelect(name)
+                    }, trailingIcon = { if (name == current) Icon(Icons.Rounded.Check, "已选中") })
+                }
+                HorizontalDivider()
+            }
+            DropdownMenuItem(text = { Text(if (names.isEmpty()) "新建分类" else "管理分类") },
+                onClick = { expanded = false; onManage() }, modifier = Modifier.testTag("manage_categories"))
         }
     }
 }
