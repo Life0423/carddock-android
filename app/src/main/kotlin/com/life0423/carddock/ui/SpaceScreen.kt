@@ -1,5 +1,9 @@
 package com.life0423.carddock.ui
 
+import android.content.ComponentName
+import androidx.compose.ui.platform.LocalContext
+import com.life0423.carddock.platform.mika.nativePreviewUnavailableReason
+import com.life0423.carddock.platform.routes.AppControlActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -234,6 +238,9 @@ private fun SpaceCard(card: CardRecord, expanded: Boolean,
     }
     val appPackage = route?.packageName ?: card.livePackage()
     val url = card.page?.url
+    val context = LocalContext.current
+    val control = card.page?.controlActivity?.let(ComponentName::unflattenFromString)
+    val touch = control != null && nativePreviewUnavailableReason() == null
     val live = card.coverUri == null && (url != null || appPackage != null)
     val tag = Modifier.testTag("preview_${card.id}")
     Surface(modifier = Modifier.fillMaxWidth().then(if (live) Modifier else tag.clickable(onClick = onOpen)),
@@ -248,6 +255,13 @@ private fun SpaceCard(card: CardRecord, expanded: Boolean,
                 .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                 .background(DockColors.Raised), contentAlignment = Alignment.Center) {
                 when {
+                    control != null -> TextButton({
+                        val intent = if (touch) context.controlPreviewIntent(control, card.id)
+                            else AppControlActivity.intent(context, control, card.title)
+                        context.startActivity(intent)
+                    }, Modifier.testTag("control_face_${card.id}")) {
+                        Text(if (touch) "卡内触控" else "分屏操作")
+                    }
                     live && appPackage != null -> NativeLiveCover(card.id, route, Modifier.fillMaxSize(), appPackage, expanded)
                     live && url != null -> WebLiveCover(url, Modifier.fillMaxSize())
                     else -> CardFace(card)

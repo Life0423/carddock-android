@@ -158,7 +158,8 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, o
                         snapshot.fields.forEach { append("\n${it.label} · ${it.value}") }
                         if (snapshot.sourceLabel.isNotBlank()) append("\n来源 · ${snapshot.sourceLabel}")
                         if (card.latestPhase() != RunPhase.SUCCEEDED) append("\n当前状态 · ${card.latestPhase().label()}")
-                    } else if (page != null) append("已保存页面，上次确认于 ${formatShortTimestamp(page.verifiedAt)}。")
+                    } else if (page?.controlActivity != null) append("已保存应用入口。")
+                    else if (page != null) append("已保存页面，上次确认于 ${formatShortTimestamp(page.verifiedAt)}。")
                     else append("当前状态 · ${card.latestPhase().label()}。尚无核验结果。")
                 }
                 "刷新", "刷新卡片" -> if (card.rule == null) "这张页面卡可以在详情中重新打开。" else {

@@ -196,6 +196,19 @@ class AtomicFileCardStoreTest {
         assertEquals(card, newStore().loadSpace()?.cards?.single())
     }
 
+    @Test
+    fun controlCardRemembersLauncherWithoutInventingVerification() = runBlocking {
+        val target = PageTarget(null, 0L, controlActivity = "clock.app/clock.app.Main")
+        val card = CardRecord("control", "时钟", page = target)
+        newStore().save(listOf(card))
+        for (invalid in listOf(target.copy(url = "https://example.org"), target.copy(controlActivity = "invalid"))) {
+            assertThrows(IOException::class.java) {
+                runBlocking { newStore().save(listOf(card.copy(page = invalid))) }
+            }
+        }
+        assertEquals(listOf(card), newStore().load())
+    }
+
     private fun newStore() = AtomicFileCardStore(context, json)
 
     private fun exampleCard(): CardRecord {

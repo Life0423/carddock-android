@@ -70,7 +70,7 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
     val page = card.page
     var settings by rememberSaveable(card.id) { mutableStateOf(false) }
     if (page != null) {
-        PageCardContent(card.id, page) { actions.setCover(card.id, it) }
+        PageCardContent(card.id, page, card.title) { actions.setCover(card.id, it) }
         page.route?.let { route ->
             val context = LocalContext.current
             val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->

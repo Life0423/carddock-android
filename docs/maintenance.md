@@ -40,7 +40,7 @@
 
 ## 在本仓库继续开发
 
-这个原型已经在仓库 `main` 上，不是还要迁入的外部工程。模块只有 `settings.gradle.kts` 里的 `:app` 和 `:core`。包名根是 `com.life0423.carddock`。`app/build.gradle.kts` 中 `applicationId` 为 `com.life0423.carddock`，debug 增加后缀 `.prototype`，`versionName` 为 `0.1.0-prototype`，`versionCode` 为 1，`minSdk` 为 26，`compileSdk` / `targetSdk` 为 35。
+这个原型已经在仓库 `main` 上，不是还要迁入的外部工程。模块只有 `settings.gradle.kts` 里的 `:app` 和 `:core`。包名根是 `com.life0423.carddock`。`app/build.gradle.kts` 中 `applicationId` 为 `com.life0423.carddock`，debug 增加后缀 `.prototype`，`versionName` 为 `0.1.2-prototype`，`versionCode` 为 3，`minSdk` 为 26，`compileSdk` / `targetSdk` 为 35。
 
 从最新 `main` 拉分支。仓库没有 `scripts/` 目录。验证任务与 `.github/workflows/android.yml` 的 `verify` 相同；工作流在这条命令后额外加上 `--stacktrace`：
 

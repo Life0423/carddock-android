@@ -46,11 +46,14 @@ internal class RouteWindow(
             return fromRoot(root, window.title?.toString(), source, fieldId)
         }
 
-        internal fun fromRoot(root: AccessibilityNodeInfo, title: String?, source: String, fieldId: String? = null): RouteWindow? {
+        internal fun fromRoot(root: AccessibilityNodeInfo, title: String?, source: String, fieldId: String? = null,
+                              manualControls: Boolean = false): RouteWindow? {
             if (root.packageName?.toString() != source) return null
             val labels = mutableSetOf<String>()
             val headings = mutableSetOf<String>()
             val byLabel = mutableMapOf<String, MutableSet<AccessibilityNodeInfo>>()
+            // Files 的一行由可点击布局和独立的标题节点构成。只能用唯一的子标题给无名按钮命名。
+            val childNames = if (manualControls) mutableMapOf<AccessibilityNodeInfo, MutableSet<String>>() else null
             val scrolls = mutableMapOf<PageNavigationStep, MutableSet<AccessibilityNodeInfo>>()
             val fields = mutableMapOf<String, String>()
             val adSkips = mutableSetOf<AccessibilityNodeInfo>()
@@ -75,6 +78,8 @@ internal class RouteWindow(
                 val action = if (node.isClickable) node.takeIf { it.isEnabled } else ancestor
                 for (value in listOf(node.text, node.contentDescription)) {
                     val label = value?.toString()?.trim().orEmpty()
+                    if (node != action && action != null && label.isNotEmpty())
+                        childNames?.getOrPut(action) { mutableSetOf() }?.add(label)
                     if (label.isEmpty() || label.length > 90 || label.contains('\n') || privateAction.containsMatchIn(label)) continue
                     labels += label
                     // 部分应用在虚拟屏上只报告应用名，但仍提供真实的当前页工具栏标题。
@@ -100,7 +105,12 @@ internal class RouteWindow(
             collect(root, null, null)
             if (locked) return null
             return RouteWindow(title?.trim()?.takeIf { it.isNotEmpty() && it.length <= 90 }, labels, headings, byLabel.mapNotNull { (label, matches) ->
-                matches.singleOrNull()?.let { label to it }
+                val button = matches.singleOrNull() ?: return@mapNotNull null
+                if (manualControls) {
+                    val names = listOfNotNull(button.text, button.contentDescription).map { it.toString().trim() }.filter { it.isNotEmpty() }
+                    if (if (names.isEmpty()) childNames?.get(button)?.singleOrNull() != label else label !in names) return@mapNotNull null
+                }
+                label to button
             }.toMap(), scrolls.mapNotNull { (step, matches) ->
                 matches.singleOrNull()?.let { step to it }
             }.toMap(), fields, adSkips.singleOrNull())

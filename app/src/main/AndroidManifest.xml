@@ -17,6 +17,8 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.CardDock">
+        <activity android:name=".platform.routes.AppControlActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name=".platform.routes.PageRouteActivity" android:exported="false" />
         <service android:name=".platform.routes.PageRouteService" android:label="卡坞 · 页面导航"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">

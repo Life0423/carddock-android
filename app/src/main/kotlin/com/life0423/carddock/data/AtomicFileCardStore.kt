@@ -116,7 +116,10 @@ class AtomicFileCardStore(context: Context, private val json: Json) : CardStore 
                 throw IOException("Invalid card target")
             }
             card.page?.let { target ->
-                if ((target.url == null) == (target.route == null)) throw IOException("Invalid page target")
+                val entry = target.controlActivity
+                if (listOfNotNull(target.url, target.route, entry).size != 1 ||
+                    entry != null && android.content.ComponentName.unflattenFromString(entry) == null
+                ) throw IOException("Invalid page target")
             }
             rule?.let(RuleValidator::validate)?.let { throw IOException("Invalid stored rule: ${it.code}") }
         }

@@ -90,7 +90,7 @@ class PageCardUiTest {
         val selected = mutableStateOf("book-card-a")
         compose.activity.applicationInfo.flags = compose.activity.applicationInfo.flags or
             android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE
-        compose.setContent { Column { PageCardContent(selected.value, source) {} } }
+        compose.setContent { Column { PageCardContent(selected.value, source, "测试页面") {} } }
         for (id in listOf("book-card-a", "book-card-b")) {
             compose.runOnIdle { selected.value = id }
             compose.onNodeWithTag("open_preview_capture").performClick()

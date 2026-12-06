@@ -2,6 +2,7 @@ package com.life0423.carddock.platform.mika
 
 import android.content.Intent
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
@@ -95,7 +96,9 @@ class LivePreviewActivity : ComponentActivity() {
         val pages = intent.getStringArrayListExtra("compare_pages").orEmpty().map { Json.decodeFromString<PageTarget>(it) }
         val titles = intent.getStringArrayListExtra("compare_titles").orEmpty()
         val comparison = pages.mapIndexed { index, page ->
-            val candidates = availableTargets(page.route?.packageName, page.url).map { it.copy(label = page.route?.appName ?: it.label, route = page.route) }
+            val source = page.route?.packageName ?: page.controlActivity?.let(ComponentName::unflattenFromString)?.packageName
+            val candidates = availableTargets(source, page.url)
+                .map { it.copy(label = page.route?.appName ?: it.label, route = page.route) }
             PreviewPane(pageIds[index], titles[index], candidates)
         }
         val singleId = intent.getStringExtra("card_id") ?: "profile-preview"
@@ -301,7 +304,7 @@ class LivePreviewActivity : ComponentActivity() {
             if (paired) TextButton({
                 if (memory.running?.back() != true) message = "当前页面无法返回。"
             }, enabled = live) { Text("返回") }
-            TextButton({
+            if (live) TextButton({
                 val running = memory.running
                 if (running?.helper?.call { openOnMainDisplay(running.id) } == true) {
                     memory.end()
@@ -309,7 +312,7 @@ class LivePreviewActivity : ComponentActivity() {
                 } else {
                     message = "无法移交当前页面，仍留在预览。"
                 }
-            }, enabled = live) { Text("在原应用打开") }
+            }) { Text("在原应用打开") }
         }
         if (!paired || !live || route != null && memory.running?.arrived != true) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -367,13 +370,21 @@ class LivePreviewActivity : ComponentActivity() {
                 }
             }
         }
-        if (!live && helper == null && (route != null || target.url != null)) {
+        if (!live && (helper == null || memory.running != null && message != null)) {
             TextButton({
-                val original = if (route != null) Intent(this@LivePreviewActivity, PageRouteActivity::class.java)
-                    .putExtra(PageRouteActivity.ROUTE, Json.encodeToString(route))
-                else Intent(Intent.ACTION_VIEW, Uri.parse(target.url))
-                    .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(target.packageName)
+                val original = when {
+                    route != null -> Intent(this@LivePreviewActivity, PageRouteActivity::class.java)
+                        .putExtra(PageRouteActivity.ROUTE, Json.encodeToString(route))
+                    target.url != null -> Intent(Intent.ACTION_VIEW, Uri.parse(target.url))
+                        .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(target.packageName)
+                    else -> packageManager.getLaunchIntentForPackage(target.packageName)
+                }
+                if (original == null) {
+                    message = "设备无法打开来源应用。"
+                    return@TextButton
+                }
                 try {
+                    memory.end()
                     startActivity(original)
                     onHandoff()
                 } catch (_: ActivityNotFoundException) {
@@ -381,7 +392,7 @@ class LivePreviewActivity : ComponentActivity() {
                 } catch (_: SecurityException) {
                     message = "系统限制了此目标的打开方式。"
                 }
-            }) { Text("在原应用重新打开已保存的目标") }
+            }) { Text(if (route != null || target.url != null) "在原应用重新打开已保存的目标" else "单独打开${target.label}") }
         }
         if (showConnectionHelp) AlertDialog(
             onDismissRequest = { showConnectionHelp = false },
@@ -446,6 +457,14 @@ class LivePreviewActivity : ComponentActivity() {
             }
         }
     }
+}
+
+/** 版本满足要求后，首页仍须等实际助手连接才启用预览入口。 */
+@Composable
+internal fun nativePreviewUnavailableReason(): String? {
+    if (Build.VERSION.SDK_INT < 34) return "实时预览需 Android 14+"
+    val display by LivePreviewHandoff.display.collectAsStateWithLifecycle()
+    return if (display == null) "实时预览未连接" else null
 }
 
 /** 首页和放大界面按卡片 ID 复用同一原生任务，只有前台纹理接收手势。 */

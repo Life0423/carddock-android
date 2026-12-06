@@ -8,6 +8,9 @@ import androidx.compose.ui.Modifier
 import com.life0423.carddock.core.model.PageRoute
 
 @Composable
+internal fun nativePreviewUnavailableReason(): String? = "此版本未启用实时预览"
+
+@Composable
 internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifier = Modifier,
     packageName: String, expanded: Boolean) {
     Box(modifier, contentAlignment = Alignment.Center) { Text("此版本不支持应用内操作") }

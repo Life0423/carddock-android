@@ -31,6 +31,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.PageRoute
+import com.life0423.carddock.platform.mika.nativePreviewUnavailableReason
+import com.life0423.carddock.platform.routes.AppControlActivity
 import com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE
 import com.life0423.carddock.platform.routes.PageRouteActivity
 import kotlinx.serialization.encodeToString
@@ -70,6 +72,10 @@ internal fun Context.livePreviewIntent(url: String? = null) =
     Intent().setComponent(ComponentName(packageName, "com.life0423.carddock.platform.mika.LivePreviewActivity"))
         .putExtra("target_url", url)
 
+/** 操作卡由用户主动打开，只把已选来源与本卡 ID 交给已连接的调试预览。 */
+internal fun Context.controlPreviewIntent(component: ComponentName, cardId: String) =
+    livePreviewIntent().putExtra("target_package", component.packageName).putExtra("card_id", cardId)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) -> Boolean, onClose: () -> Unit, initialTitle: String = "") {
@@ -81,6 +87,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
     var confirmed by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
+    var choosingControl by rememberSaveable { mutableStateOf(false) }
     var demonstrated by rememberSaveable { mutableStateOf<String?>(null) }
     val demonstrate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -98,7 +105,16 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = DockColors.Surface) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("保存页面", style = MaterialTheme.typography.headlineSmall)
+            Text(if (choosingControl) "应用操作卡" else "保存页面", style = MaterialTheme.typography.headlineSmall)
+            if (choosingControl) {
+                TextButton({ choosingControl = false }) { Text("返回保存页面") }
+                ControlAppPicker(save, onClose)
+                return@Column
+            }
+            if (Build.VERSION.SDK_INT >= 32) {
+                OutlinedButton({ choosingControl = true }, Modifier.fillMaxWidth().testTag("page_control"),
+                    enabled = !saving) { Text("应用操作卡") }
+            }
             OutlinedTextField(title, { title = it.take(40) }, Modifier.fillMaxWidth().testTag("page_title"),
                 enabled = !saving, label = { Text(if (suggestedTitle.isEmpty()) "卡片名称" else "卡片名称（选填）") },
                 placeholder = { Text(suggestedTitle) }, singleLine = true)
@@ -145,6 +161,59 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
     }
 }
 
+@Composable
+private fun ControlAppPicker(save: suspend (String, PageTarget) -> Boolean, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var apps by remember { mutableStateOf<List<Pair<ComponentName, String>>?>(null) }
+    var component by rememberSaveable { mutableStateOf<String?>(null) }
+    var title by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(context) {
+        apps = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            @Suppress("DEPRECATION")
+            val entries = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            entries.map { it.activityInfo.packageName }.distinct().filter { it != context.packageName }.mapNotNull { pkg ->
+                val launch = pm.getLaunchIntentForPackage(pkg) ?: return@mapNotNull null
+                val target = launch.component ?: return@mapNotNull null
+                val info = launch.resolveActivityInfo(pm, 0) ?: return@mapNotNull null
+                if (info.exported) target to info.loadLabel(pm).toString() else null
+            }.sortedBy { it.second }
+        }
+    }
+    val selected = component
+    if (selected != null) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text("保存后，轻点空间里的卡面开始操作。", color = DockColors.Muted)
+        Button({
+            saving = true
+            scope.launch {
+                if (save(title, PageTarget(null, 0L, controlActivity = selected))) onClose()
+                else failed = true
+                saving = false
+            }
+        }, Modifier.fillMaxWidth().testTag("save_control_page"), enabled = !saving) { Text("保存到空间") }
+        if (failed) Text("卡片未保存，请重试。", color = DockColors.Error)
+    } else {
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().testTag("control_app_search"),
+            label = { Text("搜索应用名称") }, singleLine = true)
+        val choices = apps?.filter { it.second.contains(query.trim(), ignoreCase = true) }
+        when {
+            choices == null -> Text("正在查找可用的应用…")
+            choices.isEmpty() -> Text("没有找到可选择的应用。")
+            else -> choices.forEach { (target, label) ->
+                OutlinedButton({
+                    component = target.flattenToString()
+                    title = label
+                }, Modifier.fillMaxWidth().testTag("control_" + target.flattenToString())) { Text(label) }
+            }
+        }
+    }
+}
+
 internal fun Context.openSavedPage(page: PageTarget): Boolean {
     val route = page.route ?: return page.url?.let { openPage(this, it) } == true
     startActivity(Intent(this, PageRouteActivity::class.java)
@@ -154,8 +223,18 @@ internal fun Context.openSavedPage(page: PageTarget): Boolean {
 
 /** 页面卡没有任务字段。保留确认时间，打开时由来源应用或浏览器恢复其当前状态。 */
 @Composable
-internal fun PageCardContent(cardId: String, page: PageTarget, setCover: (String) -> Unit) {
+internal fun PageCardContent(cardId: String, page: PageTarget, cardTitle: String, setCover: (String) -> Unit) {
     val context = LocalContext.current
+    page.controlActivity?.let { component ->
+        val target = ComponentName.unflattenFromString(component) ?: return
+        val split = { context.startActivity(AppControlActivity.intent(context, target, cardTitle)) }
+        if (nativePreviewUnavailableReason() == null) {
+            Button({ context.startActivity(context.controlPreviewIntent(target, cardId)) },
+                Modifier.testTag("open_control_touch")) { Text("卡内触控") }
+            OutlinedButton(split, Modifier.testTag("open_control_activity")) { Text("分屏操作") }
+        } else Button(split, Modifier.testTag("open_control_activity")) { Text("分屏操作") }
+        return
+    }
     val preview = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) result.data?.getStringExtra("cover_uri")?.let(setCover)
     }
@@ -220,6 +299,7 @@ internal fun CardCoverSettings(card: CardRecord, setCover: (String?) -> Unit) {
     }
     val cover = rememberCover(card.coverUri)
     val source = when {
+        card.page?.controlActivity != null -> "应用操作入口"
         card.page?.url != null -> "实时网页"
         card.page?.route != null || card.rule?.sourceId == PAGE_FIELD_SOURCE || card.livePackage() != null ->
             if (context.livePreviewAvailable()) "实时应用" else "应用封面"

@@ -1,6 +1,9 @@
 package com.life0423.carddock.platform.routes
 
 import android.accessibilityservice.AccessibilityService
+import android.app.Activity
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityWindowInfo
 import android.content.Intent
 import android.content.ActivityNotFoundException
 import android.graphics.Color
@@ -33,6 +36,7 @@ class PageRouteService : AccessibilityService() {
     private var panel: View? = null
     private var running: Job? = null
     private val previewSources = mutableMapOf<Int, String>()
+    @Volatile private var controlSource: String? = null
     private var source = ""
     private var appName = ""
     private val steps = mutableListOf<PageNavigationStep>()
@@ -295,9 +299,45 @@ class PageRouteService : AccessibilityService() {
         panel = group
     }
 
+    /** 分屏操作卡独占一次前台会话，关闭后恢复原来的事件订阅。 */
+    internal fun beginControls(packageName: String): Boolean {
+        if (panel != null || (controlSource != null && controlSource != packageName)) return false
+        controlSource = packageName
+        subscribeToSources()
+        return true
+    }
+
+    internal fun endControls(packageName: String) {
+        if (controlSource == packageName) {
+            controlSource = null
+            subscribeToSources()
+        }
+    }
+
+    /** 只读卡坞旁边最上层的应用窗口。弹窗盖住来源时不向下面的应用传递操作。 */
+    @androidx.annotation.RequiresApi(32)
+    internal fun controlWindow(host: Activity, target: String): RouteWindow? {
+        if (controlSource != target || !host.isInMultiWindowMode) return null
+        val visible = windowsOnAllDisplays[host.display?.displayId ?: return null].orEmpty()
+        if (visible.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                it.type == AccessibilityWindowInfo.TYPE_SYSTEM && (it.isActive || it.isFocused) }) return null
+        val hostBounds = host.windowManager.currentWindowMetrics.bounds
+        val bounds = Rect()
+        val window = visible.sortedByDescending { it.layer }.firstOrNull {
+            it.getBoundsInScreen(bounds)
+            it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !hostBounds.contains(bounds)
+        } ?: return null
+        if (Rect.intersects(hostBounds, bounds)) return null
+        val root = window.root ?: return null
+        return RouteWindow.fromRoot(root, window.title?.toString(), target, manualControls = true)
+    }
+
     private fun subscribeToSources() {
-        val packages = previewSources.values + listOfNotNull(source.takeIf { it.isNotEmpty() })
-        serviceInfo = serviceInfo.apply { packageNames = packages.ifEmpty { listOf(packageName) }.distinct().toTypedArray() }
+        val packages = previewSources.values + listOfNotNull(source.takeIf { it.isNotEmpty() }, controlSource)
+        // 系统断开无障碍连接时会先清空 serviceInfo，晚到的面板清理无需再更新订阅。
+        val info = serviceInfo ?: return
+        info.packageNames = packages.ifEmpty { listOf(packageName) }.distinct().toTypedArray()
+        serviceInfo = info
     }
 
     private fun stop() {
