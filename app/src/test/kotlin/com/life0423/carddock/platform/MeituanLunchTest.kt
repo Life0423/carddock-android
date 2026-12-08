@@ -53,6 +53,27 @@ class MeituanLunchTest {
         assertEquals("未取得评价", (lunchSnapshot(defaultLunch, rows.takeLast(1)) as DeviceResponse.Ready).snapshot.fields["reviewSummary"])
     }
 
+    @Test fun menuFiltersAndDescribesTrimmedTasteWhileKeepingSavedTargetKey() {
+        val dishes = visibleLunchDishes(LunchNode("root", "", listOf(
+            entry("清淡鸡丝面", "18", null), entry("小炒肉", "16", null),
+        )))
+        val blankKey = "25|  |price"
+        val blank = requireNotNull(LunchPreferences.fromKey(blankKey))
+        val unrestricted = (lunchSnapshot(blank, dishes) as DeviceResponse.Ready).snapshot
+        assertEquals(blankKey, unrestricted.targetKey)
+        assertEquals("午餐预算25元，价格优先", blank.prompt)
+        assertEquals(listOf("小炒肉 · ¥16", "清淡鸡丝面 · ¥18"), unrestricted.fields.getValue("meal").lines())
+        assertFalse(unrestricted.fields.getValue("scope").contains("菜名或规格含"))
+
+        val paddedKey = "25| 清淡 |price"
+        val padded = requireNotNull(LunchPreferences.fromKey(paddedKey))
+        val filtered = (lunchSnapshot(padded, dishes) as DeviceResponse.Ready).snapshot
+        assertEquals(paddedKey, filtered.targetKey)
+        assertEquals("午餐预算25元，口味：清淡，价格优先", padded.prompt)
+        assertEquals("清淡鸡丝面 · ¥18", filtered.fields.getValue("meal"))
+        assertTrue(filtered.fields.getValue("scope").contains("菜名或规格含「清淡」"))
+    }
+
     @Test fun compilerAndImportRoundtripTheActualBudgetTasteAndSort() = runTest {
         val catalog=listOf(lunchTemplate(defaultLunch))
         val compiler=TemplateRuleCompiler(catalog) { _, _ -> error("明确的午餐条件无需模型") }

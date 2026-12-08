@@ -1,6 +1,9 @@
 package com.life0423.carddock.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -8,8 +11,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
+import com.life0423.carddock.R
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -42,17 +47,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import com.life0423.carddock.platform.CardDockAccessibilityService
+import com.life0423.carddock.platform.mika.nativePreviewUnavailableReason
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.life0423.carddock.core.session.DemoScenario
 import com.life0423.carddock.core.session.PrototypeActions
+import androidx.compose.foundation.layout.statusBarsPadding
+import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 
 /**
@@ -66,81 +76,161 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
     var showSquare by rememberSaveable { mutableStateOf(false) }
     if (showSquare && square != null) { SquareAccount(square) { showSquare = false }; return }
     val context = LocalContext.current
-    var connected by remember { mutableStateOf(CardDockAccessibilityService.instance != null) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { connected = CardDockAccessibilityService.instance != null }
+    val connected = CardDockAccessibilityService.instance != null
     var showDemo by rememberSaveable { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(DockColors.Background).testTag("profile_list"),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().testTag("profile_list"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item { Text("我的", fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold, color = DockColors.Text) }
+        item {
+            Text(
+                text = "我的",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = DockColors.Text,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+        }
         if (square != null) item {
             val identity by square.state.collectAsState()
-            Surface(onClick = { showSquare = true }, modifier = Modifier.fillMaxWidth().testTag("square_account"),
-                color = DockColors.Text, contentColor = DockColors.Surface, shape = RoundedCornerShape(24.dp)) {
-                Row(Modifier.padding(horizontal = 20.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Box(Modifier.size(52.dp).background(DockColors.Surface.copy(alpha = .13f), CircleShape),
-                        contentAlignment = Alignment.Center) {
-                        Icon(DockIcons.PersonOutline, null, Modifier.size(29.dp))
+            DockCardFrame(
+                modifier = Modifier.fillMaxWidth().testTag("square_account").clickable { showSquare = true },
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(DockColors.SurfaceSubtle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(DockIcons.PersonOutline, null, Modifier.size(22.dp), tint = DockColors.Text)
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(identity.accountName ?: "本机空间", style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("账号与服务器", fontSize = 14.sp, lineHeight = 20.sp, color = DockColors.Surface.copy(alpha = .75f))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            identity.accountName ?: "本机空间",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DockColors.Text,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text("账号与服务器", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
                     }
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(20.dp))
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = DockColors.Muted)
                 }
             }
         }
         item {
-            Surface(color = DockColors.Surface, shape = RoundedCornerShape(20.dp)) {
-                Column {
-                    ProfileSettingRow(DockIcons.Layers, "应用页面读取", if (connected) "已连接" else "未连接",
-                        "accessibility_settings", openAccessibilitySettings,
-                        actionLabel = "打开无障碍设置")
-                    HorizontalDivider(Modifier.padding(start = 62.dp), color = DockColors.Outline.copy(alpha = .65f))
-                    ModelSettingsScreen()
-                    if (context.livePreviewAvailable()) {
-                        HorizontalDivider(Modifier.padding(start = 62.dp), color = DockColors.Outline.copy(alpha = .65f))
-                        ProfileSettingRow(DockIcons.AutoAwesomeMosaic, "应用内预览", null, "live_preview_experiment",
-                            { context.startActivity(context.livePreviewIntent()) })
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "连接与能力",
+                    modifier = Modifier.padding(start = 4.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DockColors.Muted,
+                )
+                DockCardFrame(shape = RoundedCornerShape(18.dp)) {
+                    Column {
+                        ProfileSettingRow(
+                            DockIcons.Layers,
+                            "应用页面读取",
+                            if (connected) "已连接" else "未连接",
+                            "accessibility_settings",
+                            openAccessibilitySettings,
+                            actionLabel = "打开无障碍设置",
+                        )
+                        HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                        ModelSettingsScreen()
+                        if (context.hasLivePreviewExperiment()) {
+                            HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                            ProfileSettingRow(
+                                DockIcons.AutoAwesomeMosaic,
+                                "应用内预览",
+                                if (nativePreviewUnavailableReason() == null) "已连接" else "未连接",
+                                "live_preview_experiment",
+                                { context.startActivity(context.livePreviewIntent()) },
+                            )
+                        }
                     }
                 }
             }
         }
         item {
-            Surface(color = DockColors.Surface, shape = RoundedCornerShape(20.dp)) {
-                ProfileSettingRow(Icons.Rounded.Settings, "演示场景", if (showDemo) "收起" else scenario.title(),
-                    "demo_settings", { showDemo = !showDemo })
+            DockCardFrame(shape = RoundedCornerShape(16.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { showDemo = !showDemo }
+                        .semantics { stateDescription = if (showDemo) "已展开" else "已收起" }
+                        .testTag("demo_settings")
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("演示场景", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = DockColors.Text)
+                    if (!showDemo && scenario != DemoScenario.NORMAL) {
+                        Text(scenario.title(), style = MaterialTheme.typography.bodySmall, color = DockColors.Amber)
+                    }
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        null,
+                        Modifier.size(18.dp).rotate(if (showDemo) 180f else 0f),
+                        tint = DockColors.Muted,
+                    )
+                }
             }
         }
         if (showDemo) item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ScenarioSelector(scenario, actions.changeScenario)
-            }
+            ScenarioSelector(scenario, actions.changeScenario)
         }
         if (showDemo) item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(
-                    onClick = { confirmReset = true },
-                    modifier = Modifier.fillMaxWidth().testTag("reset_demo"),
-                ) { Text("重置演示内容") }
+            OutlinedButton(
+                onClick = { confirmReset = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("reset_demo"),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.8.dp, DockColors.Error.copy(alpha = 0.45f)),
+            ) { Text("重置本机卡片", color = DockColors.Error, fontWeight = FontWeight.Medium) }
+        }
+        item {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_carddock_mark),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    alpha = 0.55f,
+                )
+                Text(
+                    text = "  卡坞 · CardDock",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DockColors.Muted.copy(alpha = 0.65f),
+                )
             }
         }
     }
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
-            title = { Text("恢复初始演示内容？") },
-            text = { Text("这会清除你在本机添加的卡片，并停止当前运行。") },
+            containerColor = DockColors.Surface, tonalElevation = 0.dp,
+            title = { Text("重置本机卡片？") },
+            text = { Text("你添加的本机卡片和对比组将被移除，只保留初始演示卡片。正在运行的卡片任务也会停止。") },
             confirmButton = {
                 TextButton(
                     onClick = { confirmReset = false; actions.resetDemo() },
                     modifier = Modifier.testTag("confirm_reset"),
-                ) { Text("重置") }
+                ) { Text("重置", color = DockColors.Error) }
             },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("取消") } },
         )
@@ -148,44 +238,107 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
 }
 
 @Composable
-internal fun ProfileSettingRow(icon: ImageVector, title: String, value: String?, tag: String,
-                              onClick: () -> Unit, actionLabel: String? = null, enabled: Boolean = true) {
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClickLabel = actionLabel, onClick = onClick)
-        .testTag(tag).heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(34.dp).background(DockColors.Background, RoundedCornerShape(11.dp)),
-            contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(20.dp), tint = DockColors.Text)
+internal fun ProfileSettingRow(
+    icon: ImageVector,
+    title: String,
+    value: String? = null,
+    tag: String,
+    onClick: () -> Unit,
+    actionLabel: String? = null,
+    enabled: Boolean = true,
+    subtitle: String? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = actionLabel, onClick = onClick)
+            .testTag(tag)
+            .heightIn(min = 58.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(34.dp).background(DockColors.SurfaceSubtle, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, Modifier.size(18.dp), tint = DockColors.Text)
         }
-        Text(title, Modifier.weight(1f), fontSize = 18.sp, lineHeight = 25.sp, fontWeight = FontWeight.Medium)
-        if (value != null) Text(value, modifier = Modifier.widthIn(max = 92.dp), fontSize = 14.sp, lineHeight = 20.sp,
-            color = DockColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp), tint = DockColors.Muted)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, color = DockColors.Text)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (value != null) {
+            val isConnected = value == "已连接"
+            val isDisconnected = value == "未连接" || value == "未配置"
+            if (isConnected || isDisconnected) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isConnected) DockColors.SuccessSoft else DockColors.SurfaceSubtle,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (isConnected) DockColors.Success else DockColors.OutlineStrong),
+                        )
+                        Text(
+                            text = value,
+                            modifier = Modifier.widthIn(max = 96.dp),
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = if (isConnected) DockColors.Success else DockColors.Muted,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = value,
+                    modifier = Modifier.widthIn(max = 100.dp),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = DockColors.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(17.dp), tint = DockColors.Muted)
     }
 }
 
 @Composable
 private fun ScenarioSelector(selected: DemoScenario, onSelect: (DemoScenario) -> Unit) {
-    Surface(color = DockColors.Surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, DockColors.Outline)) {
+    DockCardFrame(shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.selectableGroup()) {
             DemoScenario.entries.forEachIndexed { index, scenario ->
                 Row(
                     modifier = Modifier.fillMaxWidth()
                         .selectable(selected = scenario == selected, onClick = { onSelect(scenario) }, role = Role.RadioButton)
                         .testTag("scenario_${scenario.name}")
-                        .background(if (scenario == selected) DockColors.Raised.copy(alpha = 0.42f) else DockColors.Surface)
+                        .background(if (scenario == selected) DockColors.SurfaceSubtle else DockColors.Surface)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(scenario.title(), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(scenario.title(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = DockColors.Text)
                         Text(scenario.description(), style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
                     }
                     RadioButton(selected = scenario == selected, onClick = null)
                 }
                 if (index < DemoScenario.entries.lastIndex) {
-                    HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = DockColors.Outline.copy(alpha = 0.45f))
+                    HorizontalDivider(Modifier.padding(start = 14.dp), thickness = 0.5.dp, color = DockColors.Outline)
                 }
             }
         }

@@ -35,6 +35,7 @@ import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import com.life0423.carddock.data.SquareClient
 import com.life0423.carddock.data.SquareEntry
 import com.life0423.carddock.data.SquarePublication
+import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -69,41 +70,76 @@ internal fun SquareAccount(client: SquareClient, back: () -> Unit) {
     val (busy, error, act) = squareAction()
     LaunchedEffect(client) { act { client.restore() } }
     BackHandler(onBack = back)
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { TextButton(back) { Text("返回") }; Text("账号与服务器", style = MaterialTheme.typography.headlineSmall) }
-        item { OutlinedTextField(endpoint, { endpoint = it }, label = { Text("服务器地址") },
-            singleLine = true, modifier = Modifier.fillMaxWidth().testTag("square_endpoint")) }
-        item { OutlinedButton({ act {
-            client.configure(endpoint)
-            endpoint = client.state.value.endpoint
-        } }, enabled = !busy && endpoint.trim() != identity.endpoint) { Text("保存服务器") } }
-        if (identity.accountId == null) {
-            item { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("用户名") },
-                modifier = Modifier.fillMaxWidth().testTag("square_name")) }
-            item { OutlinedTextField(password, { password = it }, singleLine = true, label = { Text("密码") },
-                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().testTag("square_password")) }
+    val editingServer = endpoint.trim().trimEnd('/') != identity.endpoint
+    val focus = LocalFocusManager.current
+    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
+            Text("账号与服务器", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        }
+        LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val ready = !busy && identity.endpoint.isNotBlank() && endpoint.trim() == identity.endpoint && name.isNotBlank() && password.isNotEmpty()
-                    Button({ act { client.signIn(name, password, false); password = "" } }, enabled = ready) { Text("登录") }
-                    OutlinedButton({ act { client.signIn(name, password, true); password = "" } }, enabled = ready) { Text("注册") }
+                DockCardFrame(shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        SettingsField("服务器地址", endpoint, { endpoint = it }, "square_endpoint",
+                            KeyboardType.Uri, !busy, hint = "https://")
+                        if (editingServer || identity.endpoint.isBlank()) {
+                            if (editingServer && identity.accountId != null) Text("更换服务器后需要重新登录",
+                                style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
+                            Button({
+                                focus.clearFocus()
+                                act {
+                                    client.configure(endpoint)
+                                    endpoint = client.state.value.endpoint
+                                    password = ""
+                                }
+                            }, enabled = !busy && endpoint.isNotBlank(), shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("保存服务器", fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
                 }
             }
-        } else {
-            item { Text("当前账号 · ${identity.accountName}") }
-            item { OutlinedButton({ act { client.signOut() } }, enabled = !busy) { Text("退出登录") } }
-            item { TextButton({ delete = true }, enabled = !busy) { Text("注销账号") } }
+            if (identity.endpoint.isNotBlank() && !editingServer) item {
+                DockCardFrame(shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (identity.accountId == null) {
+                            SettingsField("用户名", name, { name = it }, "square_name", KeyboardType.Text, !busy)
+                            SettingsField("密码", password, { password = it }, "square_password", KeyboardType.Password, !busy)
+                            val ready = !busy && name.isNotBlank() && password.isNotEmpty()
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Button({ focus.clearFocus(); act { client.signIn(name, password, false); password = "" } },
+                                    enabled = ready, shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("登录", fontWeight = FontWeight.SemiBold) }
+                                OutlinedButton({ focus.clearFocus(); act { client.signIn(name, password, true); password = "" } },
+                                    enabled = ready, shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("注册", color = DockColors.Text) }
+                            }
+                        } else {
+                            Text(identity.accountName.orEmpty(), style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold)
+                            OutlinedButton({ act { client.signOut() } }, enabled = !busy, shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(0.8.dp, DockColors.OutlineStrong)) { Text("退出登录", color = DockColors.Text) }
+                            TextButton({ delete = true }, enabled = !busy) { Text("注销账号", color = DockColors.Error) }
+                        }
+                    }
+                }
+            }
+            if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (error != null) item { Text(error, color = DockColors.Error) }
         }
-        if (busy) item { LinearProgressIndicator() }
-        if (error != null) item { Text(error, color = MaterialTheme.colorScheme.error) }
     }
     if (delete) AlertDialog(onDismissRequest = { delete = false; password = "" },
-        title = { Text("永久注销账号？") }, text = { Column {
+        containerColor = DockColors.Surface,
+        title = { Text("永久注销账号？") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("将删除此账号、已发布模板和关联的云端数据。输入当前密码确认。")
             OutlinedTextField(password, { password = it }, singleLine = true, label = { Text("当前密码") },
+                shape = RoundedCornerShape(12.dp),
                 visualTransformation = PasswordVisualTransformation())
         } }, confirmButton = { TextButton({ val confirmed = password; password = ""; delete = false
-            act { client.signOut(confirmed) } }, enabled = password.isNotBlank()) { Text("确认注销") } },
+            act { client.signOut(confirmed) } }, enabled = password.isNotBlank()) { Text("确认注销", color = DockColors.Error) } },
         dismissButton = { TextButton({ delete = false; password = "" }) { Text("保留账号") } })
 }
 

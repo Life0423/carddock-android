@@ -38,13 +38,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.statusBarsPadding
 import com.life0423.carddock.ui.theme.DockColors
 import com.life0423.carddock.core.model.CardRecord
 import kotlinx.serialization.Serializable
@@ -60,6 +63,20 @@ private data class DirectoryLayout(
 )
 
 private data class DirectorySection(val title: String, val cards: List<CardRecord>, val group: Boolean = false)
+private data class DirectoryMatch(val excerpt: String, val messageIndex: Int? = null)
+
+private fun String.matchingExcerpt(query: String): String? = lineSequence().firstNotNullOfOrNull { line ->
+    val match = line.indexOf(query, ignoreCase = true)
+    if (match < 0) null else {
+        val start = (match - 4).coerceAtLeast(0)
+        val end = (match + query.length + 48).coerceAtMost(line.length)
+        buildString {
+            if (start > 0) append('…')
+            append(line, start, end)
+            if (end < line.length) append('…')
+        }
+    }
+}
 
 private fun lineIcon(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
     addPath(PathParser().parsePathString(path).toNodes(), stroke = SolidColor(Color.Black),
@@ -78,10 +95,16 @@ internal fun ConversationDirectory(
     cards: List<CardRecord>, selected: String?, previews: Map<String, String>, recentTimes: Map<String, Long>,
     unread: Set<String>, onRead: (String, Boolean) -> Unit, onSelect: (String) -> Unit,
     onRename: (String, String) -> Unit, onMain: () -> Unit, onWorkspace: () -> Unit, onSettings: () -> Unit,
+    historyFor: (String) -> List<CardMessage> = { emptyList() },
+    onHistoryMatch: (String, Int) -> Unit = { id, _ -> onSelect(id) },
 ) {
     val context = LocalContext.current
     // 在宽手机上维持头像、文字列和行间留白的比例，平板上沿用手机的上限。
     val width = LocalConfiguration.current.screenWidthDp.coerceIn(360, 448)
+    val titleLine = (width * .063f).sp
+    val previewLine = (width * .054f).sp
+    val titleHeight = with(LocalDensity.current) { titleLine.toDp() }
+    val previewHeight = with(LocalDensity.current) { previewLine.toDp() }
 
     val prefs = remember(context) { context.getSharedPreferences("assistant-directory", Context.MODE_PRIVATE) }
     var layout by remember(prefs) {
@@ -113,11 +136,35 @@ internal fun ConversationDirectory(
     var query by rememberSaveable(hiddenView) { mutableStateOf("") }
     var collapsed by rememberSaveable { mutableStateOf(listOf<String>()) }
     val filter = query.trim()
-    val sorted = cards.filter { it.title.contains(filter, true) || previews[it.id].orEmpty().contains(filter, true) }.sortedByDescending { recentTimes[it.id] ?: 0L }
-    val visible = sorted.filter { it.id !in layout.hidden }
-    val hidden = sorted.filter { it.id in layout.hidden }
+    val unreadCount = cards.count { it.id in unread && it.id !in layout.hidden }
+    var unreadFilter by rememberSaveable { mutableStateOf(false) }
+    val onlyUnread = unreadFilter && !hiddenView && unreadCount > 0
+    LaunchedEffect(unreadCount == 0) { if (unreadCount == 0) unreadFilter = false }
+    val filtering = onlyUnread || filter.isNotEmpty()
+    val candidates = cards.filter { (it.id in layout.hidden) == hiddenView && (!onlyUnread || it.id in unread) }
+    val matches by remember(filter, candidates, previews, historyFor) {
+        derivedStateOf {
+            if (filter.isEmpty()) emptyMap() else buildMap<String, DirectoryMatch> {
+                for (card in candidates) {
+                    val preview = previews[card.id].orEmpty()
+                    val excerpt = preview.matchingExcerpt(filter)
+                    if (excerpt != null || card.title.contains(filter, ignoreCase = true)) {
+                        put(card.id, DirectoryMatch(excerpt ?: preview))
+                        continue
+                    }
+                    val history = historyFor(card.id)
+                    for (index in history.indices.reversed()) {
+                        val hit = history[index].text.matchingExcerpt(filter) ?: continue
+                        put(card.id, DirectoryMatch(hit, index))
+                        break
+                    }
+                }
+            }
+        }
+    }
+    val visible = candidates.filter { filter.isEmpty() || it.id in matches }.sortedByDescending { recentTimes[it.id] ?: 0L }
     val sections = buildList<DirectorySection> {
-        if (hiddenView) add(DirectorySection("已隐藏的会话", hidden)) else {
+        if (hiddenView) add(DirectorySection("已隐藏的会话", visible)) else {
             val pinned = visible.filter { it.id in layout.pinned }
             if (pinned.isNotEmpty()) add(DirectorySection("置顶", pinned))
             val rest = visible.filter { it.id !in layout.pinned }
@@ -127,9 +174,15 @@ internal fun ConversationDirectory(
                 add(DirectorySection(if (layout.groups.isEmpty()) "卡片会话" else "未分组", other))
         }
     }
-    BackHandler(enabled = hiddenView) { hiddenView = false }
-    Column(Modifier.fillMaxSize().background(DockColors.Background).imePadding()) {
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+    BackHandler(enabled = query.isNotEmpty() || hiddenView || onlyUnread) {
+        when {
+            query.isNotEmpty() -> query = ""
+            hiddenView -> hiddenView = false
+            else -> unreadFilter = false
+        }
+    }
+    Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().imePadding()) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (hiddenView) IconButton(onClick = { hiddenView = false }) {
@@ -152,7 +205,7 @@ internal fun ConversationDirectory(
                     }
                 }
                 if (!hiddenView) {
-                    if (filter.isEmpty()) Box(Modifier.fillMaxWidth().padding(bottom = 20.dp), contentAlignment = Alignment.Center) {
+                    if (!filtering) Box(Modifier.fillMaxWidth().padding(bottom = 20.dp), contentAlignment = Alignment.Center) {
                         Column(Modifier.clip(RoundedCornerShape(24.dp)).clickable(onClick = onMain)
                             .padding(horizontal = 24.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             BotAvatar("carddock:main", Modifier.size((width * .30f).dp), active = selected == null)
@@ -162,24 +215,24 @@ internal fun ConversationDirectory(
                     }
                 }
             }
-            if (filter.isNotEmpty() && sections.all { it.cards.isEmpty() }) item {
+            if (filtering && sections.all { it.cards.isEmpty() }) item {
                 Text("没有匹配的会话", Modifier.padding(16.dp), color = DockColors.Muted)
             }
             sections.forEach { (label, members, isGroup) ->
                 val sectionKey = if (isGroup) "group:$label" else "section:$label"
-                val folded = sectionKey in collapsed && filter.isEmpty()
-                if (filter.isNotEmpty() && members.isEmpty()) return@forEach
+                val folded = sectionKey in collapsed && !filtering
+                if (filtering && members.isEmpty()) return@forEach
                 item {
                     var menu by remember(label) { mutableStateOf(false) }
                     Row(Modifier.fillMaxWidth().padding(start = 9.dp, end = 4.dp, top = 10.dp).heightIn(min = 44.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.weight(1f).clip(CircleShape).clickable(enabled = filter.isEmpty()) {
+                        Row(Modifier.weight(1f).clip(CircleShape).clickable(enabled = !filtering) {
                             collapsed = if (folded) collapsed - sectionKey else collapsed + sectionKey
                         }.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(label, Modifier.weight(1f, fill = false), color = DockColors.Muted, fontSize = 15.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (folded) Text("  ${members.size}", color = DockColors.Muted, fontSize = 14.sp)
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, if (folded) "展开" else "收起",
+                            if (!filtering) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, if (folded) "展开" else "收起",
                                 Modifier.padding(start = 4.dp).size(17.dp).graphicsLayer { rotationZ = if (folded) 0f else 90f }, tint = DockColors.Muted)
                         }
                         if (isGroup) Box {
@@ -202,34 +255,50 @@ internal fun ConversationDirectory(
                     var menu by remember { mutableStateOf(false) }
                     var moving by remember { mutableStateOf(false) }
                     fun openMenu() { moving = false; menu = true }
-                    val preview = previews[card.id].orEmpty()
-                    val pinnedGroup = if (card.id in layout.pinned && !hiddenView) layout.membership[card.id] else null
+                    val match = matches[card.id]
+                    val preview = match?.excerpt ?: previews[card.id].orEmpty()
+                    val pinnedGroup = if (card.id in layout.pinned && !hiddenView && filter.isEmpty()) layout.membership[card.id] else null
                     val subtitle = listOfNotNull(pinnedGroup, preview.takeIf { it.isNotBlank() }).joinToString(" · ")
+                    val isUnread = card.id in unread
+                    val hasSecondLine = subtitle.isNotBlank() || isUnread
                     val active = selected == card.id
                     val touch = remember { MutableInteractionSource() }
                     val pressed by touch.collectIsPressedAsState()
                     val scale by animateFloatAsState(if (pressed) .976f else 1f, tween(if (pressed) 80 else 160), label = "会话按压")
                     Row(Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale }.testTag("thread_${card.id}").clip(RoundedCornerShape(16.dp))
                         .background(if (active) DockColors.Raised else Color.Transparent)
-                        .combinedClickable(interactionSource = touch, indication = androidx.compose.foundation.LocalIndication.current, onClick = { onSelect(card.id) }, onLongClickLabel = "管理会话", onLongClick = ::openMenu)
+                        .combinedClickable(interactionSource = touch, indication = androidx.compose.foundation.LocalIndication.current,
+                            onClick = {
+                                val index = match?.messageIndex
+                                if (index == null) onSelect(card.id) else onHistoryMatch(card.id, index)
+                            }, onLongClickLabel = "管理会话", onLongClick = ::openMenu)
                         .padding(start = 11.dp, end = 1.dp).heightIn(min = (width * .214f).dp), verticalAlignment = Alignment.CenterVertically) {
                         BotAvatar(card.id, Modifier.size((width * .145f).dp), active = active)
                         Column(Modifier.weight(1f).padding(start = 14.dp, top = 9.dp, bottom = 9.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(card.title, Modifier.weight(1f, fill = false), color = DockColors.Text, fontSize = (width * .046f).sp, lineHeight = (width * .063f).sp,
+                            Box(Modifier.heightIn(min = titleHeight), contentAlignment = Alignment.CenterStart) {
+                                Text(card.title, color = DockColors.Text, fontSize = (width * .046f).sp, lineHeight = titleLine,
                                     fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (card.id in unread) Box(Modifier.padding(start = 7.dp).size(7.dp).clip(CircleShape)
-                                    .background(DockColors.Mint).semantics { contentDescription = "未读" })
                             }
-                            if (subtitle.isNotBlank()) Text(subtitle, Modifier.padding(top = 3.dp), color = DockColors.Muted,
-                                fontSize = (width * .040f).sp, lineHeight = (width * .054f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (hasSecondLine) Box(Modifier.padding(top = 3.dp).heightIn(min = previewHeight), contentAlignment = Alignment.CenterStart) {
+                                Text(subtitle, color = DockColors.Muted, fontSize = (width * .040f).sp, lineHeight = previewLine,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                         Box {
                             val time = recentTimes[card.id]
-                            if (time != null) TextButton(onClick = ::openMenu, modifier = Modifier.semantics { contentDescription = "管理${card.title}" }) {
-                                Text(android.text.format.DateFormat.format(if (android.text.format.DateUtils.isToday(time)) "HH:mm" else "M月d日", time).toString(),
-                                    fontSize = 12.sp, color = DockColors.Muted)
-                            } else IconButton(onClick = ::openMenu) { Icon(DockIcons.MoreHoriz, "管理${card.title}", Modifier.size(20.dp), tint = DockColors.Muted) }
+                            Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = ::openMenu)
+                                .semantics { contentDescription = "管理${card.title}" }.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .padding(horizontal = 8.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
+                                Box(Modifier.heightIn(min = titleHeight), contentAlignment = Alignment.CenterEnd) {
+                                    if (time == null) Icon(DockIcons.MoreHoriz, null, Modifier.size(20.dp), tint = DockColors.Muted)
+                                    else Text(android.text.format.DateFormat.format(if (android.text.format.DateUtils.isToday(time)) "HH:mm" else "M月d日", time).toString(),
+                                        fontSize = 12.sp, color = DockColors.Muted, maxLines = 1)
+                                }
+                                if (hasSecondLine) Box(Modifier.padding(top = 3.dp).heightIn(min = previewHeight), contentAlignment = Alignment.CenterEnd) {
+                                    if (isUnread) Box(Modifier.size(7.dp).clip(CircleShape).background(DockColors.Mint)
+                                        .semantics { contentDescription = "未读" })
+                                }
+                            }
                             DirectoryMenu(menu, { menu = false }) {
                                 if (moving) {
                                     MenuAction("移出分组", DockIcons.Conversation) { menu = false; move(card.id, null) }
@@ -268,14 +337,31 @@ internal fun ConversationDirectory(
                 }
             }
         }
-        Surface(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), shape = CircleShape,
-            color = DockColors.Surface, shadowElevation = 2.dp) {
-            Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Search, null, Modifier.size(22.dp), tint = DockColors.Text)
-                BasicTextField(query, { query = it }, Modifier.weight(1f).padding(start = 10.dp).semantics { contentDescription = "搜索会话" },
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(Modifier.weight(1f), shape = CircleShape, color = DockColors.Surface, shadowElevation = 2.dp) {
+                BasicTextField(query, { query = it }, Modifier.fillMaxWidth().semantics { contentDescription = "搜索会话" },
                     singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = DockColors.Text),
-                    decorationBox = { inner -> Box { if (query.isEmpty()) Text("搜索", color = DockColors.Muted); inner() } })
-                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "清空搜索") }
+                    decorationBox = { inner ->
+                        Row(Modifier.heightIn(min = 48.dp).padding(start = 16.dp, end = if (query.isEmpty()) 16.dp else 2.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Search, null, Modifier.size(22.dp), tint = DockColors.Text)
+                            Box(Modifier.weight(1f).padding(start = 10.dp)) {
+                                if (query.isEmpty()) Text("搜索", color = DockColors.Muted)
+                                inner()
+                            }
+                            if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "清空搜索") }
+                        }
+                    })
+            }
+            if (!hiddenView && unreadCount > 0) Surface(selected = onlyUnread, onClick = { unreadFilter = !onlyUnread },
+                shape = CircleShape, color = if (onlyUnread) DockColors.Mint else DockColors.Raised,
+                contentColor = if (onlyUnread) Color.White else DockColors.Mint) {
+                Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (onlyUnread) Icon(Icons.Rounded.Check, null, Modifier.size(16.dp))
+                    Text("${unreadCount} 个未读", fontWeight = FontWeight.Medium, maxLines = 1)
+                }
             }
         }
     }

@@ -27,11 +27,22 @@ internal class MeituanOrderTarget private constructor(val route: String, val ord
             .appendQueryParameter("oid", route).build(),
     ).setPackage(MEITUAN_PACKAGE)
 
+    enum class Field { ORDER_NUMBER, ROUTE }
+
     companion object {
-        fun parse(route: String, orderNumber: String, delivery: Boolean = false): MeituanOrderTarget? {
+        fun parse(route: String, orderNumber: String, delivery: Boolean = false,
+                  onInvalid: (Field) -> Unit = {}): MeituanOrderTarget? {
             val trimmedRoute = route.trim()
             val normalizedNumber = orderNumber.filterNot(Char::isWhitespace)
-            if (trimmedRoute.isNotEmpty() && !routePattern.matches(trimmedRoute) || !meituanOrderNumberPattern.matches(normalizedNumber)) return null
+            val invalid = when {
+                !meituanOrderNumberPattern.matches(normalizedNumber) -> Field.ORDER_NUMBER
+                trimmedRoute.isNotEmpty() && !routePattern.matches(trimmedRoute) -> Field.ROUTE
+                else -> null
+            }
+            if (invalid != null) {
+                onInvalid(invalid)
+                return null
+            }
             return MeituanOrderTarget(trimmedRoute, normalizedNumber, delivery)
         }
 
@@ -51,10 +62,9 @@ internal class MeituanDeviceGateway(private val context: Context) : DeviceGatewa
         val version = try {
             context.packageManager.getPackageInfo(MEITUAN_PACKAGE, 0).versionName
         } catch (_: PackageManager.NameNotFoundException) {
-            return DeviceResponse.NeedsUser("请先安装并登录美团，再核验历史订单。")
+            return DeviceResponse.NeedsUser("请先安装并登录美团，再核验这笔订单。")
         }
-        val service = CardDockAccessibilityService.instance
-            ?: return DeviceResponse.NeedsUser("请先在「我的」中打开无障碍设置，启用卡坞后再试。")
+        val service = CardDockAccessibilityService.instance ?: return pageReadingRequired
         val task = context.getSystemService(ActivityManager::class.java).appTasks.firstOrNull {
             it.taskInfo?.baseIntent?.component?.className == MainActivity::class.java.name
         } ?: return DeviceResponse.NeedsUser("请回到卡坞后再试。")
@@ -75,7 +85,7 @@ internal class MeituanDeviceGateway(private val context: Context) : DeviceGatewa
                 while (true) {
                     delay(250)
                     if (CardDockAccessibilityService.instance !== service) {
-                        return@withTimeoutOrNull DeviceResponse.NeedsUser("卡坞无障碍服务已断开，请启用后再试。")
+                        return@withTimeoutOrNull pageReadingRequired
                     }
                     val page = service.inspectMeituanPage(order.orderNumber, allowExpansion = assisted && !expanded, delivery = order.delivery)
                     homeReads = if (page == MeituanPage.HOME) homeReads + 1 else 0
@@ -117,15 +127,15 @@ internal class MeituanDeviceGateway(private val context: Context) : DeviceGatewa
             return DeviceResponse.NeedsUser("系统限制了应用跳转，请在卡坞前台重试并确认手机提示。")
         }
     }
+}
 
-    private suspend fun CardDockAccessibilityService.awaitCardDock() = withTimeoutOrNull(1_500) {
-        while (activePackage() != context.packageName) delay(100)
-        true
-    } == true
+private suspend fun CardDockAccessibilityService.awaitCardDock() = withTimeoutOrNull(1_500) {
+    while (activePackage() != packageName) delay(100)
+    true
+} == true
 
-    private fun CardDockAccessibilityService.returnToCardDock() {
-        startActivity(Intent(context, MainActivity::class.java).addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
-        ))
-    }
+internal fun CardDockAccessibilityService.returnToCardDock() {
+    startActivity(Intent(this, MainActivity::class.java).addFlags(
+        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+    ))
 }

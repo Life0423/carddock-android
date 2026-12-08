@@ -52,6 +52,8 @@ import com.life0423.carddock.ai.modelText
 import com.life0423.carddock.ai.requestWorkspaceModel
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
+import androidx.compose.foundation.layout.statusBarsPadding
+import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -128,8 +130,8 @@ internal fun AssistantScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(DockColors.Surface).testTag("assistant_screen"),
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+        modifier = Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().testTag("assistant_screen"),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
@@ -140,9 +142,8 @@ internal fun AssistantScreen(
             }
         }
         item {
-            Surface(shape = RoundedCornerShape(22.dp), color = DockColors.Background,
-                border = BorderStroke(1.dp, DockColors.Outline)) {
-                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            DockCardFrame(shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextField(
                         value = demand,
                         onValueChange = { updateDemand(it) },
@@ -150,7 +151,7 @@ internal fun AssistantScreen(
                         placeholder = { Text("把平板卡找齐，建成换机备选", color = DockColors.Muted) },
                         shape = RoundedCornerShape(12.dp),
                         colors = TextFieldDefaults.colors(
-                            focusedContainerColor = DockColors.Surface, unfocusedContainerColor = DockColors.Surface,
+                            focusedContainerColor = DockColors.SurfaceSubtle, unfocusedContainerColor = DockColors.SurfaceSubtle,
                             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                             disabledIndicatorColor = Color.Transparent,
                         ),

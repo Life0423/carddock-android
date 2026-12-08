@@ -4,6 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,13 +15,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -30,6 +37,8 @@ import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.model.TemplateKind
 import com.life0423.carddock.data.SkillFile
 import com.life0423.carddock.platform.MEITUAN_PACKAGE
+import androidx.compose.foundation.layout.statusBarsPadding
+import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -46,13 +55,14 @@ internal fun TemplatesScreen(
 ) {
     val square = (LocalContext.current.applicationContext as? com.life0423.carddock.CardDockApplication)?.container?.square
     var showSquare by rememberSaveable { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableStateOf("全部") }
+    var files by rememberSaveable { mutableStateOf(false) }
     val catalogScroll = rememberLazyGridState()
     val filesScroll = rememberLazyGridState()
     if (showSquare && square != null) {
         SquareMarket(square, templates, cards, onUseTemplate) { showSquare = false }
         return
     }
-    var files by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = files) { files = false }
     val (examples, deviceTemplates) = templates.partition { it.rule.sourceId.startsWith("demo.") }
     val context = LocalContext.current
@@ -88,77 +98,122 @@ internal fun TemplatesScreen(
               catch (_: SecurityException) { "无法写入所选位置，请重新选择" }
         }
     }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = if (files) 8.dp else 20.dp, end = 16.dp, top = 12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = if (files) 8.dp else 18.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             if (files) IconButton({ files = false }) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回卡片模板")
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回卡片模板", tint = DockColors.Text)
             }
-            Text(if (files) "规则文件" else "模板", Modifier.weight(1f),
-                fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold)
-            if (!files) TextButton({ files = true }) {
-                Icon(DockIcons.Folder, null, Modifier.size(17.dp))
-                Spacer(Modifier.width(5.dp))
-                Text("规则文件")
+            Text(
+                text = if (files) "规则文件" else "模板",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = DockColors.Text,
+            )
+            if (!files) {
+                TextButton({ files = true }) { Text("规则文件", color = DockColors.Muted, style = MaterialTheme.typography.labelLarge) }
+                if (square != null) {
+                    Surface(
+                        onClick = { showSquare = true },
+                        modifier = Modifier.testTag("open_market"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = DockColors.Surface,
+                        border = BorderStroke(0.7.dp, DockColors.OutlineStrong),
+                    ) {
+                        Text(
+                            text = "模板广场",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = DockColors.Text,
+                        )
+                    }
+                }
             }
         }
+        if (!files && examples.isNotEmpty()) Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 18.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (label in listOf("全部", "应用模板", "演示模板")) {
+                val active = label == filter
+                Surface(
+                    selected = active,
+                    onClick = {
+                        if (!active) {
+                            filter = label
+                            catalogScroll.requestScrollToItem(0)
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (active) DockColors.Text else DockColors.Surface,
+                    contentColor = if (active) DockColors.OnAccent else DockColors.Muted,
+                    border = if (active) null else BorderStroke(0.6.dp, DockColors.Outline),
+                ) {
+                    Text(
+                        label,
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                }
+            }
+        }
+        // 两列扣除边距和内距后，标题应能单行容纳六个汉字。
+        val tileWidth = (LocalConfiguration.current.screenWidthDp.dp - 48.dp) / 2
+        val singleColumn = tileWidth - 24.dp < with(LocalDensity.current) { 16.sp.toDp() * 6 }
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Fixed(if (singleColumn) 1 else 2),
             state = if (files) filesScroll else catalogScroll,
             modifier = Modifier.fillMaxSize().testTag("templates_list"),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!files) {
-                if (square != null) item(span = { GridItemSpan(maxLineSpan) }) {
-                    Surface(onClick = { showSquare = true }, modifier = Modifier.fillMaxWidth().testTag("open_market"),
-                        shape = RoundedCornerShape(16.dp), color = DockColors.Raised) {
-                        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(DockIcons.Layers, null, tint = DockColors.Mint, modifier = Modifier.size(22.dp))
-                            Text("模板广场", Modifier.weight(1f), fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold)
-                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = DockColors.Mint, modifier = Modifier.size(19.dp))
-                        }
+                if (filter != "演示模板" || examples.isEmpty()) {
+                    items(deviceTemplates, key = { it.id }) { template ->
+                        TemplateEntry(template.title, template.catalogCover, null, singleColumn, "use_template_${template.id}") { onUseTemplate(template) }
+                    }
+                    item(key = "order_setup") {
+                        TemplateEntry(TemplateCover.Order.title, TemplateCover.Order, null, singleColumn, "use_template_meituan", onUseOrder)
                     }
                 }
-                item(span = { GridItemSpan(maxLineSpan) }) { SpaceHeading("应用模板") }
-                items(deviceTemplates, key = { it.id }) { TemplateEntry(it, false, onUseTemplate) }
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    val order = TemplateCover.Order
-                    Surface(onClick = onUseOrder, modifier = Modifier.fillMaxWidth().testTag("use_template_meituan"),
-                        color = DockColors.Surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, DockColors.Outline)) {
-                        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(54.dp).background(order.paper, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                                TemplateIllustration(order, Modifier.size(45.dp))
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(order.title, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = DockColors.Muted, modifier = Modifier.size(18.dp))
-                        }
+                if (filter != "应用模板") items(examples, key = { it.id }) { template ->
+                    val photo = when (template.kind) {
+                        TemplateKind.EXPRESS -> R.drawable.demo_parcels
+                        TemplateKind.DELIVERY -> R.drawable.demo_meal
+                        TemplateKind.TRAVEL -> R.drawable.demo_canal
+                        else -> null
                     }
+                    TemplateEntry(template.title, template.catalogCover, photo, singleColumn, "use_template_${template.id}") { onUseTemplate(template) }
                 }
-                if (examples.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { SpaceHeading("演示模板") }
-                items(examples, key = { it.id }) { TemplateEntry(it, true, onUseTemplate) }
             } else {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text("导出包含卡片名称和规则。运行结果保存在本机。", Modifier.padding(vertical = 8.dp),
                         color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    OutlinedButton({ importFile.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
-                        modifier = Modifier.testTag("import_rule")) { Text("导入规则文件") }
+                    OutlinedButton(
+                        onClick = { importFile.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("import_rule"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
+                    ) { Text("导入规则文件", color = DockColors.Text, fontWeight = FontWeight.Medium) }
                 }
                 message?.let { item(span = { GridItemSpan(maxLineSpan) }) { Text(it) } }
                 if (cards.none { it.rule != null }) item(span = { GridItemSpan(maxLineSpan) }) { Text("还没有可导出的卡片", color = DockColors.Muted) }
                 items(cards.filter { it.rule != null }, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { card ->
                     val rule = requireNotNull(card.rule)
-                    Surface(color = DockColors.Surface, shape = RoundedCornerShape(18.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
+                    DockCardFrame(shape = RoundedCornerShape(16.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(DockIcons.Folder, null, tint = DockColors.Mint, modifier = Modifier.size(23.dp))
+                            Icon(DockIcons.Folder, null, tint = DockColors.Text, modifier = Modifier.size(20.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(card.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text("JSON · 规则 v${rule.schemaVersion}", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
@@ -180,40 +235,81 @@ internal fun TemplatesScreen(
 }
 
 @Composable
-private fun TemplateEntry(template: TemplateDefinition, demo: Boolean, onUse: (TemplateDefinition) -> Unit) {
-    val cover = when (template.id) {
-        "cainiao-empty" -> TemplateCover.Empty
-        "cainiao-summary" -> TemplateCover.Parcels
-        "meituan-lunch" -> TemplateCover.Lunch
-        "fanqie-finished-unread" -> TemplateCover.Books
-        else -> null
-    }
-    val photo = if (demo) when (template.kind) {
-        TemplateKind.EXPRESS -> R.drawable.demo_parcels
-        TemplateKind.DELIVERY -> R.drawable.demo_meal
-        TemplateKind.TRAVEL -> R.drawable.demo_canal
-        else -> null
-    } else null
-    Surface(onClick = { onUse(template) }, modifier = Modifier.fillMaxWidth().testTag("use_template_${template.id}"),
-        color = DockColors.Surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, DockColors.Outline)) {
-        Column {
-            if (cover != null) {
-                Box(Modifier.fillMaxWidth().height(72.dp).background(cover.paper)) {
-                    Text(cover.source, Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 8.dp),
-                        style = MaterialTheme.typography.labelMedium, color = cover.ink, fontWeight = FontWeight.Bold)
-                    TemplateIllustration(cover, Modifier.align(Alignment.BottomEnd).padding(end = 6.dp).size(64.dp))
-                }
-            } else if (photo != null) {
-                Box(Modifier.fillMaxWidth().height(80.dp)) {
-                    Image(painterResource(photo), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    Surface(Modifier.padding(7.dp), color = DockColors.Surface, shape = RoundedCornerShape(5.dp)) {
-                        Text("演示", Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                            style = MaterialTheme.typography.labelSmall, color = DockColors.Text)
+internal fun TemplateEntry(title: String, cover: TemplateCover?, photo: Int?, singleColumn: Boolean, tag: String, onUse: () -> Unit) {
+    DockCardFrame(
+        modifier = Modifier.fillMaxWidth().testTag(tag),
+        shape = RoundedCornerShape(18.dp),
+    ) {
+        Surface(
+            onClick = onUse,
+            color = DockColors.Surface,
+            contentColor = DockColors.Text,
+        ) {
+            if (singleColumn) {
+                Row(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val thumb = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))
+                    if (cover != null) TemplateIllustration(cover, thumb.background(cover.paper).padding(4.dp))
+                    else if (photo != null) Image(painterResource(photo), null, thumb, contentScale = ContentScale.Crop)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                        val source = cover?.source ?: if (photo != null) "演示" else null
+                        if (source != null) Text(source, style = MaterialTheme.typography.labelMedium, color = DockColors.Muted)
                     }
                 }
-            }
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(template.title, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+            } else Column {
+                if (cover != null) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 6.dp, top = 6.dp, end = 6.dp)
+                            .height(78.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(cover.paper),
+                    ) {
+                        Text(
+                            cover.source,
+                            Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 8.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cover.ink,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        TemplateIllustration(cover, Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 2.dp).size(58.dp))
+                    }
+                } else if (photo != null) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 6.dp, top = 6.dp, end = 6.dp)
+                            .height(78.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    ) {
+                        Image(painterResource(photo), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        Surface(
+                            modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                            shape = CircleShape,
+                            color = Color(0x99111827),
+                            contentColor = Color.White,
+                        ) {
+                            Text(
+                                text = "演示",
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    title,
+                    Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = DockColors.Text,
+                )
             }
         }
     }

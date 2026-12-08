@@ -27,6 +27,7 @@ data class CreationDraft(
     val editingCardId: String? = null,
     val sourceKey: CloudCardKey? = null,
     val category: String? = null,
+    val requiresPageReading: Boolean = false,
 )
 
 /**
@@ -77,7 +78,10 @@ data class PrototypeActions(
     val openCloudRule: (TemplateDefinition, CloudCardKey, String?, String?) -> Unit = { _, _, _, _ -> },
     val saveCloudPage: suspend (String, PageTarget, CloudCardKey, String?, String?) -> Boolean = { _, _, _, _, _ -> false },
     val applyRule: (TemplateDefinition) -> Unit = {},
+    val selectTemplate: (TemplateDefinition) -> Unit = {},
     val runWorkflowStep: suspend (String) -> Boolean = { false },
     val trialPreparedTemplate: (TemplateDefinition) -> Unit = {},
     val renameCard: (String, String) -> Unit = { _, _ -> },
+    val saveWidgetCard: suspend (String) -> String? = { null },
+    val saveWidgetPage: suspend (String, PageTarget) -> String? = { _, _ -> null },
 )

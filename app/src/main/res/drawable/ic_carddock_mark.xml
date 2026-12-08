@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 顶栏精致圆角暖纸卡匣品牌标 -->
+    <path android:pathData="M24,4 H84 A20,20 0 0,1 104,24 V84 A20,20 0 0,1 84,104 H24 A20,20 0 0,1 4,84 V24 A20,20 0 0,1 24,4 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="54"
+                android:startY="4"
+                android:endX="54"
+                android:endY="104"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFF8F7F2" />
+                <item android:offset="1.0" android:color="#FFECEAE1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1A141518"
+        android:strokeWidth="2.4"
+        android:pathData="M24,4 H84 A20,20 0 0,1 104,24 V84 A20,20 0 0,1 84,104 H24 A20,20 0 0,1 4,84 V24 A20,20 0 0,1 24,4 Z" />
+    <path android:pathData="M36,21 H72 A8,8 0 0,1 80,29 V42 A8,8 0 0,1 72,50 H36 A8,8 0 0,1 28,42 V29 A8,8 0 0,1 36,21 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="28"
+                android:startY="21"
+                android:endX="80"
+                android:endY="50"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF3562F5" />
+                <item android:offset="1.0" android:color="#FF1E45CE" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:strokeColor="#FFDCD8CE"
+        android:strokeWidth="1.8"
+        android:pathData="M31,32 H77 A9,9 0 0,1 86,41 V59 A9,9 0 0,1 77,68 H31 A9,9 0 0,1 22,59 V41 A9,9 0 0,1 31,32 Z" />
+    <path
+        android:fillColor="#FFC97D16"
+        android:pathData="M34,40 A4,4 0 1,0 34,48 A4,4 0 1,0 34,40 Z" />
+    <path
+        android:fillColor="#2E23242B"
+        android:pathData="M44,42 H62 A2,2 0 0,1 64,44 A2,2 0 0,1 62,46 H44 A2,2 0 0,1 42,44 A2,2 0 0,1 44,42 Z" />
+    <path
+        android:fillColor="#FF17181E"
+        android:pathData="M18,56 C18,54 19.6,52.4 21.6,52.4 L38.5,52.4 C40.6,52.4 42.1,53.7 43.1,55.4 C45.1,58.8 49.1,61 54,61 C58.9,61 62.9,58.8 64.9,55.4 C65.9,53.7 67.4,52.4 69.5,52.4 L86.4,52.4 C88.4,52.4 90,54 90,56 L90,72 A15,15 0 0,1 75,87 L33,87 A15,15 0 0,1 18,72 Z" />
+</vector>

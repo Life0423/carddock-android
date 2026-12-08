@@ -11,6 +11,7 @@ import com.life0423.carddock.core.session.PrototypeController
 import com.life0423.carddock.data.AtomicFileCardStore
 import com.life0423.carddock.demo.DemoDeviceGateway
 import com.life0423.carddock.demo.TemplateCatalog
+import com.life0423.carddock.platform.CAINIAO_PACKAGE
 import com.life0423.carddock.platform.CainiaoDeviceGateway
 import com.life0423.carddock.platform.FANQIE_PACKAGE
 import com.life0423.carddock.platform.fanqieShelf
@@ -52,9 +53,15 @@ class AppContainer(context: Context) {
     private val routedDevice = object : DeviceGateway {
         override suspend fun inspect(sourceId: String, targetKey: String): DeviceResponse =
             when (sourceId) {
-                cainiaoEmptyTemplate.rule.sourceId -> nativeDevice.inspect(sourceId, targetKey)
-                FANQIE_PACKAGE -> inspectShelf(targetKey)
-                LUNCH_SOURCE -> inspectLunch(targetKey)
+                CAINIAO_PACKAGE, FANQIE_PACKAGE -> when {
+                    appContext.packageManager.getLaunchIntentForPackage(sourceId) == null -> {
+                        val name = if (sourceId == CAINIAO_PACKAGE) "菜鸟" else "番茄免费小说"
+                        DeviceResponse.NeedsUser("请先安装${name}，再试运行。")
+                    }
+                    sourceId == CAINIAO_PACKAGE -> nativeDevice.inspect(sourceId, targetKey)
+                    else -> inspectShelf(targetKey)
+                }
+                LUNCH_SOURCE -> inspectLunch(appContext, targetKey)
                 MEITUAN_PACKAGE -> meituanDevice.inspect(sourceId, targetKey)
                 PAGE_FIELD_SOURCE -> PageRouteService.instance?.readField(Json.decodeFromString<PageFieldTarget>(targetKey), targetKey)
                     ?: DeviceResponse.NeedsUser("请在「我的」启用卡坞页面导航，再读取所选字段。")

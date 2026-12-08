@@ -3,12 +3,14 @@ package com.life0423.carddock.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,18 +43,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.RunPhase
+import com.life0423.carddock.core.rule.RuleStep
 import com.life0423.carddock.platform.CAINIAO_PACKAGE
 import com.life0423.carddock.platform.CardDockAccessibilityService
 import com.life0423.carddock.platform.FANQIE_PACKAGE
 import com.life0423.carddock.platform.LUNCH_SOURCE
 import com.life0423.carddock.platform.MEITUAN_PACKAGE
+import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 
 internal fun CardRecord.resultSource(): String = snapshot?.sourceLabel ?: when (val source = rule?.sourceId) {
     FANQIE_PACKAGE -> "番茄免费小说"
     CAINIAO_PACKAGE -> "菜鸟"
     MEITUAN_PACKAGE, LUNCH_SOURCE -> "美团"
-    null -> page?.route?.appName ?: page?.url?.let { Uri.parse(it).host }.orEmpty()
+    null -> if (page?.controlActivity != null) "应用操作卡" else if (page?.embeddedActivity != null) "原生应用窗口" else
+        page?.widget?.appName ?: page?.route?.appName ?: page?.url?.let { Uri.parse(it).host }.orEmpty()
     else -> if (source.startsWith("demo.")) "模拟设备 · 演示数据" else source
 }
 
@@ -74,47 +80,43 @@ internal fun FunctionCard(
 ) {
     val phase = card.latestPhase()
     val fields = card.snapshot?.fields.orEmpty()
+    val widgets = LocalCoverWidgets.current
+    val widgetId = widgets?.ids?.get(card.id)?.takeIf { card.coverUri == null }
+    val widget = remember(widgets, widgetId) { widgetId?.let { widgets.manager.getAppWidgetInfo(it) } }
     // 按卡片 id 记住。列表复用到另一张卡时丢掉上一张的删除确认。
     var menuOpen by remember(card.id) { mutableStateOf(false) }
     var confirmDelete by remember(card.id) { mutableStateOf(false) }
 
-    Surface(
+    DockCardFrame(
         modifier = Modifier.fillMaxWidth().testTag("card_${card.id}"),
-        color = DockColors.Surface,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, DockColors.Outline),
+        shape = RoundedCornerShape(18.dp),
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(card.kind.icon(), null, Modifier.size(20.dp), tint = card.kind.accent())
-                Text(card.resultSource(), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
-                StatusBadge(phase)
+                Icon(card.kind.icon(), null, Modifier.size(18.dp), tint = card.kind.accent())
+                Text(if (widget != null) "菜鸟物流组件" else card.resultSource(), Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+                if (phase != RunPhase.IDLE) StatusBadge(phase)
                 Box {
                     IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("menu_${card.id}")) {
                         Icon(DockIcons.MoreHoriz, contentDescription = "${card.title}的更多操作", tint = DockColors.Muted)
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        containerColor = DockColors.Surface,
+                    ) {
                         DropdownMenuItem(
-                            text = { Text("移除卡片") },
+                            text = { Text("移除卡片", color = DockColors.Error) },
                             onClick = { menuOpen = false; confirmDelete = true },
                             modifier = Modifier.testTag("remove_${card.id}"),
                         )
                     }
                 }
             }
-            val primary = fields.firstOrNull()
-            if (primary != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(primary.label, style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
-                    Text(primary.value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Text("尚无核验结果", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            }
-            card.snapshot?.let {
-                Text("上次成功 ${formatTimestamp(it.fetchedAt)}", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                if (phase != RunPhase.SUCCEEDED && phase != RunPhase.IDLE) {
-                    Text("暂显示上次有效结果", color = DockColors.Amber, style = MaterialTheme.typography.labelMedium)
+            if (widget != null && widgets != null && widgetId != null) {
+                Box(Modifier.size(176.dp).align(Alignment.CenterHorizontally)) {
+                    WidgetCover(widgets, widgetId, widget)
                 }
             }
             card.run?.message?.takeIf { it.isNotBlank() && phase != RunPhase.SUCCEEDED }?.let {
@@ -124,12 +126,34 @@ internal fun FunctionCard(
             if (phase.isBusy()) {
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = DockColors.Mint, trackColor = DockColors.Raised)
             }
-            CardActions(card.id, phase, onRefresh, onCancel, onResume)
+            val showActionFirst = phase.isBusy() || phase == RunPhase.NEEDS_USER ||
+                phase == RunPhase.FAILED || phase == RunPhase.INTERRUPTED
+            if (showActionFirst) CardActions(card.id, phase, onRefresh, onCancel, onResume)
             val sourceId = card.rule?.sourceId
             if (phase == RunPhase.NEEDS_USER && sourceId in setOf(CAINIAO_PACKAGE, MEITUAN_PACKAGE, LUNCH_SOURCE, FANQIE_PACKAGE) &&
                 CardDockAccessibilityService.instance == null) {
                 val context = LocalContext.current
-                TextButton({ context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("打开无障碍设置") }
+                if (card.livePackage() != MEITUAN_PACKAGE || context.packageManager.getLaunchIntentForPackage(MEITUAN_PACKAGE) != null) {
+                    TextButton({ context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("打开无障碍设置") }
+                }
+            }
+            val primary = fields.firstOrNull()
+            if (primary != null || widget == null) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (primary != null) {
+                    Text(if (phase == RunPhase.SUCCEEDED || phase == RunPhase.IDLE) primary.label else "上次核验 · ${primary.label}", style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+                    SelectionContainer {
+                        Text(primary.value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    val fieldLabel = card.rule?.steps?.filterIsInstance<RuleStep.ReadField>()?.firstOrNull()?.label
+                    if (fieldLabel != null) Text(fieldLabel, style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+                    Text(if (phase == RunPhase.IDLE) "尚未核验" else "尚无核验结果",
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                }
+                card.snapshot?.let {
+                    Text("上次成功 ${formatTimestamp(it.fetchedAt)}", style = MaterialTheme.typography.bodySmall,
+                        color = DockColors.Muted)
+                }
             }
             if (fields.size > 1) {
                 HorizontalDivider(color = DockColors.Outline)
@@ -138,19 +162,22 @@ internal fun FunctionCard(
                     LunchSourceDetails(fields, card.rule)
                 } else SnapshotFields(fields.drop(1))
             }
+            if (!showActionFirst) CardActions(card.id, phase, onRefresh, onCancel, onResume,
+                idleLabel = if (widget != null) "读取取件明细" else "开始核验")
         }
     }
 
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
+            containerColor = DockColors.Surface,
             title = { Text("移除这张卡片？") },
             text = { Text("“${card.title}”将从空间移除，之后可以从模板重新添加。") },
             confirmButton = {
                 TextButton(
                     onClick = { confirmDelete = false; onDelete() },
                     modifier = Modifier.testTag("confirm_remove_${card.id}"),
-                ) { Text("移除") }
+                ) { Text("移除", color = DockColors.Error) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("保留") } },
         )
@@ -164,19 +191,37 @@ private fun CardActions(
     onRefresh: () -> Unit,
     onCancel: () -> Unit,
     onResume: () -> Unit,
+    idleLabel: String = "开始核验",
 ) {
     // NEEDS_USER 不算忙碌：设备读取已经返回，要同时给出接管和取消。忙碌时只能取消。
     when {
-        phase.isBusy() -> OutlinedButton(onCancel, Modifier.fillMaxWidth().testTag("cancel_$id")) {
-            Text("取消运行")
+        phase.isBusy() -> OutlinedButton(
+            onClick = onCancel,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("cancel_$id"),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
+        ) {
+            Text("取消运行", color = DockColors.Text)
         }
         phase == RunPhase.NEEDS_USER -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onResume, Modifier.weight(1f).testTag("resume_$id")) { Text("重新核验") }
+            Button(
+                onClick = onResume,
+                modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("resume_$id"),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("重新核验", fontWeight = FontWeight.SemiBold) }
             TextButton(onCancel, Modifier.testTag("cancel_$id")) { Text("取消") }
         }
-        else -> Button(onRefresh, Modifier.fillMaxWidth().testTag("refresh_$id")) {
-            Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
-            Text(if (phase == RunPhase.FAILED || phase == RunPhase.INTERRUPTED) "重新运行" else "刷新卡片", Modifier.padding(start = 6.dp))
+        else -> FilledTonalButton(
+            onClick = onRefresh,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("refresh_$id"),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Icon(Icons.Rounded.Refresh, null, Modifier.size(17.dp))
+            Text(when (phase) {
+                RunPhase.IDLE -> idleLabel
+                RunPhase.FAILED, RunPhase.INTERRUPTED -> "重新运行"
+                else -> "刷新卡片"
+            }, Modifier.padding(start = 6.dp), fontWeight = FontWeight.Medium)
         }
     }
 }

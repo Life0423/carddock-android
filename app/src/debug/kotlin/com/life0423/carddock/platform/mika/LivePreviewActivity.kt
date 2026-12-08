@@ -467,10 +467,16 @@ internal fun nativePreviewUnavailableReason(): String? {
     return if (display == null) "实时预览未连接" else null
 }
 
-/** 首页和放大界面按卡片 ID 复用同一原生任务，只有前台纹理接收手势。 */
+/** 首页和放大界面按卡片 ID 复用同一原生任务，只有前台纹理接收手势；未展开时可应用用户自定义的实时框选矩阵。 */
 @Composable
-internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifier = Modifier,
-    packageName: String, expanded: Boolean) {
+internal fun NativeLiveCover(
+    cardId: String,
+    route: PageRoute?,
+    modifier: Modifier = Modifier,
+    packageName: String,
+    expanded: Boolean,
+    crop: com.life0423.carddock.ui.ViewportCrop? = null,
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val state by lifecycle.currentStateFlow.collectAsState()
     val helper by LivePreviewHandoff.display.collectAsStateWithLifecycle()
@@ -508,7 +514,10 @@ internal fun NativeLiveCover(cardId: String, route: PageRoute?, modifier: Modifi
                                 }
                             }, onLost = { live = false }).also { texture = it }
                         },
-                        update = { it.allowInput = live && !navigating },
+                        update = {
+                            it.allowInput = live && !navigating
+                            it.activeCrop = if (expanded) null else crop
+                        },
                     )
                     LaunchedEffect(texture) {
                         val view = texture ?: return@LaunchedEffect
@@ -606,8 +615,20 @@ private class PreviewTexture(
 ) : TextureView(activity), TextureView.SurfaceTextureListener {
     private var output: DisplaySurface? = null
     var allowInput = false
+    var activeCrop: com.life0423.carddock.ui.ViewportCrop? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            applyCropTransform()
+        }
     var frameTime: Long = 0
         private set
+
+    private fun applyCropTransform() {
+        if (width <= 0 || height <= 0) return
+        val m = activeCrop?.toTextureMatrix(width.toFloat(), height.toFloat()) ?: Matrix()
+        setTransform(m)
+    }
 
     init {
         contentDescription = "${target.label}实时画面"
@@ -620,7 +641,15 @@ private class PreviewTexture(
                 parent?.requestDisallowInterceptTouchEvent(false)
             val scaled = MotionEvent.obtain(event)
             try {
-                scaled.transform(Matrix().apply { setScale(session.width.toFloat() / width, session.height.toFloat() / height) })
+                val transform = Matrix()
+                activeCrop?.let { crop ->
+                    val inv = Matrix()
+                    if (crop.toTextureMatrix(width.toFloat(), height.toFloat()).invert(inv)) {
+                        transform.postConcat(inv)
+                    }
+                }
+                transform.postScale(session.width.toFloat() / width, session.height.toFloat() / height)
+                scaled.transform(transform)
                 helper.call { touch(session.id, scaled); true } == true
             } finally {
                 scaled.recycle()
@@ -661,6 +690,7 @@ private class PreviewTexture(
         } else {
             memory.running = PreviewSession(helper, result, displayWidth, displayHeight).also { it.viewer = this }
         }
+        applyCropTransform()
     }
 
     override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
@@ -684,6 +714,7 @@ private class PreviewTexture(
             session.width = displayWidth
             session.height = displayHeight
         }
+        applyCropTransform()
     }
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) { frameTime = System.currentTimeMillis() }
 }

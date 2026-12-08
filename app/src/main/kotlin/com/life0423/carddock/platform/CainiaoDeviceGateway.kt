@@ -55,7 +55,7 @@ class CainiaoDeviceGateway internal constructor(
         return withTimeoutOrNull(20_000) {
             var result: DeviceResponse? = null
             while (result == null) {
-                if (!connected()) return@withTimeoutOrNull DeviceResponse.NeedsUser("请在“我的”中开启卡坞无障碍读取，再重试。")
+                if (!connected()) return@withTimeoutOrNull pageReadingRequired
                 val page = observe(targetKey == CAINIAO_PENDING_TARGET)
                 when (page?.let(::classifyCainiaoPage)) {
                     CainiaoPage.AUTH -> result = DeviceResponse.NeedsUser("请在菜鸟完成登录或验证，打开「取包裹」后回卡坞重新读取。")

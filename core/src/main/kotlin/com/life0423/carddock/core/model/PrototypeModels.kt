@@ -82,10 +82,13 @@ data class CardRecord(
 @Serializable
 data class CloudCardKey(val scope: String, val id: String)
 
-/** 页面可由分享链接或已复验的应用导航抵达。旧链接卡沿用原有序列化字段。 */
+/** 系统组件只保存来源信息，系统分配的绑定 ID 由本机宿主管理。 */
 @Serializable
-data class PageTarget(val url: String?, val verifiedAt: Long, val route: PageRoute? = null,
-                      val controlActivity: String? = null)
+data class WidgetPage(val packageName: String, val className: String, val appName: String)
+
+@Serializable
+data class PageTarget(val url: String?, val verifiedAt: Long, val route: PageRoute? = null, val widget: WidgetPage? = null,
+                      val embeddedActivity: String? = null, val controlActivity: String? = null)
 
 /** 只保存用户明确选定的入口名称与目标标识，不保存屏幕、坐标或用户输入。 */
 @Serializable

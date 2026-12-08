@@ -13,8 +13,8 @@ android {
         applicationId = "com.life0423.carddock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.1.2-prototype"
+        versionCode = 4
+        versionName = "0.1.3-prototype"
     }
 
     buildTypes {
@@ -23,7 +23,8 @@ android {
             applicationIdSuffix = ".prototype"
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -50,6 +51,7 @@ dependencies {
     implementation(project(":core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation("androidx.window:window:1.4.0")
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.android)

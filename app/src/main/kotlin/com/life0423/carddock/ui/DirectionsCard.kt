@@ -2,12 +2,15 @@ package com.life0423.carddock.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.life0423.carddock.ui.theme.DockColors
 import java.net.URLEncoder
 
 /** 两个服务均使用官方 HTTPS 路线入口，路线与交通状况由用户打开的地图实时计算。 */
@@ -46,21 +49,44 @@ internal fun DirectionsCard(onDraft: (String, String) -> Unit, onClose: () -> Un
     var via by rememberSaveable { mutableStateOf("") }
     val waypoint = via.takeUnless { amap && walking }.orEmpty()
     val url = directionsUrl(amap, origin, end, waypoint, walking)
-    AlertDialog(onDismissRequest = onClose, title = { Text("规划路线") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(amap, { amap = true }, { Text("高德地图") })
-                FilterChip(!amap, { amap = false }, { Text("Google 地图") })
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        unfocusedContainerColor = DockColors.SurfaceSubtle,
+        focusedContainerColor = DockColors.Surface,
+        unfocusedBorderColor = Color.Transparent,
+        focusedBorderColor = DockColors.Text,
+        cursorColor = DockColors.Text,
+    )
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = DockColors.Surface,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("规划路线") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(amap, { amap = true }, { Text("高德地图") })
+                    FilterChip(!amap, { amap = false }, { Text("Google 地图") })
+                }
+                Text(
+                    text = if (amap) "输入高德坐标「经度,纬度」，可在后面加逗号和地点名。" else "输入地点名称、地址或经纬度。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DockColors.Muted,
+                )
+                OutlinedTextField(origin, { origin = it }, label = { Text("起点（可用当前位置）") }, singleLine = true,
+                    shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(end, { end = it }, label = { Text("终点") }, singleLine = true,
+                    shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(walking, { walking = true }, { Text("步行") })
+                    FilterChip(!walking, { walking = false }, { Text("驾车") })
+                }
+                if (!amap || !walking) {
+                    OutlinedTextField(via, { via = it }, label = { Text("途经点（可选）") }, singleLine = true,
+                        shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                }
             }
-            Text(if (amap) "输入高德坐标「经度,纬度」，可在后面加逗号和地点名。" else "输入地点名称、地址或经纬度。")
-            OutlinedTextField(origin, { origin = it }, label = { Text("起点（可用当前位置）") }, singleLine = true)
-            OutlinedTextField(end, { end = it }, label = { Text("终点") }, singleLine = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(walking, { walking = true }, { Text("步行") })
-                FilterChip(!walking, { walking = false }, { Text("驾车") })
-            }
-            if (!amap || !walking) OutlinedTextField(via, { via = it }, label = { Text("途经点（可选）") }, singleLine = true)
-        }
-    }, confirmButton = { TextButton({ url?.let { onDraft(("去 " + end).take(40), it) } }, enabled = url != null) { Text("核对路线并建卡") } },
-        dismissButton = { TextButton(onClose) { Text("取消") } })
+        },
+        confirmButton = { TextButton({ url?.let { onDraft(("去 " + end).take(40), it) } }, enabled = url != null) { Text("核对路线并建卡") } },
+        dismissButton = { TextButton(onClose) { Text("取消") } },
+    )
 }

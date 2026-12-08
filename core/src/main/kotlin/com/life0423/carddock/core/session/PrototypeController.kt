@@ -77,6 +77,7 @@ class PrototypeController(
             }
         },
         applyRule = creator::applyRule,
+        selectTemplate = { creator.applyRule(it, replacePrompt = true) },
         changeRuleFieldLabel = creator::changeRuleFieldLabel,
         editRule = { id ->
             if (!resetting) cards.find(id)?.let(creator::openEditor)
@@ -152,14 +153,26 @@ class PrototypeController(
         setCover = { id, uri -> scope.launch {
             cards.update { current -> current.map { if (it.id == id) it.copy(coverUri = uri) else it } }
         } },
-        savePage = ::savePage,
+        savePage = { title, target -> savePage(title, target) != null },
+        saveWidgetPage = ::savePage,
+        saveWidgetCard = ::saveWidgetCard,
         trialPreparedTemplate = { creator.trial(it) },
     )
 
     /** 页面卡与任务卡共享空间提交；页面打开不经过任务引擎。 */
-    private suspend fun savePage(title: String, target: PageTarget): Boolean {
-        if (resetting || title.isBlank()) return false
-        return cards.update { it + CardRecord(id = newId(), title = title.trim().take(40), page = target) }
+    private suspend fun savePage(title: String, target: PageTarget): String? {
+        if (resetting || title.isBlank()) return null
+        val card = CardRecord(id = newId(), title = title.trim().take(40), page = target)
+        return if (cards.update { it + card }) card.id else null
+    }
+
+    /** 授权组件提供封面，创建时还没有任务核验结果。 */
+    private suspend fun saveWidgetCard(templateId: String): String? {
+        if (resetting) return null
+        val template = templates.firstOrNull { it.id == templateId } ?: return null
+        val card = CardRecord(id = newId(), title = template.title, kind = template.kind,
+            rule = template.rule, originalPrompt = template.examplePrompt)
+        return if (cards.update { it + card }) card.id else null
     }
 
     /** 建组只收纳独立卡片，在最早被选卡位置插入有序成员，未选卡相对顺序不变。 */
@@ -234,10 +247,10 @@ class PrototypeController(
     suspend fun initialize() {
         if (initialized) return
         initialized = true
-        cards.initialize(initialCards())
+        cards.initialize(emptyList())
     }
 
-    /** 前两张模板作为种子，不带快照，界面上是待运行。 */
+    /** 用户主动重置演示时，放入两张待运行的示例卡。 */
     private fun initialCards(): List<CardRecord> = templates.take(2).map { template ->
         CardRecord(
             id = "starter-${template.id}", title = template.title,

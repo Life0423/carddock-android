@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 后层钴蓝卡片 -->
+    <path android:pathData="M39,24 H69 A7,7 0 0,1 76,31 V43 A7,7 0 0,1 69,50 H39 A7,7 0 0,1 32,43 V31 A7,7 0 0,1 39,24 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="32"
+                android:startY="24"
+                android:endX="76"
+                android:endY="50"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF3562F5" />
+                <item android:offset="1.0" android:color="#FF1E45CE" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 前层纯白实体卡片 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:strokeColor="#FFDCD8CE"
+        android:strokeWidth="1.4"
+        android:pathData="M35,34 H73 A8,8 0 0,1 81,42 V58 A8,8 0 0,1 73,66 H35 A8,8 0 0,1 27,58 V42 A8,8 0 0,1 35,34 Z" />
+    <!-- 卡片琥珀状态点与极简信息刻度 -->
+    <path
+        android:fillColor="#FFC97D16"
+        android:pathData="M37,40.8 A3.2,3.2 0 1,0 37,47.2 A3.2,3.2 0 1,0 37,40.8 Z" />
+    <path
+        android:fillColor="#2E23242B"
+        android:pathData="M45.8,42.2 H60.2 A1.8,1.8 0 0,1 62,44 A1.8,1.8 0 0,1 60.2,45.8 H45.8 A1.8,1.8 0 0,1 44,44 A1.8,1.8 0 0,1 45.8,42.2 Z" />
+    <!-- 沉墨几何卡坞底座（带中央停靠缺口） -->
+    <path
+        android:fillColor="#FF17181E"
+        android:pathData="M23,55 C23,53.3 24.3,52 26,52 L40.5,52 C42.3,52 43.6,53.1 44.5,54.6 C46.2,57.6 49.7,59.5 54,59.5 C58.3,59.5 61.8,57.6 63.5,54.6 C64.4,53.1 65.7,52 67.5,52 L82,52 C83.7,52 85,53.3 85,55 L85,69 A13,13 0 0,1 72,82 L36,82 A13,13 0 0,1 23,69 Z" />
+</vector>

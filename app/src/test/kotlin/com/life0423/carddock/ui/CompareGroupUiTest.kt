@@ -123,6 +123,35 @@ class CompareGroupUiTest {
     }
 
     @Test
+    fun emptySpaceOffersTemplatesAndRemovingTheLastCardClosesSearch() {
+        val empty = base.copy(cards = emptyList())
+        val oneCard = base.copy(cards = listOf(UiFixture.card))
+        val state = mutableStateOf(empty)
+        compose.setContent { CardDockApp(state.value, UiFixture.actions(mutableListOf())) }
+
+        compose.onNodeWithContentDescription("搜索卡片").assertDoesNotExist()
+        compose.onNodeWithContentDescription("管理分类").assertIsDisplayed()
+        compose.onNodeWithTag("browse_templates").assertIsDisplayed()
+
+        compose.runOnIdle { state.value = oneCard }
+        compose.onNodeWithContentDescription("搜索卡片").performClick()
+        compose.onNodeWithTag("space_search").performTextInput("不存在的名称")
+        compose.onNodeWithText("没有匹配的卡片").assertIsDisplayed()
+        compose.onNodeWithText("清除搜索").performClick()
+        compose.onNodeWithTag("preview_${UiFixture.card.id}").assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("搜索卡片").performClick()
+        compose.onNodeWithTag("space_search").performTextInput(UiFixture.card.title)
+        compose.runOnIdle { state.value = empty }
+        compose.onNodeWithTag("space_search").assertDoesNotExist()
+        compose.onNodeWithTag("first_page").assertIsDisplayed()
+        compose.runOnIdle { state.value = oneCard }
+        compose.onNodeWithContentDescription("搜索卡片").assertIsDisplayed()
+        compose.onNodeWithTag("space_search").assertDoesNotExist()
+        compose.onNodeWithTag("preview_${UiFixture.card.id}").assertIsDisplayed()
+    }
+
+    @Test
     fun returningToTheSameComparisonKeepsItsGoal() {
         compose.setContent { CardDockApp(base, UiFixture.actions(mutableListOf())) }
         compose.onNodeWithTag("open_creator").performClick()

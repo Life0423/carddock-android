@@ -1,6 +1,10 @@
 package com.life0423.carddock.platform
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.life0423.carddock.MainActivity
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.model.TemplateKind
 import com.life0423.carddock.core.port.DeviceResponse
@@ -8,7 +12,9 @@ import com.life0423.carddock.core.port.DeviceSnapshot
 import com.life0423.carddock.core.rule.RuleSpec
 import com.life0423.carddock.core.rule.RuleStep
 import java.math.BigDecimal
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** 午餐与历史订单的目标、读数和打开方式均不同；分派时保留各自的只读能力。 */
@@ -18,15 +24,19 @@ internal val defaultLunch = LunchPreferences("25", "少辣", true)
 
 internal data class LunchPreferences(val budget: String, val taste: String, val nearby: Boolean) {
     val key: String get() = listOf(budget, taste, if (nearby) "near" else "price").joinToString("|")
+    val validBudget: Boolean get() = amount.matches(budget) && budget.toBigDecimal().signum() > 0
+    val validTaste: Boolean get() = taste.length <= 30 && '|' !in taste
+    val trimmedTaste = taste.trim()
+    val prompt: String get() = "午餐预算${budget}元" + (if (trimmedTaste.isEmpty()) "" else "，口味：$trimmedTaste") +
+        (if (nearby) "，优先附近商家" else "，价格优先")
 
     companion object {
         private val amount = Regex("""(?:[1-9]\d{0,3}|0)(?:\.\d{1,2})?""")
 
         fun fromKey(key: String): LunchPreferences? {
             val fields = key.split('|')
-            if (fields.size != 3 || !amount.matches(fields[0]) || fields[0].toBigDecimal().signum() <= 0 ||
-                fields[1].length > 30 || fields[2] !in setOf("near", "price")) return null
-            return LunchPreferences(fields[0], fields[1], fields[2] == "near")
+            if (fields.size != 3 || fields[2] !in setOf("near", "price")) return null
+            return LunchPreferences(fields[0], fields[1], fields[2] == "near").takeIf { it.validBudget && it.validTaste }
         }
 
         /** 覆盖明确的预算、口味和排序语句。无法表达的限定保留在草稿，不能丢弃后继续试查。 */
@@ -51,10 +61,8 @@ internal data class LunchPreferences(val budget: String, val taste: String, val 
 private val lunchFields = linkedMapOf("meal" to "符合条件的餐品", "reviews" to "评价摘录", "reviewSummary" to "评价总结", "scope" to "筛选范围", "photo" to "来源图片")
 
 internal fun lunchTemplate(prefs: LunchPreferences): TemplateDefinition {
-    val prompt = "午餐预算${prefs.budget}元" + (if (prefs.taste.isBlank()) "" else "，口味：${prefs.taste}") +
-        (if (prefs.nearby) "，优先附近商家" else "，价格优先")
-    return TemplateDefinition("meituan-lunch", "按预算选午餐", "按预算和口味比较美团当前可见餐品。试运行时切到美团菜单。", TemplateKind.DELIVERY,
-        prompt, RuleSpec(id = "meituan-lunch-v1", sourceId = LUNCH_SOURCE, targetKey = prefs.key, steps = buildList {
+    return TemplateDefinition("meituan-lunch", "按预算选午餐", "在美团选好菜单后点「读取此页」，按预算和口味比较可见餐品。", TemplateKind.DELIVERY,
+        prefs.prompt, RuleSpec(id = "meituan-lunch-v1", sourceId = LUNCH_SOURCE, targetKey = prefs.key, steps = buildList {
             add(RuleStep.AssertTarget(prefs.key))
             lunchFields.forEach { (key, label) -> add(RuleStep.ReadField(key, key, label)) }
             add(RuleStep.RequireField("meal"))
@@ -119,7 +127,8 @@ private fun reviewSummary(dish: LunchDish): String {
 
 internal fun lunchSnapshot(prefs: LunchPreferences, dishes: List<LunchDish>): DeviceResponse {
     val underBudget = dishes.filter { it.price <= prefs.budget.toBigDecimal() }
-    val matching = underBudget.filter { dish -> prefs.taste.isEmpty() || prefs.taste in dish.name || prefs.taste in dish.taste }
+    val taste = prefs.trimmedTaste
+    val matching = underBudget.filter { dish -> taste.isEmpty() || taste in dish.name || taste in dish.taste }
     if (matching.isEmpty()) return DeviceResponse.Failed("当前可见菜单没有同时标明这次预算和口味的餐品。")
     val ranked = if (prefs.nearby) matching.sortedWith(compareBy<LunchDish> { it.meters == null }.thenBy { it.meters }.thenBy { it.price })
         else matching.sortedBy { it.price }
@@ -134,39 +143,61 @@ internal fun lunchSnapshot(prefs: LunchPreferences, dishes: List<LunchDish>): De
                 dish.reviews.take(2).joinToString(" / ") { it.take(100) }
         }, "reviewSummary" to (if (chosen.any { it.reviews.isNotEmpty() }) chosen.joinToString("\n", transform = ::reviewSummary) else "未取得评价"),
         "scope" to "当前菜单 ${dishes.size} 项有明确现价；按 ¥${prefs.budget} 以内" +
-            (if (prefs.taste.isBlank()) "" else "、菜名或规格含「${prefs.taste}」") +
+            (if (taste.isEmpty()) "" else "、菜名或规格含「$taste」") +
             (if (prefs.nearby) "筛选。优先按已显示的距离排序，缺距离的排在后面。" else "筛选，按现价排序。") +
             "菜单价不含未核验的配送费或优惠。", "photo" to (chosen.first().photo ?: "未取得"))))
 }
 
 /** 仅在用户发起的本次试查期间读取美团；不点击餐品、购物车或支付，不跨行拼接证据。 */
-internal suspend fun inspectLunch(target: String): DeviceResponse {
+internal suspend fun inspectLunch(context: Context, target: String): DeviceResponse {
     val prefs = LunchPreferences.fromKey(target) ?: return DeviceResponse.Failed("午餐规则参数无效。")
-    return withTimeoutOrNull(25_000) {
-        var result: DeviceResponse? = null
-        while (result == null) {
-            val service = CardDockAccessibilityService.instance ?: return@withTimeoutOrNull DeviceResponse.NeedsUser("请启用页面读取后重试，再切到美团外卖菜单。")
-            val root = service.rootInActiveWindow
-            if (root != null) {
-                var login = false
-                @Suppress("DEPRECATION")
-                fun read(node: AccessibilityNodeInfo): LunchNode? = try {
-                    if (node.packageName?.toString() != MEITUAN_PACKAGE) null
-                    else if (node.isPassword) { login = true; null }
-                    else {
-                        val label = if (node.isVisibleToUser) (node.text ?: node.contentDescription)?.toString().orEmpty().trim() else ""
-                        if (label in setOf("手机号登录","登录/注册","获取验证码")) login = true
-                        LunchNode(if (node.isVisibleToUser) node.viewIdResourceName.orEmpty().substringAfterLast('/') else "", label,
-                            (0 until node.childCount).mapNotNull { i -> node.getChild(i)?.let(::read) })
-                    }
-                } finally { node.recycle() }
-                val page = read(root)
-                if (login) return@withTimeoutOrNull DeviceResponse.NeedsUser("请在美团完成登录后重新试查。")
-                val dishes = page?.let(::visibleLunchDishes).orEmpty()
-                if (dishes.isNotEmpty()) result = lunchSnapshot(prefs, dishes)
-            }
-            if (result == null) delay(400)
+    val launch = context.packageManager.getLaunchIntentForPackage(MEITUAN_PACKAGE)
+        ?: return DeviceResponse.NeedsUser("请先安装美团，再试运行午餐模板。")
+    val service = CardDockAccessibilityService.instance ?: return pageReadingRequired
+    // 返回表单后无障碍根可能为空；从已恢复的卡坞按桌面入口重新打开美团自己的任务。
+    if (MainActivity.resumedTaskId == null) return DeviceResponse.NeedsUser("请回到卡坞后重新选菜单。")
+    try {
+        context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
+    } catch (_: ActivityNotFoundException) {
+        return DeviceResponse.NeedsUser("未能打开美团，请确认已安装美团后重试。")
+    } catch (_: SecurityException) {
+        return DeviceResponse.NeedsUser("系统限制了跳转，请在卡坞前台重新选菜单。")
+    }
+    val entered = withTimeoutOrNull(10_000) {
+        // 切换应用时获取无障碍窗口可能要等来源进程响应。
+        while (withContext(Dispatchers.IO) { service.activePackage() } != MEITUAN_PACKAGE) delay(150)
+        true
+    }
+    if (entered != true) return DeviceResponse.NeedsUser("未能进入美团，请回到卡坞重新选菜单。")
+
+    val selected = service.awaitLunchSelection()
+    if (CardDockAccessibilityService.instance !== service) return pageReadingRequired
+    val result = if (selected == true) service.readLunchMenu(prefs)
+        else DeviceResponse.NeedsUser("已取消选菜单，预算和口味已保留。")
+    if (selected != null && service.activePackage() == MEITUAN_PACKAGE) service.returnToCardDock()
+    return result
+}
+
+@Suppress("DEPRECATION")
+private fun CardDockAccessibilityService.readLunchMenu(prefs: LunchPreferences): DeviceResponse {
+    var login = false
+    var verification = false
+    fun read(node: AccessibilityNodeInfo): LunchNode? = try {
+        if (node.packageName?.toString() != MEITUAN_PACKAGE) null
+        else if (node.isPassword) { login = true; null }
+        else {
+            val visible = node.isVisibleToUser
+            val label = if (visible && !node.isEditable) (node.text ?: node.contentDescription)?.toString().orEmpty().trim() else ""
+            if (label == "身份核实" || label == "请拖动下方滑块完成拼图") verification = true
+            if (label in setOf("手机号登录","登录/注册","获取验证码")) login = true
+            LunchNode(if (visible) node.viewIdResourceName.orEmpty().substringAfterLast('/') else "", label,
+                (0 until node.childCount).mapNotNull { i -> node.getChild(i)?.let(::read) })
         }
-        result
-    } ?: DeviceResponse.NeedsUser("未核验到美团当前可见菜单。请在试运行后切到含餐品名称与现价的菜单。")
+    } finally { node.recycle() }
+    val page = rootInActiveWindow?.let(::read)
+    if (verification) return DeviceResponse.NeedsUser("请在美团完成身份核实，回到卡坞后重新选菜单。")
+    if (login) return DeviceResponse.NeedsUser("请在美团完成登录后重新选菜单。")
+    val dishes = page?.let(::visibleLunchDishes).orEmpty()
+    return if (dishes.isEmpty()) DeviceResponse.NeedsUser("此页未找到同时显示菜名和现价的餐品，请重新选菜单。")
+        else lunchSnapshot(prefs, dishes)
 }

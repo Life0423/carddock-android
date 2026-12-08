@@ -11,6 +11,7 @@ import com.life0423.carddock.core.model.FieldValue
 import com.life0423.carddock.core.model.PageNavigationStep
 import com.life0423.carddock.core.model.PageRoute
 import com.life0423.carddock.core.model.PageTarget
+import com.life0423.carddock.core.model.WidgetPage
 import com.life0423.carddock.demo.TemplateCatalog
 import java.io.File
 import java.io.IOException
@@ -196,12 +197,14 @@ class AtomicFileCardStoreTest {
         assertEquals(card, newStore().loadSpace()?.cards?.single())
     }
 
+    private fun newStore() = AtomicFileCardStore(context, json)
+
     @Test
-    fun controlCardRemembersLauncherWithoutInventingVerification() = runBlocking {
-        val target = PageTarget(null, 0L, controlActivity = "clock.app/clock.app.Main")
-        val card = CardRecord("control", "时钟", page = target)
+    fun embeddedApplicationEntrySurvivesRestartWithoutAcceptingMixedOrMalformedTargets() = runBlocking {
+        val target = PageTarget(null, 123, embeddedActivity = "maps.app/maps.app.MapActivity")
+        val card = CardRecord("map", "地图", page = target)
         newStore().save(listOf(card))
-        for (invalid in listOf(target.copy(url = "https://example.org"), target.copy(controlActivity = "invalid"))) {
+        for (invalid in listOf(target.copy(url = "https://example.org"), target.copy(embeddedActivity = "invalid"))) {
             assertThrows(IOException::class.java) {
                 runBlocking { newStore().save(listOf(card.copy(page = invalid))) }
             }
@@ -209,7 +212,30 @@ class AtomicFileCardStoreTest {
         assertEquals(listOf(card), newStore().load())
     }
 
-    private fun newStore() = AtomicFileCardStore(context, json)
+    @Test
+    fun controlCardRemembersLauncherWithoutInventingVerification() = runBlocking {
+        val target = PageTarget(null, 0L, controlActivity = "clock.app/clock.app.Main")
+        val card = CardRecord("control", "时钟", page = target)
+        newStore().save(listOf(card))
+        for (invalid in listOf(target.copy(embeddedActivity = target.controlActivity), target.copy(controlActivity = "invalid"))) {
+            assertThrows(IOException::class.java) {
+                runBlocking { newStore().save(listOf(card.copy(page = invalid))) }
+            }
+        }
+        assertEquals(listOf(card), newStore().load())
+    }
+
+    @Test
+    fun widgetOnlyPageSurvivesReloadAndAmbiguousReplacementKeepsOriginal() = runBlocking {
+        val target = PageTarget(null, 123, widget = WidgetPage("reader.app", "reader.app.Bookshelf", "阅读"))
+        val card = CardRecord("widget", "书架", page = target)
+        newStore().save(listOf(card))
+        assertEquals(listOf(card), newStore().load())
+        assertThrows(IOException::class.java) {
+            runBlocking { newStore().save(listOf(card.copy(page = target.copy(url = "https://example.org")))) }
+        }
+        assertEquals(listOf(card), newStore().load())
+    }
 
     private fun exampleCard(): CardRecord {
         val template = TemplateCatalog.templates.first()

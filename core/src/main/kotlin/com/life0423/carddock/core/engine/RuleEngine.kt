@@ -52,7 +52,7 @@ class RuleEngine(
         val snapshot = when (response) {
             is DeviceResponse.Ready -> response.snapshot
             is DeviceResponse.NeedsUser -> {
-                return EngineResult.NeedsUser(response.message.ifBlank { "请先完成所需操作，再继续执行。" })
+                return EngineResult.NeedsUser(response.message.ifBlank { "请先完成所需操作，再继续执行。" }, response.requiresPageReading)
             }
             is DeviceResponse.Failed -> {
                 return EngineResult.Failure(

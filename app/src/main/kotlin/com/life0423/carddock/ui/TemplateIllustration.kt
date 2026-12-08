@@ -9,91 +9,117 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import com.life0423.carddock.core.model.TemplateDefinition
+import com.life0423.carddock.ui.theme.DockColors
 
-/** 模板索引用的任务插画，独立于用户的来源页面和卡片封面。 */
-internal enum class TemplateCover(val source: String, val title: String, val paper: Color, val ink: Color) {
-    Empty("菜鸟", "核验无待取件", Color(0xFFDCECF6), Color(0xFF23577E)),
-    Parcels("菜鸟", "查看待取包裹", Color(0xFFD4E5F2), Color(0xFF23577E)),
-    Lunch("美团外卖", "按预算选午餐", Color(0xFFFAE7AD), Color(0xFF78500E)),
-    Books("番茄小说", "找完结未读书", Color(0xFFFADED4), Color(0xFF943E30)),
-    Order("美团外卖", "美团外卖订单", Color(0xFFFAE7AD), Color(0xFF78500E)),
+/**
+ * 现代精致双色线性模板标识：
+ * 淘汰旧版高饱和糖果底色与幼稚简笔画，统一为低饱和莫兰迪底色（深浅双模式自适应）+ 极细建筑感几何线性符号。
+ */
+internal enum class TemplateCover(
+    val source: String,
+    val title: String,
+    private val lightPaper: Color,
+    private val darkPaper: Color,
+    private val lightInk: Color,
+    private val darkInk: Color,
+) {
+    Empty("菜鸟", "核验无待取件", Color(0xFFEEF3F8), Color(0xFF1A222E), Color(0xFF2B5C8F), Color(0xFF7CB2E8)),
+    Parcels("菜鸟", "查看待取包裹", Color(0xFFEDF2F8), Color(0xFF1A212D), Color(0xFF2553E5), Color(0xFF7FA2FF)),
+    Lunch("美团外卖", "按预算选午餐", Color(0xFFF8F3E8), Color(0xFF252017), Color(0xFFB56B12), Color(0xFFE6A84E)),
+    Books("番茄小说", "找完结未读书", Color(0xFFF7EFEF), Color(0xFF261C1E), Color(0xFFB04A44), Color(0xFFE8867F)),
+    Order("美团外卖", "美团外卖订单", Color(0xFFF6F2E9), Color(0xFF241F17), Color(0xFF9C5D14), Color(0xFFE2A856));
+
+    val paper: Color
+        @Composable get() = if (DockColors.isDark) darkPaper else lightPaper
+
+    val ink: Color
+        @Composable get() = if (DockColors.isDark) darkInk else lightInk
 }
+
+internal val TemplateDefinition.catalogCover: TemplateCover?
+    get() = when (id) {
+        "cainiao-empty" -> TemplateCover.Empty
+        "cainiao-summary" -> TemplateCover.Parcels
+        "meituan-lunch" -> TemplateCover.Lunch
+        "fanqie-finished-unread" -> TemplateCover.Books
+        else -> null
+    }
 
 @Composable
 internal fun TemplateIllustration(cover: TemplateCover, modifier: Modifier) {
+    val ink = cover.ink
+    val softFill = ink.copy(alpha = 0.14f)
     Canvas(modifier) {
-        val ink = cover.ink
-        val stroke = Stroke(2f, cap = StrokeCap.Round)
-        withTransform({ scale(size.width / 64f, size.height / 64f, Offset.Zero) }) {
-            fun segment(x1: Float, y1: Float, x2: Float, y2: Float, width: Float = 2f) =
-                drawLine(ink, Offset(x1, y1), Offset(x2, y2), width, StrokeCap.Round)
-            fun shape(path: Path) {
-                drawPath(path, Color.White.copy(alpha = .85f))
-                drawPath(path, ink, style = stroke)
-            }
+        val stroke = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        withTransform({ scale(size.width / 48f, size.height / 48f, Offset.Zero) }) {
             when (cover) {
                 TemplateCover.Empty -> {
-                    drawRoundRect(ink.copy(alpha = .13f), Offset(15f, 17f), Size(36f, 43f), CornerRadius(5f))
-                    drawRoundRect(Color.White, Offset(11f, 11f), Size(36f, 43f), CornerRadius(5f))
-                    drawRoundRect(ink, Offset(11f, 11f), Size(36f, 43f), CornerRadius(5f), style = stroke)
-                    segment(18f, 21f, 36f, 21f)
-                    segment(18f, 27f, 28f, 27f)
-                    drawCircle(ink, 12f, Offset(45f, 45f))
-                    drawPath(Path().apply { moveTo(39f, 45f); lineTo(43f, 49f); lineTo(51f, 41f) },
-                        Color.White, style = Stroke(2.6f, cap = StrokeCap.Round))
+                    // 极简已核验凭证图标
+                    drawRoundRect(softFill, Offset(9f, 7f), Size(24f, 30f), CornerRadius(5f))
+                    drawRoundRect(ink, Offset(9f, 7f), Size(24f, 30f), CornerRadius(5f), style = stroke)
+                    drawLine(ink, Offset(15f, 16f), Offset(27f, 16f), 2.4f, StrokeCap.Round)
+                    drawLine(ink, Offset(15f, 22f), Offset(22f, 22f), 2.4f, StrokeCap.Round)
+                    drawCircle(ink, 8.5f, Offset(33f, 33f))
+                    drawPath(
+                        Path().apply { moveTo(29.2f, 33.2f); lineTo(32f, 36f); lineTo(37f, 30.5f) },
+                        Color.White,
+                        style = Stroke(2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
                 }
                 TemplateCover.Parcels -> {
-                    shape(Path().apply {
-                        moveTo(7f, 26f); lineTo(34f, 13f); lineTo(58f, 24f); lineTo(58f, 44f)
-                        lineTo(31f, 58f); lineTo(7f, 46f); close()
-                    })
-                    segment(7f, 26f, 31f, 37f)
-                    segment(31f, 37f, 58f, 24f)
-                    segment(31f, 37f, 31f, 57f)
-                    drawPath(Path().apply {
-                        moveTo(16f, 22f); lineTo(21f, 19f); lineTo(45f, 30f); lineTo(45f, 39f)
-                        lineTo(40f, 42f); lineTo(40f, 33f); close()
-                    }, ink)
-                    segment(13f, 41f, 21f, 45f)
+                    // 极简几何快递立方体
+                    val cube = Path().apply {
+                        moveTo(24f, 8f); lineTo(39f, 16f); lineTo(39f, 32f)
+                        lineTo(24f, 40f); lineTo(9f, 32f); lineTo(9f, 16f); close()
+                    }
+                    drawPath(cube, softFill)
+                    drawPath(cube, ink, style = stroke)
+                    drawLine(ink, Offset(9f, 16f), Offset(24f, 24f), 2.4f, StrokeCap.Round)
+                    drawLine(ink, Offset(39f, 16f), Offset(24f, 24f), 2.4f, StrokeCap.Round)
+                    drawLine(ink, Offset(24f, 24f), Offset(24f, 40f), 2.4f, StrokeCap.Round)
+                    drawLine(ink, Offset(16.5f, 12f), Offset(31.5f, 20f), 2.4f, StrokeCap.Round)
                 }
                 TemplateCover.Lunch -> {
-                    segment(32f, 35f, 57f, 10f)
-                    segment(37f, 35f, 62f, 13f)
-                    shape(Path().apply {
-                        moveTo(5f, 34f); lineTo(56f, 34f); quadraticTo(53f, 54f, 34f, 55f)
-                        lineTo(26f, 55f); quadraticTo(8f, 53f, 5f, 34f); close()
-                    })
-                    segment(9f, 40f, 52f, 40f)
-                    segment(23f, 57f, 39f, 57f, 3f)
-                    drawPath(Path().apply {
-                        moveTo(17f, 29f); cubicTo(24f, 22f, 14f, 20f, 20f, 13f)
-                        moveTo(26f, 29f); cubicTo(33f, 22f, 23f, 20f, 29f, 13f)
-                    }, ink, style = stroke)
+                    // 极简几何餐碗与热气弧线
+                    val bowl = Path().apply {
+                        moveTo(9f, 24f); lineTo(39f, 24f)
+                        cubicTo(39f, 34.5f, 32.5f, 39f, 24f, 39f)
+                        cubicTo(15.5f, 39f, 9f, 34.5f, 9f, 24f); close()
+                    }
+                    drawPath(bowl, softFill)
+                    drawPath(bowl, ink, style = stroke)
+                    drawLine(ink, Offset(17f, 41f), Offset(31f, 41f), 2.6f, StrokeCap.Round)
+                    drawLine(ink, Offset(18f, 17f), Offset(18f, 12f), 2.2f, StrokeCap.Round)
+                    drawLine(ink, Offset(24f, 17f), Offset(24f, 10f), 2.2f, StrokeCap.Round)
+                    drawLine(ink, Offset(30f, 17f), Offset(30f, 12f), 2.2f, StrokeCap.Round)
                 }
                 TemplateCover.Books -> {
-                    shape(Path().apply {
-                        moveTo(3f, 17f); quadraticTo(19f, 14f, 31f, 23f)
-                        quadraticTo(45f, 14f, 60f, 17f); lineTo(60f, 48f)
-                        quadraticTo(44f, 46f, 31f, 55f); quadraticTo(18f, 47f, 3f, 49f); close()
-                    })
-                    segment(31f, 24f, 31f, 54f)
-                    segment(9f, 26f, 23f, 29f)
-                    segment(9f, 32f, 23f, 35f)
-                    drawPath(Path().apply {
-                        moveTo(43f, 18f); lineTo(51f, 16f); lineTo(51f, 34f)
-                        lineTo(47f, 31f); lineTo(43f, 36f); close()
-                    }, ink)
+                    // 极简书页与书签
+                    drawRoundRect(softFill, Offset(10f, 8f), Size(28f, 32f), CornerRadius(5f))
+                    drawRoundRect(ink, Offset(10f, 8f), Size(28f, 32f), CornerRadius(5f), style = stroke)
+                    drawLine(ink, Offset(16f, 8f), Offset(16f, 40f), 2.2f, StrokeCap.Round)
+                    val ribbon = Path().apply {
+                        moveTo(27f, 8f); lineTo(33f, 8f); lineTo(33f, 21f)
+                        lineTo(30f, 18.5f); lineTo(27f, 21f); close()
+                    }
+                    drawPath(ribbon, ink)
                 }
                 TemplateCover.Order -> {
-                    shape(Path().apply {
-                        moveTo(13f, 7f); lineTo(51f, 7f); lineTo(51f, 56f); lineTo(44f, 52f)
-                        lineTo(38f, 56f); lineTo(32f, 52f); lineTo(25f, 56f); lineTo(19f, 52f); lineTo(13f, 56f); close()
-                    })
-                    segment(21f, 19f, 42f, 19f)
-                    segment(21f, 28f, 36f, 28f)
-                    segment(21f, 41f, 42f, 41f)
+                    // 极简小票订单符号
+                    val receipt = Path().apply {
+                        moveTo(12f, 8f); lineTo(36f, 8f); lineTo(36f, 39f)
+                        lineTo(31f, 35.5f); lineTo(26f, 39f); lineTo(22f, 35.5f)
+                        lineTo(17f, 39f); lineTo(12f, 35.5f); close()
+                    }
+                    drawPath(receipt, softFill)
+                    drawPath(receipt, ink, style = stroke)
+                    drawLine(ink, Offset(18f, 17f), Offset(30f, 17f), 2.4f, StrokeCap.Round)
+                    drawLine(ink, Offset(18f, 23f), Offset(27f, 23f), 2.4f, StrokeCap.Round)
+                    drawLine(ink, Offset(18f, 29f), Offset(24f, 29f), 2.4f, StrokeCap.Round)
                 }
             }
         }

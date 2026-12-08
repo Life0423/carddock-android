@@ -1,6 +1,11 @@
 package com.life0423.carddock.ui
 
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Looper
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -14,7 +19,9 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.life0423.carddock.CardDockApplication
 import com.life0423.carddock.MainActivity
+import com.life0423.carddock.cainiaoSummaryTemplate
 import com.life0423.carddock.core.model.RunPhase
+import com.life0423.carddock.platform.fanqieShelf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
@@ -36,18 +43,51 @@ class MainActivitySmokeTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test
-    fun orderedWorkflowUsesVerifiedCardsInSequenceAndSurvivesNavigation() {
-        val controller = (compose.activity.application as CardDockApplication).container.controller
+    private fun loadDemoSpace() = (compose.activity.application as CardDockApplication).container.controller.also { controller ->
         compose.waitUntil(10_000) {
             shadowOf(Looper.getMainLooper()).idle()
             !controller.state.value.loading
         }
+        compose.onNodeWithTag("first_page").assertIsDisplayed()
+        compose.runOnIdle { controller.actions.resetDemo() }
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.state.value.cards.size == 2
+        }
+        compose.runOnIdle { controller.actions.dismissNotice() }
+    }
+
+    @Test
+    fun pickupAndShelfAppsRequireInstallationBeforePageAccess() {
+        val controller = loadDemoSpace()
+        for ((template, appName) in listOf(cainiaoSummaryTemplate to "菜鸟", fanqieShelf to "番茄免费小说")) {
+            compose.runOnIdle { controller.actions.openCreator(template) }
+            compose.onNodeWithTag("creator_trial").performClick()
+            compose.onNodeWithText("请先安装${appName}，再试运行。").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("打开无障碍设置").assertDoesNotExist()
+            val manager = shadowOf(compose.activity.packageManager)
+            val launcher = ComponentName(template.rule.sourceId, "Launcher")
+            manager.addActivityIfNotPresent(launcher)
+            manager.addIntentFilterForActivity(launcher, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+            compose.onNodeWithTag("creator_trial").performClick()
+            compose.onNodeWithTag("creator_trial").assertDoesNotExist()
+            compose.onNodeWithText("打开无障碍设置").assertIsDisplayed().performClick()
+            assertEquals(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS,
+                shadowOf(compose.activity).nextStartedActivity.action)
+            compose.onNodeWithTag("creator_close").performClick()
+        }
+    }
+
+    @Test
+    fun orderedWorkflowUsesVerifiedCardsInSequenceAndSurvivesNavigation() {
+        val controller = loadDemoSpace()
         val members = controller.state.value.cards.take(2)
-        compose.onNodeWithText("任务").performClick()
-        compose.onNodeWithText("组合任务卡").performClick()
-        compose.onNodeWithText("流程名称").performTextInput("早间核验")
-        members.forEach { compose.onNodeWithText(it.title).performClick() }
+        compose.onNodeWithText("流程").performClick()
+        compose.onNodeWithText(members.first().title).performClick()
+        compose.onNodeWithText(members.first().title).assertIsOn()
+        compose.onNodeWithText(members[1].title).assertIsOff()
+        compose.onNodeWithTag("workflow_name").performTextInput("早间核验")
+        members.drop(1).forEach { compose.onNodeWithText(it.title).performClick() }
         compose.onNodeWithText("保存流程").performClick()
         compose.onNodeWithText("执行流程").performClick()
         compose.waitUntil(15_000) {
@@ -57,18 +97,14 @@ class MainActivitySmokeTest {
         }
         compose.onNodeWithText("全部 2 张卡已核验").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("卡片").performClick()
-        compose.onNodeWithText("任务").performClick()
+        compose.onNodeWithText("流程").performClick()
         compose.onNodeWithText("早间核验").assertIsDisplayed()
         compose.onNodeWithText("全部 2 张卡已核验").performScrollTo().assertIsDisplayed()
     }
 
     @Test
     fun exactAssistantCommandBuildsAnUndoableGroupWithoutAModel() {
-        val controller = (compose.activity.application as CardDockApplication).container.controller
-        compose.waitUntil(10_000) {
-            shadowOf(Looper.getMainLooper()).idle()
-            !controller.state.value.loading
-        }
+        val controller = loadDemoSpace()
         val cards = controller.state.value.cards
         val members = cards.take(2)
         val command = "把${members.joinToString("和") { "「${it.title}」" }}建成「我的备选」"
@@ -93,13 +129,7 @@ class MainActivitySmokeTest {
 
     @Test
     fun realEntryLoadsCardsAndRefreshesThroughVerifiedEngine() {
-        val application = compose.activity.application as CardDockApplication
-        val controller = application.container.controller
-        compose.waitUntil(timeoutMillis = 10_000) {
-            shadowOf(Looper.getMainLooper()).idle()
-            !controller.state.value.loading
-        }
-
+        val controller = loadDemoSpace()
         val id = "starter-express-pickup"
         compose.onNodeWithTag("preview_$id").performClick()
         compose.onNodeWithTag("refresh_$id").performScrollTo().assertIsDisplayed().performClick()

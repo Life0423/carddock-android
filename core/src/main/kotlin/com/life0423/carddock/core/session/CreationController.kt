@@ -82,14 +82,17 @@ internal class CreationController(
             phase = RunPhase.IDLE,
             preview = null,
             message = "",
+            requiresPageReading = false,
         )
     }
 
-    fun applyRule(template: TemplateDefinition) {
+    fun applyRule(template: TemplateDefinition, replacePrompt: Boolean = false) {
         val current = draft.value ?: return
         if (current.phase.isBusy()) return
         mutableDraft.value = current.copy(template = template, title = current.title.ifBlank { template.title },
-            phase = RunPhase.IDLE, preview = null, message = "规则已更新，请重新试运行")
+            prompt = if (replacePrompt) template.examplePrompt.take(500) else current.prompt,
+            phase = RunPhase.IDLE, preview = null, requiresPageReading = false,
+            message = if (current.preview != null || current.editingCardId != null) "规则已更新，请重新试运行" else "")
     }
 
     /** 修改结果字段名也是规则变更，已有预览失效，直到用修改后的规则重新核验。 */
@@ -101,7 +104,7 @@ internal class CreationController(
             if (step is RuleStep.ReadField && step.outputKey == key) step.copy(label = label.take(80)) else step
         }
         mutableDraft.value = current.copy(template = template.copy(rule = template.rule.copy(steps = steps)),
-            phase = RunPhase.IDLE, preview = null, message = "")
+            phase = RunPhase.IDLE, preview = null, message = "", requiresPageReading = false)
     }
 
     /** 标题不参与规则。试运行成功后仍可改标题，不必重新核验；忙碌时丢掉修改。 */
@@ -116,7 +119,7 @@ internal class CreationController(
         if (work?.isActive == true || (preparedTemplate == null && current.prompt.isBlank())) return
         val token = generation
         mutableDraft.value = current.copy(
-            phase = RunPhase.QUEUED, preview = null, template = null,
+            phase = RunPhase.QUEUED, preview = null, template = null, requiresPageReading = false,
             message = if (preparedTemplate == null) "正在匹配模板…" else "等待设备操作通道",
         )
         work = scope.launch {
@@ -148,6 +151,7 @@ internal class CreationController(
                                     )
                                     is EngineResult.NeedsUser -> it.copy(
                                         phase = RunPhase.NEEDS_USER, message = result.message,
+                                        requiresPageReading = result.requiresPageReading,
                                     )
                                     is EngineResult.Failure -> it.copy(
                                         phase = RunPhase.FAILED, message = result.message,

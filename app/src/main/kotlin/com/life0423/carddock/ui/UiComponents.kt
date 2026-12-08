@@ -2,9 +2,10 @@ package com.life0423.carddock.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,16 +16,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.core.model.FieldValue
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateKind
 import com.life0423.carddock.ui.theme.DockColors
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -37,6 +49,7 @@ internal fun TemplateKind?.icon(): ImageVector = when (this) {
     null -> DockIcons.Folder
 }
 
+@Composable
 internal fun TemplateKind?.accent(): Color = when (this) {
     TemplateKind.EXPRESS -> DockColors.Amber
     TemplateKind.DELIVERY -> DockColors.Mint
@@ -47,15 +60,15 @@ internal fun TemplateKind?.accent(): Color = when (this) {
 @Composable
 internal fun KindIcon(kind: TemplateKind?, modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier.size(42.dp),
-        color = kind.accent().copy(alpha = 0.12f),
-        shape = RoundedCornerShape(13.dp),
+        modifier = modifier.size(38.dp),
+        color = kind.accent().copy(alpha = if (DockColors.isDark) 0.18f else 0.11f),
+        shape = RoundedCornerShape(11.dp),
     ) {
         Icon(
             imageVector = kind.icon(),
             contentDescription = null,
             tint = kind.accent(),
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(9.dp),
         )
     }
 }
@@ -77,7 +90,7 @@ internal fun RunPhase.isBusy(): Boolean = this == RunPhase.RUNNING || this == Ru
 @Composable
 internal fun StatusBadge(phase: RunPhase) {
     val color = when (phase) {
-        RunPhase.SUCCEEDED -> DockColors.Mint
+        RunPhase.SUCCEEDED -> DockColors.Success
         RunPhase.RUNNING, RunPhase.QUEUED, RunPhase.NEEDS_USER -> DockColors.Amber
         RunPhase.FAILED -> DockColors.Error
         else -> DockColors.Muted
@@ -91,31 +104,30 @@ internal fun TextPill(text: String, color: Color = DockColors.Mint) {
         text = text,
         color = color,
         style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         modifier = Modifier
-            .background(color.copy(alpha = 0.1f), RoundedCornerShape(50))
-            .padding(horizontal = 9.dp, vertical = 5.dp),
+            .background(color.copy(alpha = if (DockColors.isDark) 0.18f else 0.11f), RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 4.dp),
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SnapshotFields(fields: List<FieldValue>, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        fields.forEach { field ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Text(
-                    text = field.label,
-                    color = DockColors.Muted,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.width(76.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = field.value.ifBlank { "未取得" },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
+    val style = MaterialTheme.typography.bodyMedium
+    val measurer = rememberTextMeasurer()
+    val widestLabel = fields.maxOfOrNull { measurer.measure(it.label, style, maxLines = 1).size.width } ?: 0
+    val labelWidth = with(LocalDensity.current) { maxOf(76.dp, widestLabel.toDp()) }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val stacked = labelWidth > maxWidth * 0.4f
+        val labelModifier = if (stacked) Modifier.fillMaxWidth() else Modifier.width(labelWidth)
+        val valueModifier = if (stacked) Modifier.fillMaxWidth() else Modifier.width(maxWidth - labelWidth - 8.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            fields.forEach { field ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(field.label, labelModifier, color = DockColors.Muted, style = style)
+                    Text(field.value.ifBlank { "未取得" }, valueModifier, style = style, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -128,3 +140,48 @@ internal fun formatTimestamp(epochMillis: Long): String =
 /** 卡面用短日期留出结果空间，详情保留精确到秒的成功时间。 */
 internal fun formatShortTimestamp(epochMillis: Long): String =
     SimpleDateFormat("MM/dd HH:mm", Locale.SIMPLIFIED_CHINESE).format(Date(epochMillis))
+
+/** 服务设置共用的单行输入框，柔和填充底色与细框聚焦态，同时提供可见标签与读屏名称。 */
+@Composable
+internal fun SettingsField(
+    label: String,
+    value: String,
+    update: (String) -> Unit,
+    tag: String,
+    type: KeyboardType,
+    enabled: Boolean,
+    hint: String? = null,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label,
+            modifier = Modifier.clearAndSetSemantics { },
+            style = MaterialTheme.typography.labelMedium,
+            color = DockColors.Muted,
+        )
+        OutlinedTextField(
+            value = value,
+            onValueChange = update,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(tag)
+                .semantics { contentDescription = label },
+            singleLine = true,
+            enabled = enabled,
+            shape = RoundedCornerShape(12.dp),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = DockColors.Text),
+            placeholder = hint?.let { { Text(it, color = DockColors.Muted.copy(alpha = 0.72f)) } },
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedContainerColor = DockColors.SurfaceSubtle,
+                focusedContainerColor = DockColors.Surface,
+                disabledContainerColor = DockColors.SurfaceSubtle.copy(alpha = 0.6f),
+                unfocusedBorderColor = DockColors.Outline,
+                focusedBorderColor = DockColors.Text,
+                disabledBorderColor = DockColors.Outline,
+                cursorColor = DockColors.Text,
+            ),
+            visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(keyboardType = type),
+        )
+    }
+}

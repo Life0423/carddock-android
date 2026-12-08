@@ -6,7 +6,10 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityWindowInfo
 import android.content.Intent
 import android.content.ActivityNotFoundException
-import android.graphics.Color
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.graphics.PixelFormat
 import android.view.Display
 import android.view.Gravity
@@ -19,6 +22,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.life0423.carddock.core.model.PageNavigationStep
 import com.life0423.carddock.core.model.PageRoute
+import androidx.compose.ui.graphics.toArgb
+import com.life0423.carddock.ui.theme.dockPaletteFor
 import com.life0423.carddock.MainActivity
 import com.life0423.carddock.core.port.DeviceResponse
 import com.life0423.carddock.core.port.DeviceSnapshot
@@ -68,7 +73,7 @@ class PageRouteService : AccessibilityService() {
         prepareSource(packageName, label)
         navigationOwner = owner
         choosingField = pickField
-        if (route == null) recordBar("在「选导航」中示范入口，到达后选择目标标识。")
+        if (route == null) recordBar("选择前往目标页的入口")
         else replayRoute(route)
     }
 
@@ -93,9 +98,11 @@ class PageRouteService : AccessibilityService() {
         stop()
     }
 
-    private fun recordBar(message: String) = show(message, listOf(
-        "选导航" to { pick(target = false) }, "选目标" to { pick(target = true) }, "取消" to ::returnToCardDock,
-    ))
+    private fun recordBar(message: String) = show(message, buildList {
+        if (steps.isNotEmpty()) add("选目标" to { pick(target = true) })
+        add("选导航" to { pick(target = false) })
+        add("取消" to ::returnToCardDock)
+    })
 
     private fun pick(target: Boolean) {
         val screen = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source)
@@ -111,14 +118,20 @@ class PageRouteService : AccessibilityService() {
             if (step != null) navigation[if (forward) "向下浏览 · ${step.label}" else "向上浏览 · ${step.label}"] = step
         }
         val choices = if (target) screen.labels - seenBefore else navigation.keys
-        val message = if (choices.isEmpty()) "没有可区分的标识。请选另一页，或使用来源分享链接。"
-            else if (target) "选择能辨认此页的文字" else "选择本次要进入的项目"
+        if (choices.isEmpty()) {
+            val message = if (target) "当前页面没有新的目标标识" else "当前页面没有可单独操作的导航入口"
+            show(message, buildList {
+                if (steps.isNotEmpty()) add("上一步" to { recordBar("已示范 ${steps.size} 步") })
+                add("返回建卡" to ::returnToCardDock)
+                add("再试一次" to { pick(target) })
+            })
+            return
+        }
+        val message = if (target) "选择能辨认此页的文字" else "选择本次要进入的项目"
         show(message, listOf("返回" to { recordBar("已演示 ${steps.size} 步") }), choices.toList()) { label ->
             val current = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source)
             if (target && current != null && label in current.labels && label !in seenBefore) {
-                if (steps.isEmpty()) {
-                    recordBar("请先用「选导航」示范入口，再选择目标。已有直达页可用来源分享链接保存。")
-                } else if (current.title != null && current.title != appName && current.title != label) {
+                if (current.title != null && current.title != appName && current.title != label) {
                     verifyFromStart(PageRoute(source, appName, steps.toList(), label, current.title))
                 } else {
                     val others = current.labels - label
@@ -276,25 +289,65 @@ class PageRouteService : AccessibilityService() {
     private fun show(message: String, commands: List<Pair<String, () -> Unit>>, choices: List<String> = emptyList(),
         select: (String) -> Unit = {}) {
         panel?.let(manager::removeView)
-        val dp = resources.displayMetrics.density
+        val palette = dockPaletteFor(this)
+        val metrics = resources.displayMetrics
+        fun dp(value: Int) = (value * metrics.density + .5f).toInt()
+        fun surface(color: Int, radius: Int) = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+        }
+        fun button(label: String, primary: Boolean, row: Boolean = false, click: () -> Unit) =
+            Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+                text = label
+                isAllCaps = false
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = dp(48)
+                setPadding(dp(if (row) 12 else 4), dp(5), dp(if (row) 12 else 4), dp(5))
+                textSize = 15f
+                setTextColor((if (primary) palette.accent else palette.ink).toArgb())
+                gravity = if (row) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER
+                stateListAnimator = null
+                background = RippleDrawable(ColorStateList.valueOf(palette.outlineStrong.toArgb()),
+                    surface((if (primary) palette.accentSoft else palette.surface).toArgb(), 12), null)
+                setOnClickListener { click() }
+            }
         val group = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(250, 249, 245))
-            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+            background = surface(palette.surface.toArgb(), 18).apply { setStroke(dp(1), palette.outlineStrong.toArgb()) }
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        group.addView(TextView(this).apply { text = message; setTextColor(Color.BLACK) })
-        val bar = LinearLayout(this)
-        commands.forEach { (label, action) ->
-            bar.addView(Button(this).apply { text = label; setOnClickListener { action() } })
-        }
-        group.addView(bar)
+        group.addView(TextView(this).apply {
+            text = message
+            textSize = 16f
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+            setTextColor(palette.ink.toArgb())
+            setPadding(dp(8), dp(4), dp(8), dp(8))
+        })
         if (choices.isNotEmpty()) {
             val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            choices.forEach { label -> list.addView(Button(this).apply { text = label; setOnClickListener { select(label) } }) }
-            group.addView(ScrollView(this).apply { addView(list) }, -1, (210 * dp).toInt())
+            choices.forEach { label -> list.addView(button(label, primary = false, row = true) { select(label) }) }
+            val scroll = object : ScrollView(this) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val limit = minOf(MeasureSpec.getSize(heightMeasureSpec), dp(210), metrics.heightPixels / 3)
+                    super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST))
+                }
+            }
+            scroll.addView(list)
+            group.addView(scroll)
         }
-        val params = WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
+        val bar = LinearLayout(this)
+        commands.forEachIndexed { index, (label, action) ->
+            bar.addView(button(label, primary = index == 0 && choices.isEmpty(), click = action),
+                LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        group.addView(bar)
+        val width = minOf(dp(336), metrics.widthPixels - dp(24))
+        val params = WindowManager.LayoutParams(width, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(8)
+        }
         manager.addView(group, params)
         panel = group
     }

@@ -5,10 +5,12 @@ import com.life0423.carddock.core.model.CloudCardKey
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.FieldValue
+import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.core.model.RunInfo
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.model.TemplateKind
+import com.life0423.carddock.core.model.WidgetPage
 import com.life0423.carddock.core.rule.RuleSpec
 import com.life0423.carddock.core.rule.RuleStep
 import com.life0423.carddock.core.testing.FixedCompiler
@@ -19,11 +21,81 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrototypeControllerTest {
+    @Test fun `widget pages keep separate identities names and providers across relaunch`() = runTest {
+        val legacy = Json.decodeFromString<CardRecord>(
+            """{"id":"web","title":"网页","page":{"url":"https://example.org","verifiedAt":10}}"""
+        )
+        assertEquals(PageTarget("https://example.org", 10), legacy.page)
+        val initial = fixture(listOf(legacy))
+        initial.initialize()
+        val novel = PageTarget(null, 20, widget = WidgetPage("test.novel", "test.novel.Shelf", "小说"))
+        val reader = PageTarget(null, 30, widget = WidgetPage("test.reader", "test.reader.Shelf", "阅读器"))
+        val first = requireNotNull(initial.actions.saveWidgetPage("书架", novel))
+        val second = requireNotNull(initial.actions.saveWidgetPage("书架", reader))
+        assertNotEquals(first, second)
+        initial.actions.renameCard(first, "睡前书架")
+        runCurrent()
+
+        val saved = Json.encodeToString(requireNotNull(initial.store.disk))
+        val relaunched = fixture(Json.decodeFromString<List<CardRecord>>(saved))
+        relaunched.initialize()
+        assertEquals(listOf(legacy, CardRecord(first, "睡前书架", page = novel),
+            CardRecord(second, "书架", page = reader)), relaunched.state.cards)
+    }
+
+    @Test fun `widget cards retain catalog rules and leave an active trial alone`() = runTest {
+        val fixture = fixture(emptyList())
+        fixture.initialize()
+        fixture.actions.openCreator(templates.last())
+        fixture.actions.trialDraft()
+        runCurrent()
+        val draft = fixture.state.draft
+        assertEquals(RunPhase.RUNNING, draft?.phase)
+
+        val template = templates.first()
+        val first = requireNotNull(fixture.actions.saveWidgetCard(template.id))
+        val second = requireNotNull(fixture.actions.saveWidgetCard(template.id))
+        runCurrent()
+        assertNotEquals(first, second)
+        val expected = listOf(first, second).map { id ->
+            CardRecord(id, template.title, template.kind, template.rule, originalPrompt = template.examplePrompt)
+        }
+        assertEquals(expected, fixture.store.disk)
+        assertEquals(expected, fixture.state.cards)
+        assertEquals(draft, fixture.state.draft)
+        finishOperations()
+        assertEquals(RunPhase.SUCCEEDED, fixture.state.draft?.phase)
+        assertEquals(1, fixture.device.calls)
+    }
+
+    @Test fun `widget creation returns an id only for a confirmed catalog card`() = runTest {
+        val fixture = fixture(emptyList())
+        fixture.initialize()
+        val templateId = templates.first().id
+        assertNull(fixture.actions.saveWidgetCard("unknown"))
+        assertEquals(0, fixture.store.writes)
+        fixture.store.failWrite = true
+        assertNull(fixture.actions.saveWidgetCard(templateId))
+        assertTrue(fixture.store.disk!!.isEmpty())
+        fixture.store.failWrite = false
+        fixture.store.failAfterCommit = true
+        val committed = requireNotNull(fixture.actions.saveWidgetCard(templateId))
+        assertEquals(committed, fixture.store.disk!!.single().id)
+        fixture.store.failAfterCommit = false
+
+        fixture.actions.resetDemo()
+        assertNull(fixture.actions.saveWidgetCard(templateId))
+        runCurrent()
+        assertEquals(templates.map { "starter-${it.id}" }, fixture.state.cards.map { it.id })
+    }
+
     @Test fun `verified cloud updates reuse the local card record`() = runTest {
         val fixture = fixture()
         fixture.initialize()
@@ -59,10 +131,10 @@ class PrototypeControllerTest {
         assertNotNull(fixture.state.cards.first().snapshot)
     }
 
-    @Test fun `first launch seeds cards but an intentionally empty collection stays empty`() = runTest {
-        val first = fixture()
+    @Test fun `first launch and an intentionally empty collection both start without demos`() = runTest {
+        val first = fixture(null)
         first.initialize()
-        assertEquals(2, first.state.cards.size)
+        assertTrue(first.state.cards.isEmpty())
         assertNotNull(first.store.disk)
         val empty = fixture(emptyList())
         empty.initialize()
@@ -279,7 +351,7 @@ class PrototypeControllerTest {
     }
 
     @Test fun `unreadable data is preserved until the user explicitly resets`() = runTest {
-        val fixture = fixture()
+        val fixture = fixture(null)
         fixture.store.failRead = true
         fixture.initialize()
         assertTrue(fixture.state.cards.isEmpty())
@@ -308,7 +380,7 @@ class PrototypeControllerTest {
         assertFalse(fixture.store.disk!!.any { it.id == id })
     }
 
-    private fun TestScope.fixture(stored: List<CardRecord>? = null): Fixture {
+    private fun TestScope.fixture(stored: List<CardRecord>? = templates.map { CardRecord(it.id, it.title, it.kind, it.rule) }): Fixture {
         val store = MemoryCardStore(stored)
         val device = ObservedDevice(templates.associate { it.rule.sourceId to it.rule.targetKey })
         var id = 0

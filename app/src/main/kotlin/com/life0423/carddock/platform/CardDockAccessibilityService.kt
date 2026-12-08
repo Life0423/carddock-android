@@ -4,6 +4,14 @@ import android.content.Intent
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.life0423.carddock.core.port.DeviceResponse
+
+internal val pageReadingRequired = DeviceResponse.NeedsUser(
+    "请在系统设置中开启「卡坞 · 页面读取」。", requiresPageReading = true,
+)
 
 /** 用户主动运行卡片时才观察窗口；事件回调不采集、不缓存页面。 */
 class CardDockAccessibilityService : AccessibilityService() {
@@ -70,7 +78,7 @@ class CardDockAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        internal var instance: CardDockAccessibilityService? = null
+        internal var instance by mutableStateOf<CardDockAccessibilityService?>(null)
             private set
     }
 }

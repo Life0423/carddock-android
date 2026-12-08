@@ -45,6 +45,28 @@ class PageFieldTest {
         assertNull(RouteWindow.fromRoot(root, "站点", pkg, target.resourceId))
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun manualControlsOnlyExposeUniquelyNamedButtonsOfTheSelectedSource() {
+        val pkg = "com.example.reader"
+        fun node(label: String, button: Boolean = false) = AccessibilityNodeInfo.obtain().apply {
+            packageName = pkg
+            isVisibleToUser = true
+            isEnabled = true
+            isClickable = button
+            text = label
+        }
+        val root = node("", true)
+        for (name in listOf("目录", "书签")) shadowOf(root).addChild(node(name))
+        for (name in listOf("下一页", "重名", "重名")) shadowOf(root).addChild(node(name, true))
+        val row = node("", true)
+        shadowOf(row).addChild(node("图片"))
+        shadowOf(root).addChild(row)
+        assertEquals(setOf("下一页", "图片"), RouteWindow.fromRoot(root, "阅读", pkg, manualControls = true)!!.actions.keys)
+        assertNull(RouteWindow.fromRoot(root, "阅读", "other.app", manualControls = true))
+        shadowOf(root).addChild(node("").apply { isPassword = true })
+        assertNull(RouteWindow.fromRoot(root, "阅读", pkg, manualControls = true))
+    }
+
     @Test fun plainSkipRequiresAnAdControl() {
         assertTrue(RouteWindow.isAdSkip("跳过 3s", "p:id/splash_skip"))
         assertTrue(RouteWindow.isAdSkip("跳过广告", ""))

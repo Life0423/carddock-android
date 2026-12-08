@@ -3,6 +3,7 @@ package com.life0423.carddock.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -64,8 +65,8 @@ internal fun CloudSpaceScreen(
             if (space == null) onClose() else { opened = null; error = null }
         }
         BackHandler { if (!busy) back() }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (space != null) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(space.name, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
                 TextButton({ back() }, enabled = !busy) { Text("返回") }
@@ -73,11 +74,15 @@ internal fun CloudSpaceScreen(
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (identity.accountId == null) {
-                Surface(color = DockColors.Surface, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                DockCardFrame(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(DockIcons.Layers, null, tint = DockColors.Mint, modifier = Modifier.size(32.dp))
+                        Icon(DockIcons.Layers, null, tint = DockColors.Accent, modifier = Modifier.size(28.dp))
                         Text("登录后同步卡片、邀请协作者", style = MaterialTheme.typography.titleMedium)
-                        Button({ account = true }) { Text("前往账号设置") }
+                        Button(
+                            onClick = { account = true },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("前往账号设置") }
                     }
                 }
             } else if (space == null) {
@@ -174,7 +179,7 @@ internal fun CloudSpaceScreen(
                 if (sharing) {
                     val available = remember(state.cards, state.templates) { state.cards.mapNotNull { CloudCard.from(it, state.templates, cloudScope) } }
                     var ids by remember { mutableStateOf(emptySet<String>()) }
-                    AlertDialog(onDismissRequest = { sharing = false }, title = { Text("选择要共享的卡片") }, text = {
+                    AlertDialog(onDismissRequest = { sharing = false }, containerColor = DockColors.Surface, title = { Text("选择要共享的卡片") }, text = {
                         Column(Modifier.verticalScroll(rememberScrollState())) {
                             Text("成员可见卡名、分类、规则或页面链接，以及完整选中的对比组。本机资料、账号绑定和运行结果保存在此设备。")
                             if (available.isEmpty()) Text("本机还没有可共享的任务规则或链接卡。")
@@ -196,7 +201,7 @@ internal fun CloudSpaceScreen(
                 }
                 rename?.let { card ->
                     var title by remember(card) { mutableStateOf(card.title) }
-                    AlertDialog(onDismissRequest = { rename = null }, title = { Text("修改云卡名称") },
+                    AlertDialog(onDismissRequest = { rename = null }, containerColor = DockColors.Surface, title = { Text("修改云卡名称") },
                         text = { OutlinedTextField(title, { title = it.take(40) }, singleLine = true) },
                         confirmButton = { TextButton({ rename = null; request {
                             opened = client.saveSpace(space, doc.copy(cards = doc.cards.map { if (it.id == card.id) it.copy(title = title.trim()) else it }))
@@ -204,7 +209,7 @@ internal fun CloudSpaceScreen(
                         dismissButton = { TextButton({ rename = null }) { Text("取消") } })
                 }
                 remove?.let { card ->
-                    AlertDialog(onDismissRequest = { remove = null }, text = { Text("从云空间移出「${card.title}」？所有成员都会看到变更。") },
+                    AlertDialog(onDismissRequest = { remove = null }, containerColor = DockColors.Surface, text = { Text("从云空间移出「${card.title}」？所有成员都会看到变更。") },
                         confirmButton = { TextButton({ remove = null; request { opened = client.saveSpace(space, doc.remove(card.id)) } }) { Text("确认移出") } },
                         dismissButton = { TextButton({ remove = null }) { Text("取消") } })
                 }

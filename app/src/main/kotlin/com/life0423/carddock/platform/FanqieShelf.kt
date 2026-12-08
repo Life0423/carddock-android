@@ -37,11 +37,12 @@ internal fun checkedShelf(rows: List<ShelfRow>): DeviceResponse? {
 
 /** 7.4.7.32 的书行是书架 GridView 的直接子项，推荐和筛选面板均在该网格之外。 */
 @Suppress("DEPRECATION")
-private fun readShelf(root: AccessibilityNodeInfo): DeviceResponse? {
+internal fun readShelf(root: AccessibilityNodeInfo): DeviceResponse? {
     if (root.packageName?.toString() != FANQIE_PACKAGE) return null
     val grids = root.findAccessibilityNodeInfosByViewId("$FANQIE_PACKAGE:id/l0").orEmpty()
     try {
-        val grid = grids.singleOrNull { it.isVisibleToUser && it.className == "android.widget.GridView" } ?: return null
+        val grid = grids.singleOrNull { it.isVisibleToUser && it.className == "android.widget.GridView" }
+            ?: return readEmptyShelf(root)
         val rows = mutableListOf<ShelfRow>()
         for (i in 0 until grid.childCount) {
             val row = grid.getChild(i) ?: continue
@@ -63,12 +64,33 @@ private fun readShelf(root: AccessibilityNodeInfo): DeviceResponse? {
 }
 
 @Suppress("DEPRECATION")
+private fun readEmptyShelf(root: AccessibilityNodeInfo): DeviceResponse? {
+    fun AccessibilityNodeInfo.hasLabel(id: String, label: String, requireSelected: Boolean = false): Boolean {
+        val nodes = findAccessibilityNodeInfosByViewId("$FANQIE_PACKAGE:id/$id").orEmpty()
+        return try {
+            nodes.any { it.isVisibleToUser && it.packageName?.toString() == FANQIE_PACKAGE &&
+                it.className == "android.widget.TextView" && it.text?.toString() == label && (!requireSelected || it.isSelected) }
+        } finally { nodes.forEach { it.recycle() } }
+    }
+    // 普通读取服务看到的精简节点树将空态文案和按钮直接放在书架内容区。
+    val panels = root.findAccessibilityNodeInfosByViewId("$FANQIE_PACKAGE:id/hr9").orEmpty()
+    try {
+        val panel = panels.singleOrNull { it.isVisibleToUser && it.packageName?.toString() == FANQIE_PACKAGE } ?: return null
+        if (!panel.hasLabel("dga", "书架暂无书籍") || !panel.hasLabel("azu", "去书城找书") ||
+            !root.hasLabel("gev", "书架", requireSelected = true)) return null
+        return DeviceResponse.Ready(DeviceSnapshot(FANQIE_PACKAGE, SHELF_TARGET, mapOf(
+            "books" to "书架暂无书籍", "scope" to "当前可见书架 · 0 本",
+        ), "番茄免费小说 · 当前可见书架"))
+    } finally { panels.forEach { it.recycle() } }
+}
+
+@Suppress("DEPRECATION")
 internal suspend fun inspectShelf(target: String): DeviceResponse {
     if (target != SHELF_TARGET) return DeviceResponse.Failed("未接入该番茄书架任务。")
     return withTimeoutOrNull(25_000) {
         var result: DeviceResponse? = null
         while (result == null) {
-            val service = CardDockAccessibilityService.instance ?: return@withTimeoutOrNull DeviceResponse.NeedsUser("请先启用卡坞页面读取，再试运行并切到番茄书架。")
+            val service = CardDockAccessibilityService.instance ?: return@withTimeoutOrNull pageReadingRequired
             service.rootInActiveWindow?.let { root -> try { result = readShelf(root) } finally { root.recycle() } }
             if (result == null) delay(450)
         }

@@ -3,6 +3,7 @@ package com.life0423.carddock.ui
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +27,18 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class WorkflowPauseTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun canCreateAnotherTaskCardWhenASavedWorkflowLosesAMember() {
+        val card = UiFixture.card.copy(id = "a", title = "快递")
+        compose.activity.getSharedPreferences("card-workflows-v1", Context.MODE_PRIVATE).edit()
+            .putString("items", """[{"id":"w","name":"早间","steps":["a","removed"]}]""").commit()
+        val events = mutableListOf<String>()
+        compose.setContent { TaskSpace(PrototypeState(cards = listOf(card)), UiFixture.actions(events), false, {}, {}, {}) }
+        compose.onNodeWithText("此卡已移除").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("执行流程").assertIsNotEnabled()
+        compose.onNodeWithText("创建任务卡").performScrollTo().performClick()
+        assertEquals(listOf("open:blank"), events)
+    }
 
     @Test fun resumesFirstStepAfterPauseAndSecondAfterLeaving() {
         val cards = listOf(UiFixture.card.copy(id = "a", title = "快递"), UiFixture.card.copy(id = "b", title = "外卖"))
