@@ -115,6 +115,12 @@ internal fun TemplatesScreen(
                 color = DockColors.Text,
             )
             if (!files) {
+                if (PhoneTools.available) TextButton({
+                    filter = "个人路线"
+                    PhoneTools.trial(context)
+                }, Modifier.testTag("new_route_trial"), contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Text("新建试查", color = DockColors.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
                 TextButton({ files = true }) { Text("规则文件", color = DockColors.Muted, style = MaterialTheme.typography.labelLarge) }
                 if (square != null) {
                     Surface(
@@ -139,7 +145,8 @@ internal fun TemplatesScreen(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 18.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            for (label in listOf("全部", "应用模板", "演示模板")) {
+            val filters = listOf("全部", "应用模板", "演示模板") + if (PhoneTools.available) listOf("个人路线") else emptyList()
+            for (label in filters) {
                 val active = label == filter
                 Surface(
                     selected = active,
@@ -163,6 +170,11 @@ internal fun TemplatesScreen(
                     )
                 }
             }
+        }
+        if (!files && filter == "个人路线" && PhoneTools.available) {
+            BackHandler { filter = "全部" }
+            PhoneTools.Library()
+            return@Column
         }
         // 两列扣除边距和内距后，标题应能单行容纳六个汉字。
         val tileWidth = (LocalConfiguration.current.screenWidthDp.dp - 48.dp) / 2

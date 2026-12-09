@@ -21,11 +21,17 @@ internal class ModelConfig(val endpoint: String, val model: String, val key: Str
 }
 
 /** 使用 Android Keystore 的 AES-GCM 密钥，加密整份配置并原子写入私有目录。 */
-internal class ModelSettings(context: Context) {
+internal class ModelSettings(private val context: Context) {
     private val file = PrivateCipherFile(File(context.filesDir, "model-v1.enc"), ALIAS)
 
     suspend fun load(): ModelConfig? = withContext(Dispatchers.IO) {
         access.withLock { file.read()?.let { Json.decodeFromString<ModelConfig>(it) } }
+    }
+
+    suspend fun restorePhoneModel() = withContext(Dispatchers.IO) {
+        access.withLock {
+            syncPhoneModel(context, file.read()?.let { Json.decodeFromString<ModelConfig>(it) }, restore = true)
+        }
     }
 
     suspend fun save(endpoint: String, model: String, key: String): ModelSummary = withContext(Dispatchers.IO) {
@@ -34,12 +40,16 @@ internal class ModelSettings(context: Context) {
             address.query == null && address.fragment == null && model.isNotBlank() && key.isNotBlank() &&
             key.none { it.isWhitespace() || it.isISOControl() })
         val config = ModelConfig(address.toASCIIString(), model.trim(), key)
-        access.withLock { file.write(Json.encodeToString(ModelConfig.serializer(), config)) }
+        access.withLock {
+            file.write(Json.encodeToString(ModelConfig.serializer(), config))
+            syncPhoneModel(context, config)
+        }
         ModelSummary(config.endpoint, config.model)
     }
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         access.withLock {
+            syncPhoneModel(context, null)
             file.delete()
             KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(ALIAS) }
         }

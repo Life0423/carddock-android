@@ -63,14 +63,12 @@ private fun squareAction(): Triple<Boolean, String?, (suspend () -> Unit) -> Uni
 @Composable
 internal fun SquareAccount(client: SquareClient, back: () -> Unit) {
     val identity by client.state.collectAsState()
-    var endpoint by rememberSaveable { mutableStateOf(identity.endpoint) }
     var name by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var delete by remember { mutableStateOf(false) }
     val (busy, error, act) = squareAction()
     LaunchedEffect(client) { act { client.restore() } }
     BackHandler(onBack = back)
-    val editingServer = endpoint.trim().trimEnd('/') != identity.endpoint
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 12.dp),
@@ -81,27 +79,6 @@ internal fun SquareAccount(client: SquareClient, back: () -> Unit) {
         LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
-                DockCardFrame(shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        SettingsField("服务器地址", endpoint, { endpoint = it }, "square_endpoint",
-                            KeyboardType.Uri, !busy, hint = "https://")
-                        if (editingServer || identity.endpoint.isBlank()) {
-                            if (editingServer && identity.accountId != null) Text("更换服务器后需要重新登录",
-                                style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
-                            Button({
-                                focus.clearFocus()
-                                act {
-                                    client.configure(endpoint)
-                                    endpoint = client.state.value.endpoint
-                                    password = ""
-                                }
-                            }, enabled = !busy && endpoint.isNotBlank(), shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("保存服务器", fontWeight = FontWeight.SemiBold) }
-                        }
-                    }
-                }
-            }
-            if (identity.endpoint.isNotBlank() && !editingServer) item {
                 DockCardFrame(shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         if (identity.accountId == null) {
@@ -153,14 +130,14 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     if (account) { SquareAccount(client) { account = false }; return }
     BackHandler(onBack = back)
-    var entries by remember(identity.endpoint) { mutableStateOf(emptyList<SquareEntry>()) }
+    var entries by remember { mutableStateOf(emptyList<SquareEntry>()) }
     var favorites by remember(identity, account) { mutableStateOf(client.favorites()) }
     var downloads by remember(identity, account) { mutableStateOf(client.downloads()) }
     var publishing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<SquareEntry?>(null) }
     val (busy, error, act) = squareAction()
-    LaunchedEffect(client, identity.endpoint) {
-        act { client.restore(); if (identity.endpoint.isNotBlank()) entries = client.search(query) }
+    LaunchedEffect(client) {
+        act { client.restore(); entries = client.search(query) }
     }
     val shown = when (page) { 1 -> favorites; 2 -> downloads; else -> entries }
     val browse = { page = 0 }
@@ -172,16 +149,14 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
                 IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡片模板") }
                 Text("模板广场", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold)
-                if (identity.endpoint.isNotBlank()) {
-                    var menu by remember { mutableStateOf(false) }
-                    Box {
-                        IconButton({ menu = true }) { Icon(DockIcons.MoreHoriz, "广场操作") }
-                        DropdownMenu(menu, { menu = false }) {
-                            if (identity.accountId != null) DropdownMenuItem(text = { Text("发布模板") }, enabled = !busy,
-                                onClick = { menu = false; publishing = true })
-                            DropdownMenuItem(text = { Text(identity.accountName ?: "账号与服务器") },
-                                onClick = { menu = false; account = true })
-                        }
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton({ menu = true }) { Icon(DockIcons.MoreHoriz, "广场操作") }
+                    DropdownMenu(menu, { menu = false }) {
+                        if (identity.accountId != null) DropdownMenuItem(text = { Text("发布模板") }, enabled = !busy,
+                            onClick = { menu = false; publishing = true })
+                        DropdownMenuItem(text = { Text(identity.accountName ?: "账号与服务器") },
+                            onClick = { menu = false; account = true })
                     }
                 }
             }
@@ -193,7 +168,7 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
                 }
             }
         }
-        if (page == 0 && identity.endpoint.isNotBlank()) item {
+        if (page == 0) item {
             val focus = LocalFocusManager.current
             OutlinedTextField(query, { query = it.take(80) }, singleLine = true, placeholder = { Text("搜索模板") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -205,10 +180,7 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
         }
         if (error != null) item { Text(error, color = MaterialTheme.colorScheme.error) }
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (page == 0 && identity.endpoint.isBlank()) {
-            item { MarketEmpty(DockIcons.Layers, "连接模板广场",
-                "配置广场服务器") { account = true } }
-        } else if (!busy && shown.isEmpty() && error == null) {
+        if (!busy && shown.isEmpty() && error == null) {
             item {
                 when (page) {
                     1 -> MarketEmpty(DockIcons.Layers, "尚未收藏模板",

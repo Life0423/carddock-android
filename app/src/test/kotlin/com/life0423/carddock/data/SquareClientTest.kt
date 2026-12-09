@@ -100,8 +100,8 @@ class SquareClientTest {
             val context = RuntimeEnvironment.getApplication()
             val vault = PrivateCipherFile(context.filesDir.resolve("market-test.enc"), "test") { SecretKeySpec(ByteArray(16){21}, "AES") }
             context.applicationInfo.flags = context.applicationInfo.flags or android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE
-            val c = SquareClient(context, vault)
-            c.configure("http://127.0.0.1:${server.localPort}")
+            val endpoint = "http://127.0.0.1:${server.localPort}"
+            val c = SquareClient(context, vault, endpoint)
             c.signIn("Alice","local-test-only",true)
             val known = c.search("公开").single()
             val base = TemplateCatalog.templates.first { it.id == "express-pickup" }
@@ -114,7 +114,10 @@ class SquareClientTest {
             c.toggleFavorite(known)
             c.download(known)
             assertEquals(listOf(id), c.favorites().map { it.id })
-            val restored = SquareClient(context,vault)
+            val otherServer = SquareClient(context, vault, "https://example.com")
+            otherServer.restore()
+            assertNull(otherServer.state.value.accountId)
+            val restored = SquareClient(context, vault, endpoint)
             restored.restore()
             assertEquals("idAlice",restored.state.value.accountId)
             assertEquals(listOf(id),restored.downloads().map { it.id })

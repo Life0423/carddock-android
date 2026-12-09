@@ -1,0 +1,72 @@
+package com.life0423.carddock
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.life0423.carddock.core.model.CardRecord
+import com.life0423.carddock.core.model.CardSnapshot
+import com.life0423.carddock.core.model.FieldValue
+import com.life0423.carddock.core.model.RunInfo
+import com.life0423.carddock.core.model.RunPhase
+import com.life0423.carddock.ui.openRoutes
+import com.life0423.carddock.core.port.PhoneCardAction
+import com.life0423.carddock.core.port.PhoneCardSource
+import com.wangzan101.mika.task.DockRoute
+import com.wangzan101.mika.task.DockRoutes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+
+/** 手机助手保存原始路线，空间只订阅独立卡片的任务状态和成功结果。 */
+internal fun phoneCardSource(context: Context): PhoneCardSource = object : PhoneCardSource {
+    private val routes by lazy { DockRoutes(context) }
+
+    override val cards = callbackFlow {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }
+        routes.prefs.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            routes.reconcileBusy()
+            trySend(Unit)
+            awaitClose()
+        } finally {
+            routes.prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }.conflate().map { routes.all().filter { it.isCard }.map { it.spaceCard() } }.flowOn(Dispatchers.IO)
+
+    override suspend fun perform(id: String, action: PhoneCardAction, taskId: String?): Unit =
+        withContext(Dispatchers.IO) {
+            when (action) {
+                PhoneCardAction.REFRESH -> {
+                    val card = requireNotNull(routes.get(id))
+                    if (card.requiresParameters) {
+                        withContext(Dispatchers.Main) { context.openRoutes(id, askParameters = true) }
+                    } else routes.execute(id)
+                }
+                PhoneCardAction.CANCEL -> routes.stop(id, expectedTaskId = taskId)
+                PhoneCardAction.DELETE -> routes.stop(id, delete = true, expectedTaskId = taskId)
+            }
+        }
+}
+
+/** 失败或取消时仍展示这张卡自己的上一次成功快照。 */
+internal fun DockRoute.spaceCard(): CardRecord {
+    val snapshot = if (resultAt > 0 && result.isNotBlank()) CardSnapshot(
+        fields = listOf(FieldValue("result", "核验结果", result), FieldValue("target", "查询对象", resultGoal)),
+        fetchedAt = resultAt,
+        sourceLabel = sourcePackage ?: "手机助手",
+    ) else null
+    val status = when (phase) {
+        DockRoute.Phase.Ready -> if (snapshot == null) RunPhase.IDLE else RunPhase.SUCCEEDED
+        DockRoute.Phase.Trial, DockRoute.Phase.Checking, DockRoute.Phase.Running -> RunPhase.RUNNING
+        DockRoute.Phase.Failed -> RunPhase.FAILED
+        DockRoute.Phase.Stopped -> RunPhase.CANCELLED
+        DockRoute.Phase.Draft, DockRoute.Phase.Scope -> RunPhase.IDLE
+    }
+    val title = demand(defaultsAfterRun ?: slots).ifBlank { "个人路线" }.take(40)
+    return CardRecord(id = id, title = title, phoneRoute = true, phoneDefaultTitle = title,
+        snapshot = snapshot, run = RunInfo(taskId, status, issue,
+            endedAt = snapshot?.fetchedAt?.takeIf { status == RunPhase.SUCCEEDED }))
+}

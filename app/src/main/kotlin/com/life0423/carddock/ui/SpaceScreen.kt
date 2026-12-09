@@ -212,6 +212,7 @@ internal fun SpaceScreen(
     val query = search.orEmpty()
     LaunchedEffect(hasCards) { if (!hasCards) search = null }
     var creating by remember { mutableStateOf(false) }
+    var choosingRoute by rememberSaveable { mutableStateOf(false) }
     var directions by rememberSaveable { mutableStateOf(false) }
     var grouping by rememberSaveable { mutableStateOf(false) }
     var requestedExpandedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -601,9 +602,17 @@ internal fun SpaceScreen(
                 creating = false
                 grouping = true
             },
+            onChooseRoute = {
+                creating = false
+                choosingRoute = true
+            },
         )
     }
 
+    if (choosingRoute) PhoneTools.Picker(dismiss = { choosingRoute = false }) { id ->
+        choosingRoute = false
+        onOpenCard(id)
+    }
     if (directions) DirectionsCard({ title, url -> directions = false; onRoute(title, url) }, { directions = false })
     if (grouping) GroupEditor(state, state.cards.filter { it.id !in groupedIds }, actions) { grouping = false }
 }
@@ -1378,6 +1387,7 @@ private fun CreateCardActionSheet(
     onCreatePage: () -> Unit,
     onCreateDirections: () -> Unit,
     onCreateGroup: () -> Unit,
+    onChooseRoute: () -> Unit,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1415,6 +1425,18 @@ private fun CreateCardActionSheet(
                         modifier = Modifier.testTag("create_card"),
                         onClick = onCreateTask,
                     )
+                    if (PhoneTools.available) {
+                        HorizontalDivider(Modifier.padding(start = 62.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                        CreateActionRow(
+                            title = "个人路线",
+                            subtitle = "从已验证的路线创建并运行",
+                            icon = DockIcons.Layers,
+                            tint = DockColors.Text,
+                            tintBg = DockColors.Raised,
+                            modifier = Modifier.testTag("create_personal_route"),
+                            onClick = onChooseRoute,
+                        )
+                    }
                     HorizontalDivider(Modifier.padding(start = 62.dp), thickness = 0.5.dp, color = DockColors.Outline)
                     CreateActionRow(
                         title = "规划路线",

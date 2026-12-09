@@ -52,7 +52,7 @@ import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 
-internal fun CardRecord.resultSource(): String = snapshot?.sourceLabel ?: when (val source = rule?.sourceId) {
+internal fun CardRecord.resultSource(): String = snapshot?.sourceLabel ?: if (phoneRoute) "手机助手" else when (val source = rule?.sourceId) {
     FANQIE_PACKAGE -> "番茄免费小说"
     CAINIAO_PACKAGE -> "菜鸟"
     MEITUAN_PACKAGE, LUNCH_SOURCE -> "美团"

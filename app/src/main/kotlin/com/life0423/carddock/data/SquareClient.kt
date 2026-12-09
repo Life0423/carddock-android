@@ -101,6 +101,7 @@ internal data class SquareEntry(
 internal class SquareClient(
     context: Context,
     private val vault: PrivateCipherFile = PrivateCipherFile(File(context.noBackupFilesDir, "square-session.enc"), "carddock.square.v1"),
+    endpoint: String = context.getString(com.life0423.carddock.R.string.carddock_cloud_endpoint),
 ) {
     private val prefs = context.getSharedPreferences("square-main-v1", Context.MODE_PRIVATE)
     private val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -108,7 +109,8 @@ internal class SquareClient(
     private val lock = Mutex()
     private var restored = false
     private var session: SquareSession? = null
-    private val mutable = MutableStateFlow(SquareIdentity(prefs.getString("endpoint", "").orEmpty()))
+    // 仅恢复同一服务的账号会话，旧地址和本地卡片数据保持原位。
+    private val mutable = MutableStateFlow(SquareIdentity(checkedEndpoint(endpoint, debug)))
     val state = mutable.asStateFlow()
 
     suspend fun restore() = withContext(Dispatchers.IO) {
@@ -117,21 +119,6 @@ internal class SquareClient(
                 val saved = vault.read()?.let { json.decodeFromString<SquareSession>(it) }
                 setSession(saved?.takeIf { it.endpoint == mutable.value.endpoint })
                 restored = true
-            }
-        }
-    }
-
-    suspend fun configure(address: String) {
-        val origin = checkedEndpoint(address, debug)
-        withContext(Dispatchers.IO) {
-            lock.withLock {
-                if (origin != mutable.value.endpoint) {
-                    vault.delete()
-                    prefs.edit().putString("endpoint", origin).commit()
-                    session = null
-                    mutable.value = SquareIdentity(origin)
-                    restored = true
-                }
             }
         }
     }
@@ -249,7 +236,6 @@ internal class SquareClient(
     }
 
     private fun send(endpoint: String, path: String, body: JsonObject?, token: String?): String {
-        require(endpoint.isNotEmpty()) { "请先配置广场服务器" }
         require(path.startsWith("/") && !path.startsWith("//")) { "无效的服务路径" }
         val connection = URI.create(endpoint + path).toURL().openConnection() as HttpURLConnection
         try {

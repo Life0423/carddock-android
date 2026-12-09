@@ -9,6 +9,7 @@ import android.content.pm.ApplicationInfo
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.view.WindowManager
 import android.webkit.WebView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +38,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -798,8 +801,8 @@ internal fun PageCardContent(cardId: String, page: PageTarget, cardTitle: String
 
 /**
  * 内置网页预览全屏对话框：
- * - 强制 `decorFitsSystemWindows = false` + `systemBarsPadding()`，彻底消除 Android 16 边到边模式下底部按钮被系统导航栏裁切的问题；
- * - 顶部精简域名栏，底部固定操作条与网页之间使用细线清晰分隔。
+ * vivo 会给全屏对话框额外套一层系统栏边距，造成窗口比 Compose 布局矮。
+ * 明确由 Compose 消费系统栏边距，窗口占满同一可用区域。
  */
 @Composable
 internal fun WebPageDialog(title: String, url: String, onUsePage: ((String) -> Unit)? = null,
@@ -818,8 +821,18 @@ internal fun WebPageDialog(title: String, url: String, onUsePage: ((String) -> U
             dismissOnClickOutside = false,
         ),
     ) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val window = (LocalView.current.parent as DialogWindowProvider).window
+            SideEffect {
+                // 允许窗口使用刘海所在区域，避免 vivo 将整屏布局从状态栏下方开始放置。
+                window.attributes = window.attributes.apply {
+                    setFitInsetsTypes(0)
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                }
+            }
+        }
         Surface(Modifier.fillMaxSize(), color = DockColors.Surface) {
-            Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

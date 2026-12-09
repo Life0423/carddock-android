@@ -79,15 +79,18 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 应用内预览实验需要 Android 14+、当前本地构建的 Debug APK 及已授权的 ADB 设备。打开卡坞后，在根目录执行 `bash tools/start-live-preview.sh <设备序列号>`。脚本会核对设备已安装的 APK 与本地构建一致。然后从「我的 → 应用内预览 · 真机实验」选应用，或从页面卡携带已保存的链接进入。恢复依赖当前显示会话。断开后可看到带时间的最后画面，重新连接后可以再开预览。
 
-模板广场与云空间共用同一台服务器、账号和登录会话。开发时可在仓库根目录运行下列命令，第二个命令中的序列号按实际模拟器替换。
+模板广场和云空间使用同一预设 HTTPS 服务及登录会话。「我的 → 账号与服务器」填写用户名和密码即可登录。开发构建可通过 `-PcarddockCloudEndpoint=https://...` 更换部署地址。联调本机服务时使用 `-PcarddockDebugCloudEndpoint=http://127.0.0.1:8831` 构建 Debug 包，启动 `tools/square/server.py` 并运行 `adb reverse tcp:8831 tcp:8831`。
 
-```sh
-python3 tools/square/server.py --db /tmp/carddock-square.sqlite --port 8831
-# 在另一终端执行
-adb -s emulator-5554 reverse tcp:8831 tcp:8831
-```
+### 个人路线手机版
 
-在「我的 → 账号与服务器」填写 `http://127.0.0.1:8831` 并注册测试账号。「模板 → 模板广场」可发布和下载，「空间 → 切换空间 → 云空间」可创建私有空间并授予另一账号只读或编辑权限。模拟器 Debug 包允许本机环回 HTTP；外部服务需要 HTTPS。公共目录由所配置的服务器提供。
+手机版需要 Android 11 及以上、JDK 17 和 Android SDK Platform 36。Windows 在仓库根目录构建独立验收包，其他平台使用同路径下的 `gradlew`。
+
+~~~powershell
+.\experiments\mika-android\gradlew.bat -p . "-PcarddockPhone=true" "-PcarddockPhoneSuffix=.next20261209" :app:assemblePhone
+adb install -r app/build/outputs/apk/phone/app-phone.apk
+~~~
+
+在「我的」保存支持工具调用的模型，再按「手机助手」提示完成本机连接。从「模板 → 新建试查」输入需求，确认查询范围，独立复验后保存到「个人路线」。从「空间 → 建卡 → 个人路线」选已验证模板，确认参数后创建并运行。回到卡片详情可查看本次成功结果和路线回执。该验收包的独立包名可与设备已有版本并存。
 
 菜鸟读取及美团订单核验的复现步骤见[主线接入说明存档](https://github.com/Life0423/carddock-android/blob/54308807998f6d171d44c861b397fc87d4522ab1/README.md#菜鸟真机读取)。
 

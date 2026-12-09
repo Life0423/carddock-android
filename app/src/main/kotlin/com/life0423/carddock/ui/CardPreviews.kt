@@ -258,7 +258,7 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
             )
         }
     }
-    if (rule != null) {
+    if (rule != null || card.phoneRoute) {
         FunctionCard(
             card = card,
             onRefresh = { actions.refreshCard(card.id) },
@@ -266,6 +266,10 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
             onResume = { actions.resumeCard(card.id) },
             onDelete = { actions.deleteCard(card.id) },
         )
+        if (card.phoneRoute && PhoneTools.available) {
+            val context = LocalContext.current
+            TextButton({ PhoneTools.receipt(context, card.id) }) { Text("查看路线回执") }
+        }
     }
 
     DockCardFrame(shape = RoundedCornerShape(18.dp)) {

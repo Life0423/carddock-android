@@ -148,6 +148,11 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
                         )
                         HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp, color = DockColors.Outline)
                         ModelSettingsScreen()
+                        if (PhoneTools.available) {
+                            HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                            ProfileSettingRow(DockIcons.Layers, "手机助手", null, "phone_helper",
+                                { PhoneTools.settings(context) })
+                        }
                         if (context.hasLivePreviewExperiment()) {
                             HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp, color = DockColors.Outline)
                             ProfileSettingRow(

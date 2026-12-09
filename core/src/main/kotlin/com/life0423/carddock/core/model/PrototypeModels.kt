@@ -77,6 +77,9 @@ data class CardRecord(
     val attachments: List<CardAttachment> = emptyList(),
     val category: String? = null,
     val cloud: CloudCardKey? = null,
+    /** 卡片 ID 同时引用手机助手的独立路线实例。 */
+    val phoneRoute: Boolean = false,
+    val phoneDefaultTitle: String? = null,
 )
 
 @Serializable

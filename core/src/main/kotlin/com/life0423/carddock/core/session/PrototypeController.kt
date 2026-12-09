@@ -7,6 +7,10 @@ import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.port.CardStore
+import com.life0423.carddock.core.port.PhoneCardAction
+import com.life0423.carddock.core.port.PhoneCardSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.catch
 import com.life0423.carddock.core.port.RuleCompiler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +40,7 @@ class PrototypeController(
     now: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     releaseCover: suspend (String) -> Unit = {},
+    private val phoneCards: PhoneCardSource? = null,
 ) {
     private val notice = MutableStateFlow<String?>(null)
     private val scenario = MutableStateFlow(DemoScenario.NORMAL)
@@ -91,7 +96,7 @@ class PrototypeController(
             creator.trial()
         },
         saveDraft = creator::save,
-        refreshCard = { if (!resetting) runs.start(it) },
+        refreshCard = { if (!resetting && !dispatchPhone(it, PhoneCardAction.REFRESH)) runs.start(it) },
         runWorkflowStep = step@{ id ->
             if (resetting) return@step false
             val previous = cards.find(id)?.run?.id
@@ -99,7 +104,7 @@ class PrototypeController(
             try { work.join() } finally { if (work.isActive) work.cancel() }
             cards.find(id)?.run?.let { it.id != previous && it.phase == RunPhase.SUCCEEDED } == true
         },
-        cancelCard = runs::cancel,
+        cancelCard = { if (!dispatchPhone(it, PhoneCardAction.CANCEL)) runs.cancel(it) },
         resumeCard = {
             if (!resetting) {
                 // 继续会把场景拨回正常再读。否则若仍停在接管、读取失败或错目标，这次刷新不会核验通过。
@@ -107,11 +112,13 @@ class PrototypeController(
                 runs.start(it)
             }
         },
-        deleteCard = { id -> scope.launch {
-            // 先取消并等到协程结束再移除。不等的话，这次读取仍占着与试运行共用的通道。
-            runs.cancelAndJoin(id)
-            if (cards.update { it.filterNot { card -> card.id == id } }) notify("卡片已移除")
-        } },
+        deleteCard = { id ->
+            if (!dispatchPhone(id, PhoneCardAction.DELETE)) scope.launch {
+                // 先等待普通任务停止，再移除卡片。
+                runs.cancelAndJoin(id)
+                if (cards.update { it.filterNot { card -> card.id == id } }) notify("卡片已移除")
+            }
+        },
         changeScenario = ::changeScenario,
         resetDemo = ::reset,
         dismissNotice = { notice.value = null },
@@ -248,6 +255,42 @@ class PrototypeController(
         if (initialized) return
         initialized = true
         cards.initialize(emptyList())
+        val source = phoneCards ?: return
+        scope.launch {
+            source.cards.catch { notify("暂时无法读取手机路线，已保留上次结果。") }.collect { receipts ->
+                val byId = receipts.associateBy { it.id }
+                cards.update { current ->
+                    val existing = current.mapTo(mutableSetOf()) { it.id }
+                    current.mapNotNull { card ->
+                        if (!card.phoneRoute) card else byId[card.id]?.let { receipt ->
+                            card.copy(
+                                title = if (card.title == card.phoneDefaultTitle) receipt.title else card.title,
+                                phoneDefaultTitle = receipt.phoneDefaultTitle,
+                                snapshot = receipt.snapshot,
+                                run = receipt.run,
+                            )
+                        }
+                    } + receipts.filterNot { it.id in existing }
+                }
+            }
+        }
+    }
+
+    /** 停止和移除由手机助手确认，空间随回执更新。 */
+    private fun dispatchPhone(id: String, action: PhoneCardAction): Boolean {
+        val card = cards.find(id)?.takeIf { it.phoneRoute } ?: return false
+        val source = phoneCards
+        if (source == null) notify("请在手机版打开这张路线卡。")
+        else scope.launch {
+            try {
+                source.perform(id, action, card.run?.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                notify(error.localizedMessage ?: "手机助手暂时不可用。")
+            }
+        }
+        return true
     }
 
     /** 用户主动重置演示时，放入两张待运行的示例卡。 */
@@ -272,7 +315,7 @@ class PrototypeController(
             try {
                 // 替换前停掉并等全部运行结束。否则还在通道里的读取会继续占锁，重置后的试运行要排在它后面。
                 runs.cancelAll()
-                if (cards.replace(initialCards())) {
+                if (cards.replace(initialCards() + cards.state.value.cards.filter { it.phoneRoute })) {
                     changeScenario(DemoScenario.NORMAL)
                     notify("已重置演示，可以重新开始")
                 }

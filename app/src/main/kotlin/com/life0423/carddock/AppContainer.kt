@@ -82,6 +82,7 @@ class AppContainer(context: Context) {
         scope = applicationScope,
         setDeviceScenario = device::setScenario,
         releaseCover = ::releaseCover,
+        phoneCards = phoneCardSource(appContext),
     )
 
     // 不阻塞构造。读成功才发布磁盘或种子；读失败则结束 loading，集合为空且不可写。
