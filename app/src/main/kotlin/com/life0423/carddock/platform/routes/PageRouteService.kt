@@ -41,6 +41,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+@kotlinx.serialization.Serializable
+internal data class PageComparison(val packageName: String, val objectLabel: String, val readings: List<ComparisonFieldReading>)
+
 /** 仅用户选定的导航会话可读取可见项目。系统事件不记录用户的点击、输入或浏览历史。 */
 class PageRouteService : AccessibilityService() {
     private val manager get() = getSystemService(WindowManager::class.java)
@@ -65,7 +68,7 @@ class PageRouteService : AccessibilityService() {
     private var subject: String? = null
     private var latestChapter = false
     private var compareFields: List<String> = emptyList()
-    internal var comparisonResult: List<ComparisonFieldReading>? = null
+    internal var comparisonResult: PageComparison? = null
         private set
     private var sampleInRow = false
     private var recordingTaskRoute = false
@@ -436,7 +439,7 @@ class PageRouteService : AccessibilityService() {
         fun field(index: Int) {
             if (index == compareFields.size) {
                 show("「$label」已选 ${selected.size} 项，缺少的字段会标为未读取。", buildList {
-                    add((if (selected.isEmpty()) "确认本页无读数" else "带回结果") to { comparisonResult = selected.toList(); returnToCardDock() })
+                    add((if (selected.isEmpty()) "确认本页无读数" else "带回结果") to { comparisonResult = PageComparison(source, label, selected.toList()); returnToCardDock() })
                     add("重新选择" to { selected.clear(); field(0) })
                     add("取消" to ::returnToCardDock)
                 })

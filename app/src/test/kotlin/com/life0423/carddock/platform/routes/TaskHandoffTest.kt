@@ -135,7 +135,7 @@ class TaskHandoffTest {
             click("本页没有")
             assertNull(service.comparisonResult)
             click("带回结果")
-            val data = requireNotNull(service.comparisonResult)
+            val data = requireNotNull(service.comparisonResult).readings
             assertEquals(listOf("版本", "最新章"), data.map { it.field })
             assertEquals(listOf("电子版", "第29章"), data.map { it.value })
             assertTrue(data.all { it.objectLabel == "甲书" && it.packageName == source && it.observedAt == data.first().observedAt })
@@ -150,7 +150,7 @@ class TaskHandoffTest {
             repeat(3) { click("本页没有") }
             assertNull(service.comparisonResult)
             click("确认本页无读数")
-            assertEquals(0, requireNotNull(service.comparisonResult).size)
+            assertEquals(PageComparison(source, "乙书", emptyList()), service.comparisonResult)
         } finally {
             controller.destroy()
         }

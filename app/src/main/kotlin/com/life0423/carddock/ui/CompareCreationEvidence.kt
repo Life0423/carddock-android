@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.ai.ComparePlan
 import com.life0423.carddock.ai.CompareMember
+import com.life0423.carddock.platform.routes.PageComparison
 import com.life0423.carddock.platform.routes.PageRouteActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -64,10 +65,12 @@ internal fun CompareMemberEvidence(plan: ComparePlan, member: CompareMember, rea
     val manual = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val json = result.data?.getStringExtra(PageRouteActivity.COMPARE_RESULT)
-            val data = try { json?.let { Json.decodeFromString<List<CompareReading>>(it) } }
+            val data = try { json?.let { Json.decodeFromString<PageComparison>(it) } }
                 catch (_: SerializationException) { null }
             if (data == null) notice = "无法解析本次回执，没有更新读数。"
-            else accept(data, app?.first)
+            else if (data.packageName != app?.first || bound != null && data.objectLabel != bound.objectLabel)
+                notice = "来源或对象与这张卡不一致，没有更新读数。"
+            else accept(data.readings, data.packageName)
         } else notice = "本次带路未完成，没有更新读数。"
     }
     val progress = trialId?.let { ComparePhoneTrial.progress(it) }
