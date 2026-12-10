@@ -13,6 +13,6 @@ internal object ComparePhoneTrial {
     fun receipt(context: Context, id: String) {}
 
     suspend fun stop(context: Context, id: String) {}
-    suspend fun finish(context: Context, id: String, plan: ComparePlan, member: CompareMember): List<CompareReading> = emptyList()
+    suspend fun finish(context: Context, id: String, plan: ComparePlan, member: CompareMember): List<CompareReading>? = null
     suspend fun discard(context: Context, id: String) {}
 }

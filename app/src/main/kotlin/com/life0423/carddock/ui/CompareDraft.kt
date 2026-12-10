@@ -54,15 +54,17 @@ internal data class CompareDraft(
     fun replace(index: Int, entry: CompareEntry) =
         copy(entries = entries.mapIndexed { i, old -> if (i == index) entry else old })
 
-    /** 接收一张卡的一次真实读数。不同包或不同对象必须重新取整张，避免把两条记录拼成一条。 */
+    /** 一次完成的试读替换整张卡的字段；本轮没读到的项不能从旧结果补齐。 */
     fun accept(index: Int, batch: List<CompareReading>): CompareDraft {
         val old = entries[index]
         val fields = requireNotNull(plan).fields.map { it.name }
-        require(batch.isNotEmpty() && batch.all { it.field in fields && it.value.isNotBlank() }) { "本次没有读到约定字段。" }
-        val all = old.readings + batch
-        require(all.distinctBy { it.packageName to it.objectLabel }.size == 1) { "来源或对象已改变，请先重新取这张卡。" }
-        val latest = all.associateBy { it.field }
-        return replace(index, old.copy(readings = fields.mapNotNull(latest::get), confirmed = false))
+        require(batch.all { it.field in fields && it.value.isNotBlank() }) { "本次含有未约定的字段或空值。" }
+        val source = old.readings.firstOrNull() ?: batch.firstOrNull()
+        require(source == null || batch.all { it.packageName == source.packageName && it.objectLabel == source.objectLabel }) {
+            "来源或对象已改变，请先重新取这张卡。"
+        }
+        val current = batch.associateBy { it.field }
+        return replace(index, old.copy(readings = fields.mapNotNull(current::get), confirmed = false))
     }
 
     fun confirm(index: Int): CompareDraft {

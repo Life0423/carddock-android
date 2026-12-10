@@ -16,15 +16,23 @@ class CompareTrialReadingsTest {
         val events = listOf(observed(1, "乙套餐 原价：1元"), observed(2, "甲套餐 原价：2元", "other.app"),
             observed(3, "甲套餐 原价：3元", window = "other.app"), observed(4, "甲套餐 配送费：免", tool = "finish"),
             observed(5, "甲套餐 规格：标准份"), observed(6, "甲套餐 原价：22元"))
-        val actual = compareTrialReadings(plan, member, "qa.food", "外卖", events)
+        val actual = requireNotNull(compareTrialReadings(plan, member, "qa.food", "外卖", events))
         assertEquals(listOf("标准份", "22元"), actual.map { it.value })
         assertEquals(listOf(5L, 6L), actual.map { it.observedAt })
         assertTrue(actual.all { it.objectLabel == "甲套餐" && it.packageName == "qa.food" })
-        assertEquals(listOf("1元"), compareTrialReadings(plan, member.copy(subject = "乙套餐"), "qa.food", "外卖", events).map { it.value })
+        assertEquals(listOf("1元"), compareTrialReadings(plan, member.copy(subject = "乙套餐"), "qa.food", "外卖", events)!!.map { it.value })
     }
 
     @Test fun conflictingRawPricesInOneRunDoNotProduceAClaim() {
         val events = listOf(observed(1, "甲套餐 原价：2元"), observed(2, "甲套餐 原价：3元"))
-        assertTrue(compareTrialReadings(plan, member, "qa.food", "外卖", events).isEmpty())
+        assertTrue(compareTrialReadings(plan, member, "qa.food", "外卖", events)!!.isEmpty())
+    }
+    @Test fun completeObservationOfSubjectWithNoFieldsIsDifferentFromAnUnavailableReceipt() {
+        fun batch(vararg events: RunEvent) = compareTrialReadings(plan, member, "qa.food", "外卖", events.toList())
+        assertEquals(emptyList<CompareReading>(), batch(observed(1, "甲套餐")))
+        assertNull(batch())
+        assertNull(batch(observed(1, "乙套餐")))
+        assertNull(batch(observed(1, "甲套餐", pkg = "other.app")))
+        assertNull(batch(observed(1, "甲套餐").copy(resultJson = "{")))
     }
 }

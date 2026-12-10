@@ -145,6 +145,12 @@ class TaskHandoffTest {
             assertFalse(labels().any { "第29章" in it || "电子版" in it })
             click("取消")
             assertNull(service.comparisonResult)
+            begin("乙书")
+            click("到了，从这里继续")
+            repeat(3) { click("本页没有") }
+            assertNull(service.comparisonResult)
+            click("确认本页无读数")
+            assertEquals(0, requireNotNull(service.comparisonResult).size)
         } finally {
             controller.destroy()
         }

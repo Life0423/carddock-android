@@ -47,7 +47,11 @@ internal fun CompareMemberEvidence(plan: ComparePlan, member: CompareMember, rea
     var notice by rememberSaveable(member) { mutableStateOf<String?>(null) }
     val effectiveMember = bound?.let { member.copy(subject = it.objectLabel) } ?: member
     fun accept(observed: List<CompareReading>, expectedPkg: String?) {
-        if (observed.isEmpty()) return
+        if (observed.isEmpty()) {
+            onRead(emptyList())
+            notice = "本轮没有可核实的字段，已将这张卡的各项标为未读取。"
+            return
+        }
         val first = observed.first()
         if (first.packageName != expectedPkg || bound?.let { first.objectLabel != it.objectLabel || first.packageName != it.packageName } == true ||
             observed.any { it.packageName != first.packageName || it.objectLabel != first.objectLabel || plan.fields.none { f -> f.name == it.field } }) {
@@ -62,20 +66,21 @@ internal fun CompareMemberEvidence(plan: ComparePlan, member: CompareMember, rea
             val json = result.data?.getStringExtra(PageRouteActivity.COMPARE_RESULT)
             val data = try { json?.let { Json.decodeFromString<List<CompareReading>>(it) } }
                 catch (_: SerializationException) { null }
-            if (data.isNullOrEmpty()) notice = "未收到完整的页面读数。"
+            if (data == null) notice = "无法解析本次回执，没有更新读数。"
             else accept(data, app?.first)
-        }
+        } else notice = "本次带路未完成，没有更新读数。"
     }
     val progress = trialId?.let { ComparePhoneTrial.progress(it) }
     LaunchedEffect(trialId, progress?.running) {
         if (trialId != null && progress?.running == false) {
             try {
                 val data = ComparePhoneTrial.finish(context, trialId, plan, effectiveMember)
-                if (data.isEmpty()) notice = progress.detail.ifBlank { "未核实当前对象的字段，请重试或亲自带路。" }
-                else accept(data, bound?.packageName ?: pkg ?: data.first().packageName)
+                if (data == null) notice = progress.detail.takeIf { it.isNotBlank() }?.let { "$it 本次没有更新读数。" }
+                    ?: "本次没有取得完整的来源回执，没有更新读数。"
+                else accept(data, bound?.packageName ?: pkg ?: data.firstOrNull()?.packageName)
                 ComparePhoneTrial.discard(context, trialId)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { notice = e.localizedMessage ?: "无法读取本轮试查回执。" }
+            catch (e: Exception) { notice = "无法读取本轮试查回执，没有更新读数。" }
             onTrial(null)
         }
     }

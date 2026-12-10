@@ -436,7 +436,7 @@ class PageRouteService : AccessibilityService() {
         fun field(index: Int) {
             if (index == compareFields.size) {
                 show("「$label」已选 ${selected.size} 项，缺少的字段会标为未读取。", buildList {
-                    if (selected.isNotEmpty()) add("带回结果" to { comparisonResult = selected.toList(); returnToCardDock() })
+                    add((if (selected.isEmpty()) "确认本页无读数" else "带回结果") to { comparisonResult = selected.toList(); returnToCardDock() })
                     add("重新选择" to { selected.clear(); field(0) })
                     add("取消" to ::returnToCardDock)
                 })

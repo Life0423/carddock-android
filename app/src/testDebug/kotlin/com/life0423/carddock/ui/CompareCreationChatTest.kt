@@ -62,6 +62,21 @@ class CompareCreationChatTest {
         assertEquals(listOf("到手价缺少读数", "条件不齐，仅并排展示。"), compareNotes(definition, noPrice.entries.map { it.card() }))
     }
 
+    @Test fun laterObservationReplacesTheEntireBatchIncludingMissingPrices() {
+        val old = session().accept(0, read("a", "20元")).confirm(0).accept(1, read("b", "17元"))
+        val largePortion = read("b", "17元", "大份").first().copy(observedAt = 30)
+        val next = old.accept(1, listOf(largePortion))
+        assertEquals(listOf(largePortion), next.entries[1].readings)
+        assertEquals(old.entries[0], next.entries[0])
+        val notes = compareNotes(definition, next.entries.map { it.card() })
+        assertTrue("到手价缺少读数" in notes)
+        assertFalse(notes.any { it.contains("相差") })
+        val empty = next.accept(1, emptyList())
+        assertTrue(empty.entries[1].readings.isEmpty())
+        assertFalse(empty.entries[1].confirmed)
+        assertTrue(runCatching { empty.confirm(1) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
     @Test fun emptyEntryDoesNotPersistAndHistoryCanResumeExistingDraft() {
         val store = CompareDrafts(ui.activity)
         store.save(session().accept(0, read("a", "22元")).confirm(0))
