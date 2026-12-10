@@ -98,6 +98,7 @@ internal fun TemplatesScreen(
               catch (_: SecurityException) { "无法写入所选位置，请重新选择" }
         }
     }
+    val personalRoutes = !files && filter == "个人路线" && PhoneTools.available
     Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(start = if (files) 8.dp else 18.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
@@ -109,12 +110,28 @@ internal fun TemplatesScreen(
             }
             Text(
                 text = if (files) "规则文件" else "模板",
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).then(if (personalRoutes) Modifier.alignByBaseline() else Modifier),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = DockColors.Text,
             )
-            if (!files) {
+            if (personalRoutes) {
+                val actions = buildList<Pair<String, () -> Unit>> {
+                    add("新建试查" to { PhoneTools.trial(context) })
+                    add("规则文件" to { files = true })
+                    if (square != null) add("模板广场" to { showSquare = true })
+                }
+                for ((label, open) in actions) {
+                    TextButton(open, Modifier.alignByBaseline().then(when (label) {
+                        "新建试查" -> Modifier.testTag("new_route_trial")
+                        "模板广场" -> Modifier.testTag("open_market")
+                        else -> Modifier
+                    }), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                        Text(label, color = DockColors.Text, style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            } else if (!files) {
                 if (PhoneTools.available) TextButton({
                     filter = "个人路线"
                     PhoneTools.trial(context)
@@ -171,7 +188,7 @@ internal fun TemplatesScreen(
                 }
             }
         }
-        if (!files && filter == "个人路线" && PhoneTools.available) {
+        if (personalRoutes) {
             BackHandler { filter = "全部" }
             PhoneTools.Library()
             return@Column

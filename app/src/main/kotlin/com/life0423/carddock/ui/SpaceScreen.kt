@@ -323,6 +323,15 @@ internal fun SpaceScreen(
                 val regular = singles.filterNot { it.id in explicitWide }
                 if (regular.size % 2 == 1) explicitWide + regular.last().id else explicitWide
             }
+            val routeNumbers = remember(state.cards) {
+                val counts = mutableMapOf<String, Int>()
+                state.cards.filter { it.phoneRoute && it.title == it.phoneDefaultTitle }.associate { card ->
+                    val title = card.reviewedPhoneTitle
+                    val number = counts.getOrDefault(title, 0) + 1
+                    counts[title] = number
+                    card.id to number
+                }
+            }
             val orderedSingles = remember(singles, wideSingleIds) {
                 val pairs = singles.filterNot { it.id in wideSingleIds }
                 val wides = singles.filter { it.id in wideSingleIds }
@@ -410,6 +419,7 @@ internal fun SpaceScreen(
                             SpaceCard(
                                 card = card,
                                 wide = isWide,
+                                routeNumber = routeNumbers[card.id] ?: 1,
                                 expandedHeight = if (expandedId == card.id) expandedHeight else null,
                                 singleColumn = isWide,
                                 gridCanScroll = gridCanScroll,
@@ -730,6 +740,7 @@ private fun SpaceCard(
     viewportCrop: ViewportCrop?,
     onExpand: () -> Unit,
     onOpen: () -> Unit,
+    routeNumber: Int = 1,
 ) {
     val expanded = expandedHeight != null
     val cardShape = RoundedCornerShape(18.dp)
@@ -766,6 +777,15 @@ private fun SpaceCard(
         !showHeroDataStage && !hasSourcePhoto && card.page == null && field != null
     val interaction = remember { MutableInteractionSource() }
     val cardClickable = !(widget != null || live || hasRouteShortcut || hasNativeEntrance)
+    val reviewedRouteTile = PhoneTools.available && !wide && !expanded && card.reviewedPhoneResult && !hasSourcePhoto
+    val reviewedWebTile = PhoneTools.available && !wide && !expanded && live && url != null && viewportCrop == null
+    val reviewedTile = reviewedRouteTile || reviewedWebTile
+    var pageTitle by remember(card.id, url) { mutableStateOf<String?>(null) }
+    var pageHost by remember(card.id, url) { mutableStateOf<String?>(null) }
+    val phoneTarget = if (reviewedRouteTile) fields.firstOrNull { it.key == "target" }?.value.orEmpty() else ""
+    val phoneReading = if (reviewedRouteTile) remember(card.snapshot) {
+        reviewedReading(fields.first { it.key == "result" }.value, phoneTarget, card.snapshot?.sourceLabel)
+    } else null
 
     DockCardFrame(
         modifier = Modifier
@@ -789,6 +809,7 @@ private fun SpaceCard(
                 pageHeight != null -> Modifier.weight(1f)
                 viewportHeight != null && widget != null -> Modifier.heightIn(max = viewportHeight).aspectRatio(widget.contentAspect)
                 fullBleedHero -> Modifier.fillMaxWidth().height(156.dp)
+                reviewedTile -> Modifier.fillMaxWidth().heightIn(min = 110.dp).aspectRatio(1.53f)
                 wide -> Modifier.aspectRatio(if (viewportCrop != null) 2.0f else 1.92f)
                 else -> Modifier.aspectRatio(1.08f)
             }
@@ -982,9 +1003,21 @@ private fun SpaceCard(
                                     modifier = webMod,
                                     scrollPage = !gridCanScroll,
                                     history = webHistory.getOrPut(card.id to url) { Bundle() },
+                                    onPageTitle = if (reviewedWebTile) ({ title, currentUrl ->
+                                        pageTitle = title
+                                        pageHost = currentUrl?.let { android.net.Uri.parse(it).host }
+                                    }) else null,
                                 )
                             }
-                            Box(
+                            if (reviewedWebTile) Column(
+                                Modifier.align(Alignment.BottomStart).fillMaxWidth().background(DockColors.SurfaceSubtle)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Text(pageTitle?.takeIf(String::isNotBlank) ?: pageHost ?: card.resultSource(),
+                                    style = MaterialTheme.typography.labelLarge, color = DockColors.Text,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("网页预览", style = MaterialTheme.typography.labelSmall, color = DockColors.Muted)
+                            } else Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
@@ -1176,6 +1209,19 @@ private fun SpaceCard(
                             }
                         }
                     }
+                    phoneReading != null -> {
+                        Column(Modifier.fillMaxSize().background(DockColors.AccentSoft).padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+                            Text("本次结果", style = MaterialTheme.typography.labelMedium, color = DockColors.Accent)
+                            if (phoneReading.labels.isNotEmpty()) {
+                                Text("${phoneReading.labels.size} 个标签", style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold, color = DockColors.Text)
+                            }
+                            Text(phoneReading.labels.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: phoneReading.excerpt,
+                                style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
+                                maxLines = if (phoneReading.labels.isEmpty()) 3 else 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     showEditorialDataStage -> {
                         val editorialField = requireNotNull(field)
                         val accent = card.kind.accent()
@@ -1237,8 +1283,19 @@ private fun SpaceCard(
 
             if (!fullBleedHero) {
                 val splitDate = LocalDensity.current.fontScale >= 1.3f && !expanded && !singleColumn
-                val labels = card.spaceCaption(fallback != null, widget != null, singleColumn, expanded, splitDate)
-                val caption = if (expanded || wide) Modifier else Modifier.heightIn(min = captionHeight)
+                val labels = when {
+                    reviewedRouteTile -> SpaceCaption(reviewedSourceName(card.snapshot?.sourceLabel),
+                        null, card.snapshot?.let { formatShortTimestamp(it.fetchedAt) }, null)
+                    reviewedWebTile -> SpaceCaption(pageHost ?: card.resultSource(), null, null, null)
+                    else -> card.spaceCaption(fallback != null, widget != null, singleColumn, expanded, splitDate)
+                }
+                val caption = when {
+                    expanded || wide -> Modifier
+                    reviewedTile -> Modifier.heightIn(min = 72.dp)
+                    else -> Modifier.heightIn(min = captionHeight)
+                }
+                val visibleTitle = if (!reviewedRouteTile) card.title
+                    else card.reviewedPhoneTitle + if (routeNumber > 1) " · $routeNumber" else ""
                 Column(
                     caption.then(
                         if (widget != null && !live || hasRouteShortcut || hasNativeEntrance) {
@@ -1259,7 +1316,7 @@ private fun SpaceCard(
                     ) {
                         if (live) LiveBreathDot()
                         Text(
-                            text = card.title,
+                            text = visibleTitle,
                             modifier = Modifier.weight(1f).padding(top = 9.dp, bottom = 3.dp),
                             fontSize = 14.5.sp,
                             lineHeight = 20.sp,

@@ -5,6 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import com.life0423.carddock.ui.theme.DockCardFrame
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,8 +17,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import com.wangzan101.mika.core.agent.LearnGate
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -171,10 +173,11 @@ internal fun DockRoute.catalogSummary(): String {
         }
     }
     val title = row.demand()
-    TemplateListCard(title, remember(row) { row.catalogSummary() }, { context.openRoutes(id = row.id) }) {
-        RouteStatus(row, compact = true)
+    val open = { context.openRoutes(id = row.id) }
+    val isDraft = row.phase == Phase.Draft && !row.saved
+    val more: @Composable () -> Unit = {
         Box {
-            IconButton({ menu = true }, modifier = Modifier.size(48.dp)) {
+            IconButton({ menu = true }, modifier = Modifier.size(if (isDraft) 40.dp else 48.dp)) {
                 Icon(androidx.compose.material.icons.Icons.Rounded.MoreVert, "${title}的更多操作")
             }
             DropdownMenu(menu, { menu = false }) {
@@ -195,13 +198,36 @@ internal fun DockRoute.catalogSummary(): String {
             }
         }
     }
+    if (isDraft) {
+        DockCardFrame(modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "打开需求草稿", onClick = open),
+            shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(reviewedRouteTitle(title), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    ReviewedStage("待试查", DockColors.Amber, DockColors.AmberSoft)
+                    more()
+                }
+                Text(title, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 10.dp))
+                HorizontalDivider(color = DockColors.Outline)
+                ReviewedLink("继续试查", open)
+            }
+        }
+    } else {
+        TemplateListCard(title, remember(row) { row.catalogSummary() }, open) {
+            RouteStatus(row, compact = true)
+            more()
+        }
+    }
     if (problem.isNotBlank()) Text(problem, color = DockColors.Error)
 }
 
 /** 单次确认同时说明停止和删除后果；实例、模板和草稿各自独立。 */
 @Composable private fun RouteRemoval(row: DockRoute, dismiss: () -> Unit, confirm: () -> Unit) {
     val type = if (row.isTemplate) "模板" else if (row.isCard) "卡片" else "草稿"
-    AlertDialog(dismiss, title = { Text(if (row.busy) "停止任务并删除$type？" else "删除$type？") },
+    val item = if (row.phase == Phase.Draft && !row.saved) "「${reviewedRouteTitle(row.demand())}」草稿" else type
+    AlertDialog(dismiss, title = { Text(if (row.busy) "停止任务并删除$type？" else "删除$item？") },
         text = { Text(if (row.isTemplate) "删除后，已创建的卡片仍可使用。" else
             (if (row.busy) "当前任务将停止。" else "") + "将移除这份${type}及其已存结果。") },
         confirmButton = { TextButton(confirm) { Text(if (row.busy) "停止并删除" else "删除") } },
@@ -308,6 +334,133 @@ internal fun DockRoute.catalogSummary(): String {
             dismissButton = { TextButton({ adopting = false }) { Text("取消") } })
     }
 
+    val liveContent: @Composable (DockRoute) -> Unit = { row ->
+        val state = task?.state
+        if (row.busy && !row.stopping && (state == null || state == TaskState.Idle ||
+            state is TaskState.Running && state.step == 0)) {
+            val shell by com.wangzan101.mika.cap.phone.PhoneServices.of(context).shellControl.status.collectAsStateWithLifecycle()
+            if (shell == com.wangzan101.mika.core.shell.BuiltinShellStatus.Connecting) Text("正在连接手机助手")
+        }
+        if (row.busy && !row.stopping) when (state) {
+            is TaskState.Running -> Text(state.narration ?: state.note)
+            is TaskState.WaitingInput -> {
+                val question = askId
+                fun respond(value: String) {
+                    if (question == null) return
+                    routeActions.launch {
+                        runCatching { withContext(Dispatchers.IO) { store.answer(row.id, value, row.taskId, question) } }
+                            .onSuccess { reply = "" }.onFailure { issue = it.localizedMessage.orEmpty() }
+                    }
+                }
+                Text(state.prompt)
+                state.options.orEmpty().forEach { option ->
+                    OutlinedButton({ respond(option) }, enabled = question != null) { Text(option) }
+                }
+                OutlinedTextField(reply, { reply = it }, label = { Text("补充给 Mika") })
+                TextButton({ respond(reply) }, enabled = question != null && reply.trim().length in 1..RemoteTaskService.MAX_ANSWER) {
+                    Text("发送回复")
+                }
+            }
+            is TaskState.Held -> Text(state.reason.why)
+            else -> Unit
+        }
+    }
+    if (row == null) {
+        ReviewedNewTrial(goal, { goal = it }, close,
+            { id = store.saveGoal(goal) }, { id = store.trial(goal.trim()) })
+        return
+    }
+    val editDemand = { updatedGoal = row.demand(); editingGoal = true }
+    val showLog: () -> Unit = { context.openTaskDetail(row.taskId, row.detailBackLabel, row.id) }
+    val cancel = {
+        routeActions.launch {
+            runCatching { withContext(Dispatchers.IO) { store.stop(row.id, expectedTaskId = row.taskId) } }
+                .onFailure { issue = it.localizedMessage.orEmpty() }
+        }
+        Unit
+    }
+    val save = {
+        saving = true
+        routeActions.launch {
+            try {
+                withContext(Dispatchers.IO) { store.save(row.id) }
+                close()
+            } catch (e: IllegalStateException) {
+                issue = e.localizedMessage.orEmpty()
+            } finally {
+                saving = false
+            }
+        }
+        Unit
+    }
+    val validate = {
+        runCatching { store.confirmScope(row.id, scopeText) }.onFailure { issue = it.localizedMessage.orEmpty() }
+        Unit
+    }
+    val query: () -> Unit = {
+        if (row.askEachTime && row.slots.isNotEmpty()) asking = true else store.execute(row.id)
+    }
+
+    // 本轮只替换已审核的路线阶段，其他任务、模板详情与专用范围选择仍进入原页面。
+    if (row.sourceChoices.isEmpty() && !row.saved && row.phase == Phase.Draft) {
+        ReviewedDraft(row, close, { store.restartTrial(row.id, row.goal) }, editDemand, { removing = true })
+        return
+    }
+    if (row.sourceChoices.isEmpty() && !row.saved && row.phase in setOf(Phase.Trial, Phase.Checking)) {
+        ReviewedProgress(row, close, showLog, cancel, { removing = true }) {
+            liveContent(row)
+            (issue.ifBlank { row.issue }).takeIf(String::isNotBlank)?.let { Text(it, color = DockColors.Error) }
+        }
+        return
+    }
+    val reviewingScope = row.phase == Phase.Scope && !chooseIdentityScope && !(row.cardIntent?.price == true && row.price != null)
+    if (row.sourceChoices.isEmpty() && !row.saved && (reviewingScope || row.phase == Phase.Ready && row.result.isNotBlank())) {
+        ReviewedDecision(row, close, scopeText, { scopeText = it }, validate, saving, save) {
+            var showActions by rememberSaveable(row.id) { mutableStateOf(false) }
+            ReviewedLink(if (showActions) "收起试查操作" else "更多试查操作", { showActions = !showActions })
+            if (showActions) {
+                if (reviewingScope && scopeText.trim() != row.scope) TextButton({
+                    runCatching { store.saveScopeDraft(row.id, scopeText) }.onFailure { issue = it.localizedMessage.orEmpty() }
+                }, enabled = scopeText.isNotBlank() && scopeText.length <= 800) { Text("保存口径草稿") }
+                TextButton({ continuing = !continuing }) { Text("补充需求") }
+                if (continuing) {
+                    OutlinedTextField(direction, { direction = it }, label = { Text("还希望 Mika 做什么？") })
+                    TextButton({
+                        runCatching { store.continueExploration(row.id, direction.trim()); continuing = false }
+                            .onFailure { issue = it.localizedMessage.orEmpty() }
+                    }, enabled = direction.isNotBlank()) { Text("补充并重新试查") }
+                }
+                TextButton(editDemand) { Text("编辑需求草稿") }
+                if (reviewingScope && (row.route != null || task?.state is TaskState.Succeeded)) TextButton({
+                    routeActions.launch {
+                        runCatching { withContext(Dispatchers.IO) { store.recoverCandidate(row.id) } }
+                            .onFailure { issue = it.localizedMessage.orEmpty() }
+                    }
+                }) { Text("从原试查重新提取路线") }
+                if (row.taskId.isNotBlank()) TextButton(showLog) { Text("查看执行过程") }
+                TextButton({ removing = true }) { Text("删除草稿", color = DockColors.Error) }
+            }
+            (issue.ifBlank { row.issue }).takeIf(String::isNotBlank)?.let { Text(it, color = DockColors.Error) }
+        }
+        return
+    }
+    if (row.isCard && row.phase == Phase.Ready && row.resultAt > 0 && row.result.isNotBlank()) {
+        ReviewedReceipt(row, close, editDemand, query) {
+            var showActions by rememberSaveable(row.id) { mutableStateOf(false) }
+            ReviewedLink(if (showActions) "收起路线操作" else "更多路线操作", { showActions = !showActions })
+            if (showActions) {
+                val newer = rows.find { it.id == row.templateId && it.isTemplate }
+                if (newer != null && (newer.version != row.version || newer.route?.id != row.route?.id))
+                    TextButton({ adopting = true }) { Text("采用 v${newer.version} 路线及默认参数") }
+                if (row.taskId.isNotBlank()) TextButton(showLog) { Text("查看执行过程") }
+                if (row.slots.isNotEmpty()) TextButton({ editing = true }) { Text("编辑卡片参数") }
+                TextButton({ removing = true }) { Text("删除卡片", color = DockColors.Error) }
+            }
+            (issue.ifBlank { row.issue }).takeIf(String::isNotBlank)?.let { Text(it, color = DockColors.Error) }
+        }
+        return
+    }
+
     Surface(color = DockColors.Background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 18.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
@@ -317,7 +470,6 @@ internal fun DockRoute.catalogSummary(): String {
             }
             HorizontalDivider(color = DockColors.Outline)
             Text(when {
-                row == null -> "新建试查"
                 row.isTemplate -> "模板详情"
                 row.saved -> "卡片详情"
                 row.phase == Phase.Draft -> "需求草稿"
@@ -326,170 +478,133 @@ internal fun DockRoute.catalogSummary(): String {
             }, modifier = Modifier.padding(top = 16.dp), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (row != null && row.sourceChoices.isNotEmpty()) {
+                if (row.sourceChoices.isNotEmpty()) {
                     Text("从哪个应用打开官方取件页？")
                     row.sourceChoices.forEach { pkg ->
                         val name = context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
                         OutlinedButton({ store.chooseSource(row.id, pkg) }) { Text(name) }
                     }
                 }
-                if (row != null && row.phase == Phase.Scope) row.cardIntent?.let { kind ->
+                if (row.phase == Phase.Scope) row.cardIntent?.let { kind ->
                     Text(kind.summary, style = MaterialTheme.typography.titleSmall)
                     row.price?.let { Text("${it.key.product} · ${it.key.variant} · ${it.key.label} ${it.display}") }
                 }
-                if (row == null) {
-                    Text("你想让 Mika 查什么？", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(goal, { goal = it }, minLines = 4, shape = DockButtonShape,
-                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "查询需求" },
-                        placeholder = { Text("例如，打开时钟，看看首页有哪些标签。") })
-                    TextButton({ id = store.saveGoal(goal) }, enabled = goal.trim().length in 1..RemoteTaskService.MAX_GOAL) { Text("保存需求草稿") }
-                } else {
-                    RouteStatus(row)
-                    Text(row.demand(), style = MaterialTheme.typography.titleMedium)
-                    if (row.saved) Text("v${row.version} · " + (if (row.slots.isEmpty()) "固定路线" else "${row.slots.size} 个查询参数"),
-                        style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
-                    if (row.isTemplate) {
-                        if (row.slots.isNotEmpty()) TextButton({ editing = true }) { Text("编辑默认参数") }
-                        row.previousVersion?.let { previous ->
-                            TextButton({ store.restorePrevious(row.id) }) { Text("恢复 v${previous.version} 定义") }
-                        }
+                RouteStatus(row)
+                Text(row.demand(), style = MaterialTheme.typography.titleMedium)
+                if (row.saved) Text("v${row.version} · " + (if (row.slots.isEmpty()) "固定路线" else "${row.slots.size} 个查询参数"),
+                    style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+                if (row.isTemplate) {
+                    if (row.slots.isNotEmpty()) TextButton({ editing = true }) { Text("编辑默认参数") }
+                    row.previousVersion?.let { previous ->
+                        TextButton({ store.restorePrevious(row.id) }) { Text("恢复 v${previous.version} 定义") }
                     }
-                    if (!row.saved && row.busy && !row.stopping) {
-                        // 步骤只根据持久化阶段点亮，避免把模型的意图当成已完成的操作。
-                        Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("✓   已提交需求", color = DockColors.Mint)
-                            Text(if (row.phase == Phase.Checking) "✓   首次试查已取得答复" else "●   Mika 正在试做并读取结果",
-                                color = if (row.phase == Phase.Checking) DockColors.Mint else DockColors.Mint)
-                            Text(if (row.phase == Phase.Checking) "●   从应用入口重新验证" else "○   等待验证路线",
-                                color = if (row.phase == Phase.Checking) DockColors.Mint else DockColors.Muted)
-                        }
-                    }
-                    if (row.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (row.issue.isNotBlank()) Text(row.issue, color = DockColors.Error)
-                    val state = task?.state
-                    if (row.busy && !row.stopping && (state == null || state == TaskState.Idle ||
-                        state is TaskState.Running && state.step == 0)) {
-                        val shell by com.wangzan101.mika.cap.phone.PhoneServices.of(context).shellControl.status.collectAsStateWithLifecycle()
-                        if (shell == com.wangzan101.mika.core.shell.BuiltinShellStatus.Connecting) Text("正在连接手机助手")
-                    }
-                    if (row.busy && !row.stopping) when (state) {
-                        is TaskState.Running -> Text(state.narration ?: state.note)
-                        is TaskState.WaitingInput -> {
-                            val question = askId
-                            fun respond(value: String) {
-                                if (question == null) return
-                                routeActions.launch {
-                                    runCatching { withContext(Dispatchers.IO) { store.answer(row.id, value, row.taskId, question) } }
-                                        .onSuccess { reply = "" }.onFailure { issue = it.localizedMessage.orEmpty() }
-                                }
-                            }
-                            Text(state.prompt)
-                            state.options.orEmpty().forEach { option ->
-                                OutlinedButton({ respond(option) }, enabled = question != null) { Text(option) }
-                            }
-                            OutlinedTextField(reply, { reply = it }, label = { Text("补充给 Mika") })
-                            TextButton({ respond(reply) }, enabled = question != null && reply.trim().length in 1..RemoteTaskService.MAX_ANSWER) {
-                                Text("发送回复")
-                            }
-                        }
-                        is TaskState.Held -> Text(state.reason.why)
-                        else -> Unit
-                    }
-                    if (row.result.isNotBlank()) {
-                        Surface(color = DockColors.Surface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(if (row.isTemplate) "路线复验结果" else if (row.phase == Phase.Ready && row.resultGoal == row.demand()) "本次结果" else "上次成功结果",
-                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                RouteSource(row)
-                                Text("核对时间 · " + resultTime(row), style = MaterialTheme.typography.bodySmall)
-                                HorizontalDivider(color = DockColors.Amber.copy(alpha = .3f))
-                                if (row.resultGoal != row.demand()) Text(row.resultGoal, color = DockColors.Muted)
-                                MarkdownText(row.result, MaterialTheme.typography.bodyLarge)
-                            }
-                        }
-                    }
-                    if (row.lastAnswer.isNotBlank()) {
-                        Text("本次答复 · 未通过复验", style = MaterialTheme.typography.titleSmall)
-                        MarkdownText(row.lastAnswer, MaterialTheme.typography.bodyLarge)
-                    }
-                    if (row.sample.isNotBlank() && !row.saved) {
-                        Text(if (row.sampleVerified) "试查结果 · 已核实" else "试查答复", style = MaterialTheme.typography.titleSmall)
-                        RouteSource(row)
-                        if (row.sampleAt > 0) Text(DateFormat.getDateTimeInstance().format(Date(row.sampleAt)), style = MaterialTheme.typography.bodySmall)
-                        MarkdownText(row.sample, MaterialTheme.typography.bodyLarge)
-                    }
-                    if (row.phase == Phase.Scope) {
-                        RouteSource(row)
-                        if (chooseIdentityScope) {
-                            Text("请选择下次运行需要核实的结果。")
-                            OutlinedButton({ runCatching { store.confirmScope(row.id, LearnGate.IDENTITY_ARRIVAL_SCOPE) }
-                                .onFailure { issue = it.localizedMessage.orEmpty() } }) { Text("只验证打开身份码页") }
-                            OutlinedButton({ runCatching { store.continueExploration(row.id, "请继续核实身份码是否确实展示。") }
-                                .onFailure { issue = it.localizedMessage.orEmpty() } }) { Text("继续查明展示") }
-                        } else if (row.cardIntent?.price == true && row.price != null) {
-                            Text(scopeText)
-                            TextButton({ continuing = true }) { Text("更换商品、规格或价格口径") }
-                        } else {
-                            OutlinedTextField(scopeText, { scopeText = it }, label = { Text("每次运行使用的查询口径") },
-                                modifier = Modifier.fillMaxWidth(), minLines = 2)
-                            if (scopeText.trim() != row.scope) TextButton({
-                                runCatching { store.saveScopeDraft(row.id, scopeText) }.onFailure { issue = it.localizedMessage.orEmpty() }
-                            }, enabled = scopeText.isNotBlank() && scopeText.length <= 800) { Text("保存口径草稿") }
-                        }
-                    } else if (row.scope.isNotBlank()) Text("复查口径 · " + row.scope)
-                    if (!row.saved && !row.busy && row.phase != Phase.Draft) {
-                        TextButton({ continuing = !continuing }) { Text("补充需求") }
-                        if (continuing) {
-                            OutlinedTextField(direction, { direction = it }, label = { Text("还希望 Mika 做什么，或刚才哪里不符合预期？") })
-                            TextButton({ runCatching { store.continueExploration(row.id, direction.trim()); continuing = false }.onFailure { issue = it.localizedMessage.orEmpty() } }, enabled = direction.isNotBlank()) { Text("补充并重新试查") }
-                        }
-                    }
-                    if (!row.busy) TextButton({ updatedGoal = row.demand(); editingGoal = true }) { Text("编辑需求草稿") }
-                    if (!row.saved && row.phase in setOf(Phase.Failed, Phase.Scope) &&
-                        (row.route != null || task?.state is TaskState.Succeeded))
-                        OutlinedButton({ routeActions.launch {
-                            runCatching { withContext(Dispatchers.IO) { store.recoverCandidate(row.id) } }
-                                .onFailure { issue = it.localizedMessage.orEmpty() }
-                        } }) { Text("从原试查重新提取路线") }
-                    val newer = rows.find { it.id == row.templateId && it.isTemplate }
-                    if (row.isCard && !row.busy && newer != null && (newer.version != row.version || newer.route?.id != row.route?.id))
-                        TextButton({ adopting = true }) { Text("采用 v${newer.version} 路线及默认参数") }
-                    if (row.phase == Phase.Ready && !row.saved) {
-                        HorizontalDivider()
-                        Text("以后点这张卡", style = MaterialTheme.typography.titleMedium)
-                        Text("Mika 将重新执行「" + row.demand() + "」，并核对当次结果。")
-                    }
-                    if (row.taskId.isNotEmpty()) TextButton({ context.openTaskDetail(row.taskId, row.detailBackLabel, row.id) }) {
-                        Text("查看执行过程")
-                    }
-                    if (row.saved && !row.isTemplate && !row.busy && row.slots.isNotEmpty()) TextButton({ editing = true }) { Text("编辑卡片参数") }
-                    if (row.phase == Phase.Failed && !row.saved && row.route != null) {
-                        TextButton({ routeActions.launch {
-                            runCatching { withContext(Dispatchers.IO) { store.recheck(row.id) } }
-                                .onFailure { issue = it.localizedMessage.orEmpty() }
-                        } }) { Text("重新验证路线") }
-                        if (store.alternativeFor(row, rows) != null) TextButton({
-                            routeActions.launch {
-                                try { withContext(Dispatchers.IO) { store.recheckWithAlternative(row.id) } }
-                                catch (e: IllegalStateException) { issue = e.localizedMessage.orEmpty() }
-                            }
-                        }) { Text("改用同需求的已存路线复验") }
-                    }
-                    if (row.busy) TextButton({ routeActions.launch {
-                        runCatching { withContext(Dispatchers.IO) { store.stop(row.id, expectedTaskId = row.taskId) } }
-                            .onFailure { issue = it.localizedMessage.orEmpty() }
-                    } }, enabled = !row.stopping) { Text(if (row.stopping) "正在停止" else "取消任务") }
-                    TextButton({ removing = true }) { Text(when {
-                        row.busy -> "停止并删除"
-                        row.isTemplate -> "删除模板"
-                        row.saved -> "删除卡片"
-                        else -> "删除草稿"
-                    }) }
                 }
+                if (!row.saved && row.busy && !row.stopping) {
+                    // 步骤只根据持久化阶段点亮，避免把模型的意图当成已完成的操作。
+                    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("✓   已提交需求", color = DockColors.Mint)
+                        Text(if (row.phase == Phase.Checking) "✓   首次试查已取得答复" else "●   Mika 正在试做并读取结果",
+                            color = if (row.phase == Phase.Checking) DockColors.Mint else DockColors.Mint)
+                        Text(if (row.phase == Phase.Checking) "●   从应用入口重新验证" else "○   等待验证路线",
+                            color = if (row.phase == Phase.Checking) DockColors.Mint else DockColors.Muted)
+                    }
+                }
+                if (row.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (row.issue.isNotBlank()) Text(row.issue, color = DockColors.Error)
+                liveContent(row)
+                if (row.result.isNotBlank()) {
+                    Surface(color = DockColors.Surface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (row.isTemplate) "路线复验结果" else if (row.phase == Phase.Ready && row.resultGoal == row.demand()) "本次结果" else "上次成功结果",
+                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            RouteSource(row)
+                            Text("核对时间 · " + resultTime(row), style = MaterialTheme.typography.bodySmall)
+                            HorizontalDivider(color = DockColors.Amber.copy(alpha = .3f))
+                            if (row.resultGoal != row.demand()) Text(row.resultGoal, color = DockColors.Muted)
+                            MarkdownText(row.result, MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+                if (row.lastAnswer.isNotBlank()) {
+                    Text("本次答复 · 未通过复验", style = MaterialTheme.typography.titleSmall)
+                    MarkdownText(row.lastAnswer, MaterialTheme.typography.bodyLarge)
+                }
+                if (row.sample.isNotBlank() && !row.saved) {
+                    Text(if (row.sampleVerified) "试查结果 · 已核实" else "试查答复", style = MaterialTheme.typography.titleSmall)
+                    RouteSource(row)
+                    if (row.sampleAt > 0) Text(DateFormat.getDateTimeInstance().format(Date(row.sampleAt)), style = MaterialTheme.typography.bodySmall)
+                    MarkdownText(row.sample, MaterialTheme.typography.bodyLarge)
+                }
+                if (row.phase == Phase.Scope) {
+                    RouteSource(row)
+                    if (chooseIdentityScope) {
+                        Text("请选择下次运行需要核实的结果。")
+                        OutlinedButton({ runCatching { store.confirmScope(row.id, LearnGate.IDENTITY_ARRIVAL_SCOPE) }
+                            .onFailure { issue = it.localizedMessage.orEmpty() } }) { Text("只验证打开身份码页") }
+                        OutlinedButton({ runCatching { store.continueExploration(row.id, "请继续核实身份码是否确实展示。") }
+                            .onFailure { issue = it.localizedMessage.orEmpty() } }) { Text("继续查明展示") }
+                    } else if (row.cardIntent?.price == true && row.price != null) {
+                        Text(scopeText)
+                        TextButton({ continuing = true }) { Text("更换商品、规格或价格口径") }
+                    } else {
+                        OutlinedTextField(scopeText, { scopeText = it }, label = { Text("每次运行使用的查询口径") },
+                            modifier = Modifier.fillMaxWidth(), minLines = 2)
+                        if (scopeText.trim() != row.scope) TextButton({
+                            runCatching { store.saveScopeDraft(row.id, scopeText) }.onFailure { issue = it.localizedMessage.orEmpty() }
+                        }, enabled = scopeText.isNotBlank() && scopeText.length <= 800) { Text("保存口径草稿") }
+                    }
+                } else if (row.scope.isNotBlank()) Text("复查口径 · " + row.scope)
+                if (!row.saved && !row.busy && row.phase != Phase.Draft) {
+                    TextButton({ continuing = !continuing }) { Text("补充需求") }
+                    if (continuing) {
+                        OutlinedTextField(direction, { direction = it }, label = { Text("还希望 Mika 做什么，或刚才哪里不符合预期？") })
+                        TextButton({ runCatching { store.continueExploration(row.id, direction.trim()); continuing = false }.onFailure { issue = it.localizedMessage.orEmpty() } }, enabled = direction.isNotBlank()) { Text("补充并重新试查") }
+                    }
+                }
+                if (!row.busy) TextButton({ updatedGoal = row.demand(); editingGoal = true }) { Text("编辑需求草稿") }
+                if (!row.saved && row.phase in setOf(Phase.Failed, Phase.Scope) &&
+                    (row.route != null || task?.state is TaskState.Succeeded))
+                    OutlinedButton({ routeActions.launch {
+                        runCatching { withContext(Dispatchers.IO) { store.recoverCandidate(row.id) } }
+                            .onFailure { issue = it.localizedMessage.orEmpty() }
+                    } }) { Text("从原试查重新提取路线") }
+                val newer = rows.find { it.id == row.templateId && it.isTemplate }
+                if (row.isCard && !row.busy && newer != null && (newer.version != row.version || newer.route?.id != row.route?.id))
+                    TextButton({ adopting = true }) { Text("采用 v${newer.version} 路线及默认参数") }
+                if (row.phase == Phase.Ready && !row.saved) {
+                    HorizontalDivider()
+                    Text("以后点这张卡", style = MaterialTheme.typography.titleMedium)
+                    Text("Mika 将重新执行「" + row.demand() + "」，并核对当次结果。")
+                }
+                if (row.taskId.isNotEmpty()) TextButton({ context.openTaskDetail(row.taskId, row.detailBackLabel, row.id) }) {
+                    Text("查看执行过程")
+                }
+                if (row.saved && !row.isTemplate && !row.busy && row.slots.isNotEmpty()) TextButton({ editing = true }) { Text("编辑卡片参数") }
+                if (row.phase == Phase.Failed && !row.saved && row.route != null) {
+                    TextButton({ routeActions.launch {
+                        runCatching { withContext(Dispatchers.IO) { store.recheck(row.id) } }
+                            .onFailure { issue = it.localizedMessage.orEmpty() }
+                    } }) { Text("重新验证路线") }
+                    if (store.alternativeFor(row, rows) != null) TextButton({
+                        routeActions.launch {
+                            try { withContext(Dispatchers.IO) { store.recheckWithAlternative(row.id) } }
+                            catch (e: IllegalStateException) { issue = e.localizedMessage.orEmpty() }
+                        }
+                    }) { Text("改用同需求的已存路线复验") }
+                }
+                if (row.busy) TextButton({ routeActions.launch {
+                    runCatching { withContext(Dispatchers.IO) { store.stop(row.id, expectedTaskId = row.taskId) } }
+                        .onFailure { issue = it.localizedMessage.orEmpty() }
+                } }, enabled = !row.stopping) { Text(if (row.stopping) "正在停止" else "取消任务") }
+                TextButton({ removing = true }) { Text(when {
+                    row.busy -> "停止并删除"
+                    row.isTemplate -> "删除模板"
+                    row.saved -> "删除卡片"
+                    else -> "删除草稿"
+                }) }
                 if (issue.isNotBlank()) Text(issue, color = DockColors.Error)
             }
             val label = when {
-                row == null -> "让 Mika 试查"
                 row.busy -> if (row.saved) "返回卡片空间" else "返回模板草稿"
                 row.phase == Phase.Draft -> "让 Mika 试查"
                 row.phase == Phase.Scope -> "按此口径验证模板"
@@ -499,27 +614,15 @@ internal fun DockRoute.catalogSummary(): String {
                 row.openPageOnRun -> "运行并打开目标页"
                 else -> "重新查询"
             }
-            if (!chooseIdentityScope && row?.sourceChoices.orEmpty().isEmpty()) Button(onClick = { when {
-                row == null -> id = store.trial(goal.trim())
+            if (!chooseIdentityScope && row.sourceChoices.isEmpty()) Button(onClick = { when {
                 row.busy -> close()
                 row.phase == Phase.Draft -> store.restartTrial(row.id, row.goal)
-                row.phase == Phase.Scope -> runCatching { store.confirmScope(row.id, scopeText) }.onFailure { issue = it.localizedMessage.orEmpty() }
+                row.phase == Phase.Scope -> validate()
                 row.isTemplate -> asking = true
-                !row.saved && row.phase == Phase.Ready -> {
-                    saving = true
-                    routeActions.launch {
-                        try {
-                            withContext(Dispatchers.IO) { store.save(row.id) }
-                            close()
-                        }
-                        catch (e: IllegalStateException) { issue = e.localizedMessage.orEmpty() }
-                        finally { saving = false }
-                    }
-                }
+                !row.saved && row.phase == Phase.Ready -> save()
                 !row.saved && row.phase in setOf(Phase.Failed, Phase.Stopped) -> store.restartTrial(row.id, row.originalGoal ?: row.goal)
-                row.askEachTime && row.slots.isNotEmpty() -> asking = true
-                else -> store.execute(row.id)
-            } }, enabled = !saving && (if (row?.phase == Phase.Scope) scopeText.isNotBlank() && scopeText.length <= 800 else row != null || goal.trim().length in 1..RemoteTaskService.MAX_GOAL), shape = DockButtonShape,
+                else -> query()
+            } }, enabled = !saving && (if (row.phase == Phase.Scope) scopeText.isNotBlank() && scopeText.length <= 800 else true), shape = DockButtonShape,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).heightIn(min = 48.dp)) { Text(label) }
         }
     }

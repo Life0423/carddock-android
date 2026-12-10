@@ -167,21 +167,24 @@ internal fun FunctionCard(
         }
     }
 
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            containerColor = DockColors.Surface,
-            title = { Text("移除这张卡片？") },
-            text = { Text("“${card.title}”将从空间移除，之后可以从模板重新添加。") },
-            confirmButton = {
-                TextButton(
-                    onClick = { confirmDelete = false; onDelete() },
-                    modifier = Modifier.testTag("confirm_remove_${card.id}"),
-                ) { Text("移除", color = DockColors.Error) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("保留") } },
-        )
-    }
+    if (confirmDelete) ConfirmRemoveCard(card, { confirmDelete = false }, onDelete)
+}
+
+@Composable
+internal fun ConfirmRemoveCard(card: CardRecord, close: () -> Unit, delete: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        containerColor = DockColors.Surface,
+        title = { Text("移除这张卡片？") },
+        text = { Text("“${card.title}”将从空间移除，之后可以从模板重新添加。") },
+        confirmButton = {
+            TextButton(
+                onClick = { close(); delete() },
+                modifier = Modifier.testTag("confirm_remove_${card.id}"),
+            ) { Text("移除", color = DockColors.Error) }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("保留") } },
+    )
 }
 
 @Composable

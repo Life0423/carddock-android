@@ -42,6 +42,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -75,6 +76,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.life0423.carddock.ai.comparisonMetrics
 import com.life0423.carddock.core.model.CardRecord
+import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.rule.RuleStep
 import com.life0423.carddock.core.session.PrototypeActions
@@ -105,6 +107,8 @@ internal fun PreviewWindow(
     trailing: @Composable () -> Unit = {},
     closeLabel: String = "返回",
     sharedKey: String? = null,
+    compactHeader: Boolean = false,
+    footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -152,7 +156,7 @@ internal fun PreviewWindow(
                     )
                 },
         ) {
-            Box(
+            if (!compactHeader) Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp, bottom = 2.dp),
@@ -169,19 +173,25 @@ internal fun PreviewWindow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = if (compactHeader) 18.dp else 14.dp, vertical = if (compactHeader) 5.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Surface(
-                    onClick = onBack,
-                    modifier = Modifier.size(36.dp).testTag("preview_back"),
-                    shape = CircleShape,
-                    color = DockColors.Surface,
-                    border = BorderStroke(0.6.dp, DockColors.Outline),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, closeLabel, Modifier.size(18.dp), tint = DockColors.Text)
+                if (compactHeader) {
+                    IconButton(onBack, Modifier.size(44.dp).testTag("preview_back")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, closeLabel, Modifier.size(20.dp), tint = DockColors.Text)
+                    }
+                } else {
+                    Surface(
+                        onClick = onBack,
+                        modifier = Modifier.size(36.dp).testTag("preview_back"),
+                        shape = CircleShape,
+                        color = DockColors.Surface,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, closeLabel, Modifier.size(18.dp), tint = DockColors.Text)
+                        }
                     }
                 }
                 Text(
@@ -202,17 +212,38 @@ internal fun PreviewWindow(
                 .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 28.dp),
+                .then(if (footer == null) Modifier.navigationBarsPadding() else Modifier)
+                .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = if (footer == null) 28.dp else 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             content = content,
         )
+        footer?.let {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp)) {
+                HorizontalDivider(color = DockColors.Outline)
+                Box(Modifier.padding(vertical = 10.dp)) { it() }
+            }
+        }
     }
 }
 
+internal val CardRecord.reviewedPhoneResult: Boolean
+    get() = PhoneTools.available && phoneRoute && latestPhase() == RunPhase.SUCCEEDED && snapshot?.fields?.any { it.key == "result" } == true
+
+internal val CardRecord.reviewedPhoneTitle: String
+    get() {
+        val target = snapshot?.fields?.firstOrNull { it.key == "target" }?.value
+        return if (title == phoneDefaultTitle && target != null && target.take(40) == title) reviewedRouteTitle(target)
+        else title
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
+internal fun CardDetail(
+    card: CardRecord,
+    actions: PrototypeActions,
+    reviewedResult: Boolean = false,
+    showManagement: Boolean = false,
+) {
     var showRule by rememberSaveable(card.id) { mutableStateOf(false) }
     val rule = card.rule
     val page = card.page
@@ -258,7 +289,24 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
             )
         }
     }
-    if (rule != null || card.phoneRoute) {
+    if (reviewedResult) {
+        val snapshot = requireNotNull(card.snapshot)
+        val result = snapshot.fields.first { it.key == "result" }
+        val demand = snapshot.fields.firstOrNull { it.key == "target" }?.value.orEmpty()
+        val context = LocalContext.current
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(card.reviewedPhoneTitle, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            StatusBadge(RunPhase.SUCCEEDED)
+        }
+        if (demand.isNotBlank() && card.phoneDefaultTitle != null && demand.take(40) != card.phoneDefaultTitle) {
+            Text("本次查询对象", style = MaterialTheme.typography.titleSmall, color = DockColors.Muted)
+            Text(demand, style = MaterialTheme.typography.bodyMedium)
+        }
+        ReviewedResult(result.value, demand, snapshot.sourceLabel, snapshot.fetchedAt, numbered = true)
+        ReviewedLink("查看路线回执", { PhoneTools.receipt(context, card.id) })
+        if (!showManagement) return
+    } else if (rule != null || card.phoneRoute) {
         FunctionCard(
             card = card,
             onRefresh = { actions.refreshCard(card.id) },
@@ -377,6 +425,14 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
                 }
             }
         }
+    }
+
+    if (reviewedResult) {
+        var confirmDelete by rememberSaveable(card.id) { mutableStateOf(false) }
+        TextButton({ confirmDelete = true }, Modifier.testTag("remove_${card.id}")) {
+            Text("移除卡片", color = DockColors.Error)
+        }
+        if (confirmDelete) ConfirmRemoveCard(card, { confirmDelete = false }) { actions.deleteCard(card.id) }
     }
 
     if (editingCrop && cropStore != null) {

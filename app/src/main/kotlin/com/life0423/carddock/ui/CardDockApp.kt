@@ -18,13 +18,20 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +46,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.life0423.carddock.core.model.CloudCardKey
@@ -362,13 +371,33 @@ private fun CardDockAppContent(
                                 LocalSharedTransitionScope provides sharedScope,
                                 LocalAnimatedVisibilityScope provides this,
                             ) {
+                                val reviewedResult = activeCard.reviewedPhoneResult
+                                var showManagement by rememberSaveable(activeCard.id) { mutableStateOf(false) }
+                                val footer: (@Composable () -> Unit)? = if (!reviewedResult) null else {
+                                    {
+                                        Button(
+                                            onClick = { actions.refreshCard(activeCard.id) },
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                                .testTag("refresh_${activeCard.id}"),
+                                            shape = RoundedCornerShape(12.dp),
+                                        ) { Text("刷新卡片", fontWeight = FontWeight.SemiBold) }
+                                    }
+                                }
                                 PreviewWindow(
-                                    title = activeCard.title,
+                                    title = if (reviewedResult) "空间" else activeCard.title,
                                     onBack = { cardId = null },
                                     closeLabel = "收起",
                                     sharedKey = "card_${activeCard.id}",
+                                    compactHeader = reviewedResult,
+                                    trailing = {
+                                        if (reviewedResult) IconButton({ showManagement = !showManagement },
+                                            Modifier.testTag("menu_${activeCard.id}")) {
+                                            Icon(DockIcons.MoreHoriz, if (showManagement) "收起卡片操作" else "更多卡片操作")
+                                        }
+                                    },
+                                    footer = footer,
                                 ) {
-                                    CardDetail(activeCard, actions)
+                                    CardDetail(activeCard, actions, reviewedResult, showManagement)
                                 }
                             }
                         }

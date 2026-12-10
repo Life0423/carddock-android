@@ -36,8 +36,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 @Composable
 internal fun WebLiveCover(url: String, modifier: Modifier = Modifier, scrollPage: Boolean = true,
                           history: Bundle? = null,
-                          onVisiblePage: ((WebView?) -> Unit)? = null) {
+                          onVisiblePage: ((WebView?) -> Unit)? = null,
+                          onPageTitle: ((String?, String?) -> Unit)? = null) {
     val scrollInside by rememberUpdatedState(scrollPage)
+    val reportTitle by rememberUpdatedState(onPageTitle)
     key(url) {
         var failed by remember { mutableStateOf(false) }
         var loading by remember { mutableStateOf(onVisiblePage != null) }
@@ -76,13 +78,17 @@ internal fun WebLiveCover(url: String, modifier: Modifier = Modifier, scrollPage
                                 failed = false
                                 loading = onVisiblePage != null
                                 onVisiblePage?.invoke(null)
+                                reportTitle?.invoke(null, null)
                             }
 
                             // 只有实际完成加载的主文档可被选为封面，忽略前一次导航迟到的回调。
                             override fun onPageFinished(view: WebView, url: String) {
                                 if (view.url == url) {
                                     loading = false
-                                    if (!failed) onVisiblePage?.invoke(view)
+                                    if (!failed) {
+                                        onVisiblePage?.invoke(view)
+                                        reportTitle?.invoke(view.title, url)
+                                    }
                                 }
                             }
 
@@ -97,6 +103,7 @@ internal fun WebLiveCover(url: String, modifier: Modifier = Modifier, scrollPage
                                 if (request.isForMainFrame) {
                                     failed = true
                                     onVisiblePage?.invoke(null)
+                                    reportTitle?.invoke(null, null)
                                 }
                             }
 
@@ -104,6 +111,7 @@ internal fun WebLiveCover(url: String, modifier: Modifier = Modifier, scrollPage
                                 if (request.isForMainFrame) {
                                     failed = true
                                     onVisiblePage?.invoke(null)
+                                    reportTitle?.invoke(null, null)
                                 }
                             }
                         }
