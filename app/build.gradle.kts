@@ -5,27 +5,47 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val phoneEnabled = providers.gradleProperty("carddockPhone").orNull == "true"
+
 android {
     namespace = "com.life0423.carddock"
-    compileSdk = 35
+    compileSdk = if (phoneEnabled) 36 else 35
 
     defaultConfig {
         applicationId = "com.life0423.carddock"
-        minSdk = 26
+        minSdk = if (phoneEnabled) 30 else 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.1.4-prototype"
+        versionCode = 6
+        versionName = "0.1.5-prototype"
     }
 
     buildTypes {
         debug {
             // Keep the demo installation separate from a future production app.
-            applicationIdSuffix = ".prototype"
+            applicationIdSuffix = providers.gradleProperty("carddockDebugSuffix").orElse(".prototype").get()
         }
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+    }
+
+    if (phoneEnabled) {
+        // 手机版沿用 main 精修界面与调试签名，可用独立包名与旧版并存。
+        buildTypes.create("phone") {
+            initWith(buildTypes.getByName("release"))
+            isMinifyEnabled = false
+            applicationIdSuffix = providers.gradleProperty("carddockPhoneSuffix").orElse(".merged").get()
+            versionNameSuffix = "-routes"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
+        sourceSets.getByName("phone").java.srcDir("src/release/kotlin")
+        packaging { jniLibs { useLegacyPackaging = true } }
+        androidResources { noCompress += "xz" }
+    }
+    listOf("debug", "release").forEach { variant ->
+        sourceSets.getByName(variant).java.srcDir("src/basic/kotlin")
     }
 
     compileOptions {
@@ -41,6 +61,14 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+
+    // 共享 Android 用例使用与本次构建清单兼容的 SDK，基础构建继续在 API 28 上验证。
+    sourceSets.getByName("test").resources.srcDir(if (phoneEnabled) "src/testSdk35/resources" else "src/testSdk28/resources")
+
+    // 基础版主入口测试使用基础 Application，Debug 与 Release 共享同一组用例。
+    listOf("testDebug", "testRelease").forEach { variant ->
+        sourceSets.getByName(variant).java.srcDir("src/testBasic/kotlin")
+    }
 }
 
 kotlin {
@@ -49,6 +77,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core"))
+    if (phoneEnabled) add("phoneImplementation", "com.wangzan101.mika:embedded:0.1.38")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation("androidx.window:window:1.4.0")

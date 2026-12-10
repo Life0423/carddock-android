@@ -1,7 +1,10 @@
 package com.life0423.carddock.ui
 
+import android.app.Activity
+import android.content.ComponentName
 import android.graphics.Insets
 import android.view.WindowInsets
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,7 +14,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +23,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import com.life0423.carddock.core.model.CardRecord
+import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.core.model.RunInfo
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.rule.RuleStep
@@ -27,6 +32,7 @@ import com.life0423.carddock.core.session.CreationDraft
 import com.life0423.carddock.core.session.DemoScenario
 import com.life0423.carddock.core.testing.UiFixture
 import com.life0423.carddock.demo.TemplateCatalog
+import com.life0423.carddock.platform.embedding.CardActivityHost
 import com.life0423.carddock.platform.defaultLunch
 import com.life0423.carddock.platform.lunchTemplate
 import org.junit.Assert.assertEquals
@@ -35,6 +41,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
@@ -46,7 +53,37 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class CardDockUiTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun pinnedCustomCoverAndLegacyApplicationCardsOpenTheSourceWindow() {
+        val component = "example.clock/example.clock.Main"
+        val application = CardRecord("clock", "时钟", page = PageTarget(null, 0L, controlActivity = component))
+        val cards = listOf(
+            application,
+            application.copy(pinOrder = 0),
+            application.copy(coverUri = "android.resource://com.life0423.carddock.prototype/drawable/demo_canal"),
+            application.copy(page = PageTarget(null, 0L, embeddedActivity = component)),
+        )
+        val shown = mutableStateOf(application)
+        val base = UiFixture.state(emptyList())
+        compose.setContent {
+            CardDockApp(base.copy(cards = listOf(shown.value), groups = emptyList()), UiFixture.actions(mutableListOf()))
+        }
+        cards.forEach { card ->
+            compose.runOnIdle { shown.value = card }
+            compose.onNodeWithTag("preview_clock").performClick()
+            compose.waitForIdle()
+            val launched = shadowOf(compose.activity).nextStartedActivityForResult
+            assertEquals(ComponentName(compose.activity, CardActivityHost::class.java), launched.intent.component)
+            assertEquals(component, launched.intent.getStringExtra("component"))
+            compose.onNodeWithTag("card_materials").assertDoesNotExist()
+            compose.runOnIdle {
+                compose.activity.activityResultRegistry.dispatchResult(launched.requestCode, Activity.RESULT_CANCELED, null)
+            }
+            compose.onNodeWithTag("preview_clock").assertIsDisplayed()
+        }
+    }
 
     @Test
     fun categoryEditorOpensAtItsNameAfterScrollingThroughCategories() {
@@ -170,6 +207,8 @@ class CardDockUiTest {
         compose.setContent { CardDockApp(UiFixture.state(templates), UiFixture.actions(mutableListOf()), openAccessibilitySettings = { settingsOpened = true }) }
         compose.onNodeWithTag("open_creator").performClick()
         compose.onNodeWithTag("create_card").performClick()
+        compose.onNodeWithText("你想让任务卡帮你查什么？").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithTag("tab_profile").performClick()
         compose.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("accessibility_settings"))
         compose.captureScreen("06-native-settings")
@@ -226,6 +265,8 @@ class CardDockUiTest {
         compose.onNodeWithTag("open_creator").performClick()
 
         compose.onNodeWithTag("create_card").performClick()
+        compose.onNodeWithText("你想让任务卡帮你查什么？").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithTag("tab_assistant").performClick()
         compose.onNodeWithContentDescription("卡片会话").performClick()
         compose.onNodeWithTag("tab_assistant").assertIsSelected()
@@ -245,11 +286,11 @@ class CardDockUiTest {
         compose.onNodeWithText("重置本机卡片？").assertIsDisplayed()
         compose.onNodeWithText("取消").performClick()
         compose.onNodeWithTag("confirm_reset").assertDoesNotExist()
-        assertEquals(listOf("open:blank", "scenario:READ_FAILURE"), events)
+        assertEquals(listOf("scenario:READ_FAILURE"), events)
         compose.onNodeWithText("重置本机卡片").performClick()
         compose.onNodeWithTag("confirm_reset").assertIsDisplayed().performClick()
 
-        assertEquals(listOf("open:blank", "scenario:READ_FAILURE", "reset"), events)
+        assertEquals(listOf("scenario:READ_FAILURE", "reset"), events)
     }
 
     @Test

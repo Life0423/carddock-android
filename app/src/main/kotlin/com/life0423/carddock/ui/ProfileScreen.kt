@@ -139,7 +139,7 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
                 DockCardFrame(shape = RoundedCornerShape(18.dp)) {
                     Column {
                         ProfileSettingRow(
-                            DockIcons.Layers,
+                            DockIcons.AccessibilityEye,
                             "应用页面读取",
                             if (connected) "已连接" else "未连接",
                             "accessibility_settings",
@@ -148,10 +148,20 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
                         )
                         HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp, color = DockColors.Outline)
                         ModelSettingsScreen()
+                        if (PhoneTools.available) {
+                            HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                            ProfileSettingRow(
+                                DockIcons.Smartphone,
+                                "手机助手",
+                                null,
+                                "phone_helper",
+                                { PhoneTools.settings(context) },
+                            )
+                        }
                         if (context.hasLivePreviewExperiment()) {
                             HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp, color = DockColors.Outline)
                             ProfileSettingRow(
-                                DockIcons.AutoAwesomeMosaic,
+                                DockIcons.AppWindow,
                                 "应用内预览",
                                 if (nativePreviewUnavailableReason() == null) "已连接" else "未连接",
                                 "live_preview_experiment",
@@ -176,7 +186,7 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
                     alpha = 0.55f,
                 )
                 Text(
-                    text = "  卡坞 · CardDock",
+                    text = "  卡坞 · CardDock · v0.1.4",
                     style = MaterialTheme.typography.labelMedium,
                     color = DockColors.Muted.copy(alpha = 0.65f),
                 )

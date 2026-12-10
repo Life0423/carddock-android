@@ -71,6 +71,8 @@ class PageRouteActivity : ComponentActivity() {
         @Suppress("DEPRECATION") // API 26–29 也需要随输入法收缩可滚动区域。
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val route = intent.getStringExtra(ROUTE)?.let { Json.decodeFromString<PageRoute>(it) }
+        val fixedSource = intent.getStringExtra(Intent.EXTRA_PACKAGE_NAME)
+        val fixedLabel = intent.getStringExtra(Intent.EXTRA_TITLE) ?: fixedSource
         setContent {
             CardDockTheme {
                 Box(Modifier.fillMaxSize().background(DockColors.Background)) {
@@ -92,7 +94,7 @@ class PageRouteActivity : ComponentActivity() {
                                 }
                             }
                             Text(
-                                text = route?.appName ?: "选择来源应用",
+                                text = route?.appName ?: fixedLabel ?: "选择来源应用",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = DockColors.Text,
@@ -103,7 +105,9 @@ class PageRouteActivity : ComponentActivity() {
                             DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                     Text(
-                                        text = "在无障碍设置中开启「卡坞 · 页面导航」，再返回选择应用。",
+                                        text = if (intent.getBooleanExtra(TASK_HANDOFF, false)) "在无障碍设置中开启「卡坞 · 页面导航」，再返回带路。点「到了，从这里继续」后才读取你选择的页面。"
+                                            else if (fixedSource != null) "在无障碍设置中开启「卡坞 · 页面导航」，再返回设置直达页面。"
+                                            else "在无障碍设置中开启「卡坞 · 页面导航」，再返回选择应用。",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = DockColors.Text,
                                     )
@@ -124,6 +128,10 @@ class PageRouteActivity : ComponentActivity() {
                                         shape = RoundedCornerShape(12.dp),
                                     ) { Text("打开并核对「${route.targetLabel}」", fontWeight = FontWeight.SemiBold) }
                                 }
+                            }
+                        } else if (fixedSource != null) {
+                            Button(onClick = { launchSource(fixedSource, fixedLabel ?: fixedSource, null) }) {
+                                Text("打开应用并选择页面")
                             }
                         } else {
                             val apps = remember {
@@ -197,11 +205,16 @@ class PageRouteActivity : ComponentActivity() {
         super.onResume()
         available = PageRouteService.instance != null
         val service = PageRouteService.instance
-        if (navigationId != null && service?.navigationOwner == navigationId && service?.verified != null) {
+        if (navigationId != null && service?.navigationOwner == navigationId && (service?.verified != null || service?.taskEvidence != null || service?.comparisonResult != null)) {
             finishWithRoute()
         } else if (navigationId == null && available && intent.hasExtra(ROUTE)) {
             val route = Json.decodeFromString<PageRoute>(requireNotNull(intent.getStringExtra(ROUTE)))
             launchSource(route.packageName, route.appName, route)
+        } else if (navigationId == null && available) {
+            // 从卡片详情开始记录时，来源已经确定，无需用户再次选择应用。
+            intent.getStringExtra(Intent.EXTRA_PACKAGE_NAME)?.let { source ->
+                launchSource(source, intent.getStringExtra(Intent.EXTRA_TITLE) ?: source, null)
+            }
         }
     }
 
@@ -217,7 +230,9 @@ class PageRouteActivity : ComponentActivity() {
 
     private fun finishWithRoute() {
         val service = PageRouteService.instance?.takeIf { navigationId != null && it.navigationOwner == navigationId }
-        service?.verified?.let { setResult(RESULT_OK, Intent().putExtra(ROUTE, Json.encodeToString(it)).putExtra(FIELD_ID, service.selectedField)) }
+        service?.comparisonResult?.let { setResult(RESULT_OK, Intent().putExtra(COMPARE_RESULT, Json.encodeToString(it))) }
+            ?: service?.taskEvidence?.let { setResult(RESULT_OK, Intent().putExtra(TASK_EVIDENCE, Json.encodeToString(it))) }
+            ?: service?.verified?.let { setResult(RESULT_OK, Intent().putExtra(ROUTE, Json.encodeToString(it)).putExtra(FIELD_ID, service.selectedField)) }
         finish()
     }
 
@@ -241,10 +256,19 @@ class PageRouteActivity : ComponentActivity() {
         }
         val owner = UUID.randomUUID().toString()
         navigationId = owner
-        service.start(owner, source, label, route, intent.getBooleanExtra(PICK_FIELD, false))
+        service.start(owner, source, label, route, intent.getBooleanExtra(PICK_FIELD, false),
+            taskHandoff = intent.getBooleanExtra(TASK_HANDOFF, false), subject = intent.getStringExtra(TASK_SUBJECT),
+            latestChapter = intent.getBooleanExtra(TASK_CHAPTER, false),
+            compareFields = intent.getStringArrayListExtra(COMPARE_FIELDS).orEmpty())
     }
 
     companion object {
+        internal const val COMPARE_FIELDS = "compare_requested_fields"
+        internal const val COMPARE_RESULT = "compare_observed_fields"
+        internal const val TASK_HANDOFF = "task_handoff"
+        internal const val TASK_CHAPTER = "task_latest_chapter"
+        internal const val TASK_SUBJECT = "task_subject"
+        internal const val TASK_EVIDENCE = "task_evidence"
         internal const val NAVIGATION_ID = "page_navigation_session"
         internal const val ROUTE = "page_navigation_route"
         internal const val PICK_FIELD = "pick_page_field"

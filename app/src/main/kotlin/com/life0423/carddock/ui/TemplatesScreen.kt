@@ -120,6 +120,9 @@ internal fun TemplatesScreen(
                 color = DockColors.Text,
             )
             if (!files) {
+                if (PhoneTools.available) {
+                    TextButton({ PhoneTools.trial(context) }) { Text("新建试查", color = DockColors.Accent, style = MaterialTheme.typography.labelLarge) }
+                }
                 TextButton({ files = true }) { Text("规则文件", color = DockColors.Muted, style = MaterialTheme.typography.labelLarge) }
                 if (square != null) {
                     Surface(
@@ -129,22 +132,34 @@ internal fun TemplatesScreen(
                         color = DockColors.Surface,
                         border = BorderStroke(0.7.dp, DockColors.OutlineStrong),
                     ) {
-                        Text(
-                            text = "模板广场",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = DockColors.Text,
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(DockIcons.Storefront, null, Modifier.size(14.dp), tint = DockColors.Text)
+                            Text(
+                                text = "模板广场",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = DockColors.Text,
+                            )
+                        }
                     }
                 }
             }
         }
-        if (!files && examples.isNotEmpty()) Row(
+        val filters = buildList {
+            add("全部")
+            add("应用模板")
+            if (examples.isNotEmpty()) add("演示模板")
+            if (PhoneTools.available) add("个人路线")
+        }
+        if (!files && filters.size > 2) Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 18.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            for (label in listOf("全部", "应用模板", "演示模板")) {
+            for (label in filters) {
                 val active = label == filter
                 DockSelectablePill(
                     label = label,
@@ -158,6 +173,11 @@ internal fun TemplatesScreen(
                 )
             }
         }
+        if (!files && filter == "个人路线" && PhoneTools.available) {
+            Box(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                PhoneTools.Library()
+            }
+        } else {
         // 两列扣除边距和内距后，标题应能单行容纳六个汉字。
         val tileWidth = (LocalConfiguration.current.screenWidthDp.dp - 48.dp) / 2
         val singleColumn = tileWidth - 24.dp < with(LocalDensity.current) { 16.sp.toDp() * 6 }
@@ -228,7 +248,7 @@ internal fun TemplatesScreen(
                     DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(DockIcons.Folder, null, tint = DockColors.Text, modifier = Modifier.size(20.dp))
+                            Icon(DockIcons.FileCode, null, tint = DockColors.Text, modifier = Modifier.size(20.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(card.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text("JSON · 规则 v${rule.schemaVersion}", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
@@ -245,6 +265,7 @@ internal fun TemplatesScreen(
                     }
                 }
             }
+        }
         }
     }
     if (directions && onRoute != null) {

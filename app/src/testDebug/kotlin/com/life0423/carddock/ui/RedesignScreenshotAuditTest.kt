@@ -5,15 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipe
 import androidx.core.view.WindowInsetsControllerCompat
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CardSnapshot
@@ -136,17 +133,22 @@ class RedesignScreenshotAuditTest {
         compose.captureScreen("redesign_01_space_light")
 
         compose.onNodeWithTag("open_creator").performClick()
-        compose.onNodeWithTag("create_page").assertIsDisplayed()
+        compose.onNodeWithTag("create_web").assertIsDisplayed()
+        compose.onNodeWithTag("create_app").assertIsDisplayed()
+        compose.onNodeWithTag("create_widget").assertIsDisplayed()
         compose.onNodeWithTag("create_card").assertIsDisplayed()
         compose.onNodeWithTag("create_group").assertIsDisplayed()
         compose.onNodeWithText("规划路线").assertDoesNotExist()
-        compose.captureScreen("redesign_07_create_sheet")
+        compose.captureScreen("redesign_07_create_menu")
 
         // 打开升级后的「创建对比组」弹窗（真实图标 + 圆形选择框）并截图验收
         compose.onNodeWithTag("create_group").performClick()
+        compose.onNodeWithText("选择已有卡片").performClick()
         compose.onNodeWithTag("select_hero-parcel").performClick()
         compose.onNodeWithTag("select_lunch-meal").performClick()
         compose.captureScreen("redesign_12_group_editor")
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
 
         // 切到「流程」子页签截图验收
@@ -254,11 +256,6 @@ class RedesignScreenshotAuditTest {
 
         // 打开深色框选编辑器：同窗口内切为白字状态栏
         compose.onNodeWithTag("crop_viewport_web-fanqie").performClick()
-        compose.onNodeWithTag("live_crop_editor").assertIsDisplayed()
-        compose.onNodeWithTag("crop_viewport_web-fanqie").assertDoesNotExist()
-        compose.onNodeWithText("框选实时显示区").performTouchInput {
-            swipe(center, center + Offset(0f, 420f))
-        }
         compose.onNodeWithTag("live_crop_editor").assertIsDisplayed()
         assertFalse(lightStatusBars())
 

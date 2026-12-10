@@ -9,11 +9,14 @@ import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import com.life0423.carddock.core.model.PageTarget
-import com.life0423.carddock.ui.PageCardContent
+import androidx.test.core.app.ActivityScenario
+import com.life0423.carddock.ui.PageEntry
 import com.life0423.carddock.ui.PageCreator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,20 +86,26 @@ class EmbeddedTargetsTest {
         assertFalse(compose.activity.canEmbedActivity(install("HiddenAlias") { targetActivity = open.className; exported = false }))
     }
 
-    @Test fun unsupportedDeviceCannotSaveALaunchAsANativeWindow() {
-        val target = install("Book") { flags = ActivityInfo.FLAG_ALLOW_UNTRUSTED_ACTIVITY_EMBEDDING }
-        assertTrue(compose.activity.canEmbedActivity(target))
-        // Robolectric has no vendor window extension, even though the source itself permits embedding.
+    @Test fun selectingAnAppCanBeChangedWithoutOpeningOrSavingIt() {
+        val target = install("Book")
+        val pm = compose.activity.packageManager
+        shadowOf(pm).addIntentFilterForActivity(target, IntentFilter(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        })
         var saved = false
-        compose.setContent { PageCreator("", { _, _ -> saved = true; true }, {}) }
-        compose.onNodeWithTag("page_native").performClick()
-        compose.onNodeWithText("这台设备不支持在卡坞内显示其他应用的原生页面。").assertIsDisplayed()
-        compose.onNodeWithTag("save_native_page").assertDoesNotExist()
+        compose.setContent { PageCreator("", { _, _ -> saved = true; true }, {}, entry = PageEntry.Application) }
+        val tag = "control_" + target.flattenToString()
+        compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(tag).performClick()
+        compose.onNodeWithTag("save_control_page").assertIsDisplayed()
+        compose.onNodeWithText("重选").performClick()
+        compose.onNodeWithTag("control_app_search").assertIsDisplayed()
+        compose.onNodeWithTag("save_control_page").assertDoesNotExist()
         assertFalse(saved)
         assertNull(shadowOf(compose.activity).nextStartedActivity)
     }
 
-    @Test fun controlPickerSavesOnlyTheSystemDefaultWhenOnePackageHasTwoLaunchers() {
+    @Test fun appPickerSavesOnlyTheSystemDefaultWhenOnePackageHasTwoLaunchers() {
         val pm = compose.activity.packageManager
         val entries = listOf(install("Library") { nonLocalizedLabel = "阅读" }, install("Shop") { nonLocalizedLabel = "书城" })
         for (entry in entries) shadowOf(pm).addIntentFilterForActivity(entry, IntentFilter(Intent.ACTION_MAIN).apply {
@@ -105,23 +114,76 @@ class EmbeddedTargetsTest {
         val default = requireNotNull(pm.getLaunchIntentForPackage(entries.first().packageName)?.component)
         val other = entries.single { it != default }
         var saved: PageTarget? = null
-        compose.setContent { PageCreator("", { _, target -> saved = target; true }, {}) }
-        compose.onNodeWithTag("page_control").performClick()
+        compose.setContent { PageCreator("", { _, target -> saved = target; true }, {}, entry = PageEntry.Application) }
         val tag = "control_" + default.flattenToString()
         compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("control_" + other.flattenToString()).assertDoesNotExist()
         compose.onNodeWithTag(tag).performClick()
         compose.onNodeWithTag("save_control_page").performClick()
-        compose.runOnIdle { assertEquals(default.flattenToString(), saved?.controlActivity) }
+        compose.runOnIdle { assertEquals(PageTarget(null, 0L, controlActivity = default.flattenToString()), saved) }
         assertNull(shadowOf(compose.activity).nextStartedActivity)
     }
 
-    @Test fun reopeningASavedNativeCardStartsOnlyThePrivateHost() {
+    @Config(application = com.life0423.carddock.CardDockApplication::class)
+    @Test fun unsupportedAppShowsAnExplicitFallbackAndKeepsSettingsInTheToolbar() {
+        val target = install("Book")
+        shadowOf(compose.activity.packageManager).addIntentFilterForActivity(target,
+            IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+        val intent = CardActivityHost.openIntent(compose.activity, target, "阅读", cardId = "book")
+        ActivityScenario.launch<CardActivityHost>(intent).use {
+            compose.onNodeWithContentDescription("关闭窗口").assertIsDisplayed()
+            compose.onNodeWithText("在原应用中打开").assertIsDisplayed()
+            compose.onNodeWithContentDescription("卡片设置").performClick()
+            compose.onNodeWithText("设置直达页面").assertIsDisplayed()
+            compose.onNodeWithText("封面与资料").assertIsDisplayed()
+            compose.onNodeWithText("分屏打开").assertDoesNotExist()
+            compose.onNodeWithText("打开原应用").assertDoesNotExist()
+            compose.onNodeWithText("置顶").performClick()
+            compose.onNodeWithText("设置直达页面").assertDoesNotExist()
+            compose.onNodeWithText("在原应用中打开").performClick()
+            assertEquals(target, shadowOf(compose.activity).nextStartedActivity.component)
+        }
+    }
+
+    @Config(application = com.life0423.carddock.CardDockApplication::class)
+    @Test fun closingMaterialsLeavesTheSameHostRunningWithoutLaunchingTheAppAgain() {
+        val intent = CardActivityHost.openIntent(compose.activity, install("Book"), "阅读", cardId = "book")
+        ActivityScenario.launch<CardActivityHost>(intent).use { scenario ->
+            compose.onNodeWithContentDescription("卡片设置").performClick()
+            compose.onNodeWithText("封面与资料").performClick()
+            scenario.onActivity { host ->
+                val launch = shadowOf(host).nextStartedActivityForResult
+                assertEquals(com.life0423.carddock.ui.CardMaterialsActivity::class.java.name, launch.intent.component?.className)
+                assertEquals("book", launch.intent.getStringExtra(CardActivityHost.CARD_ID))
+                assertFalse(host.isFinishing)
+                assertEquals(launch.intent, shadowOf(host).nextStartedActivity)
+                host.activityResultRegistry.dispatchResult(launch.requestCode, android.app.Activity.RESULT_CANCELED, null)
+                assertFalse(host.isFinishing)
+                assertNull(shadowOf(host).nextStartedActivity)
+            }
+            compose.onNodeWithContentDescription("卡片设置").assertIsDisplayed()
+        }
+    }
+
+    @Test fun fixedHeightSplitKeepsAllSettingsActionsInTheToolbar() {
+        var selected = 0
+        compose.setContent {
+            SourceToolbar("阅读", null, appCard = true, expanded = false, canResize = false,
+                onClose = {}, onResize = {}, fallbackMenu = false, pinned = true, hasRoute = true,
+                onSelect = { selected = it }, onSettings = { error("旧设备不支持调整分区") })
+        }
+        for ((label, action) in listOf("取消置顶" to CardActivityHost.TOGGLE_PIN,
+            "更改直达页面" to CardActivityHost.RESULT_RECORD_ROUTE, "封面与资料" to CardActivityHost.EDIT_MATERIALS)) {
+            compose.onNodeWithContentDescription("卡片设置").performClick()
+            compose.onNodeWithText(label).performScrollTo().performClick()
+            compose.onNodeWithText("阅读").assertIsDisplayed()
+            assertEquals(action, selected)
+        }
+    }
+
+    @Test fun nativeWindowIntentTargetsOnlyThePrivateHost() {
         val target = install("Book") { flags = ActivityInfo.FLAG_ALLOW_UNTRUSTED_ACTIVITY_EMBEDDING }
-        val page = PageTarget(null, 1L, embeddedActivity = target.flattenToString())
-        compose.setContent { PageCardContent("book", page) {} }
-        compose.onNodeWithTag("open_native_activity").performClick()
-        val intent = shadowOf(compose.activity).nextStartedActivity
+        val intent = CardActivityHost.openIntent(compose.activity, target, "阅读")
         val host = ComponentName(compose.activity, CardActivityHost::class.java)
         assertEquals(host, intent.component)
         assertFalse(compose.activity.packageManager.getActivityInfo(host, 0).exported)

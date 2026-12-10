@@ -33,11 +33,11 @@ class WorkflowPauseTest {
         compose.activity.getSharedPreferences("card-workflows-v1", Context.MODE_PRIVATE).edit()
             .putString("items", """[{"id":"w","name":"早间","steps":["a","removed"]}]""").commit()
         val events = mutableListOf<String>()
-        compose.setContent { TaskSpace(PrototypeState(cards = listOf(card)), UiFixture.actions(events), false, {}, {}, {}) }
+        compose.setContent { TaskSpace(PrototypeState(cards = listOf(card)), UiFixture.actions(events), false, {}, {}, {}, onCreateTask = { events += "start-chat" }) }
         compose.onNodeWithText("此卡已移除").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("执行流程").assertIsNotEnabled()
         compose.onNodeWithText("创建任务卡").performScrollTo().performClick()
-        assertEquals(listOf("open:blank"), events)
+        assertEquals(listOf("start-chat"), events)
     }
 
     @Test fun resumesFirstStepAfterPauseAndSecondAfterLeaving() {
@@ -53,7 +53,7 @@ class WorkflowPauseTest {
         })
         val shown = mutableStateOf(true)
         compose.setContent {
-            if (shown.value) TaskSpace(PrototypeState(cards = cards), actions, false, { shown.value = false }, {}, {})
+            if (shown.value) TaskSpace(PrototypeState(cards = cards), actions, false, { shown.value = false }, {}, {}, onCreateTask = {})
         }
 
         fun click(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()

@@ -35,7 +35,7 @@ internal fun CardRecord.spaceCaption(
     formatTime: (Long) -> String = ::formatShortTimestamp,
 ): SpaceCaption {
     page?.widget?.let { return SpaceCaption(it.appName, null, null, null) }
-    val pending = latestPhase().takeUnless { it == RunPhase.IDLE || it == RunPhase.SUCCEEDED }?.label()
+    val pending = if (refreshPendingAt != null && !latestPhase().isBusy()) "本次待检查" else latestPhase().takeUnless { it == RunPhase.IDLE || it == RunPhase.SUCCEEDED }?.label()
     val field = snapshot?.fields?.firstOrNull()
     val wideWidget = widget && singleColumn
     val source = when {

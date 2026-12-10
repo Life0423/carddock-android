@@ -2,7 +2,6 @@ package com.life0423.carddock.platform.mika
 
 import android.content.Intent
 import android.content.ActivityNotFoundException
-import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
@@ -96,9 +95,7 @@ class LivePreviewActivity : ComponentActivity() {
         val pages = intent.getStringArrayListExtra("compare_pages").orEmpty().map { Json.decodeFromString<PageTarget>(it) }
         val titles = intent.getStringArrayListExtra("compare_titles").orEmpty()
         val comparison = pages.mapIndexed { index, page ->
-            val source = page.route?.packageName ?: page.controlActivity?.let(ComponentName::unflattenFromString)?.packageName
-            val candidates = availableTargets(source, page.url)
-                .map { it.copy(label = page.route?.appName ?: it.label, route = page.route) }
+            val candidates = availableTargets(page.route?.packageName, page.url).map { it.copy(label = page.route?.appName ?: it.label, route = page.route) }
             PreviewPane(pageIds[index], titles[index], candidates)
         }
         val singleId = intent.getStringExtra("card_id") ?: "profile-preview"

@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -173,6 +175,8 @@ internal fun SettingsField(
     enabled: Boolean,
     hint: String? = null,
 ) {
+    val password = type == KeyboardType.Password
+    var reveal by remember(tag) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = label,
@@ -192,6 +196,18 @@ internal fun SettingsField(
             shape = RoundedCornerShape(12.dp),
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = DockColors.Text),
             placeholder = hint?.let { { Text(it, color = DockColors.Muted.copy(alpha = 0.72f)) } },
+            trailingIcon = if (password) {
+                {
+                    IconButton(onClick = { reveal = !reveal }, enabled = enabled) {
+                        Icon(
+                            DockIcons.AccessibilityEye,
+                            contentDescription = if (reveal) "隐藏密码" else "显示密码",
+                            modifier = Modifier.size(18.dp),
+                            tint = if (reveal) DockColors.Accent else DockColors.Muted,
+                        )
+                    }
+                }
+            } else null,
             colors = OutlinedTextFieldDefaults.colors(
                 unfocusedContainerColor = DockColors.SurfaceSubtle,
                 focusedContainerColor = DockColors.Surface,
@@ -201,7 +217,7 @@ internal fun SettingsField(
                 disabledBorderColor = DockColors.Outline,
                 cursorColor = DockColors.Text,
             ),
-            visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
+            visualTransformation = if (password && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = type),
         )
     }

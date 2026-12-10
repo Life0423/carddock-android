@@ -88,11 +88,10 @@ internal fun AssistantScreen(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val groupedIds = groups.flatMap { it.memberCardIds }.toSet()
-    val candidates = cards.filter { it.id !in groupedIds }
+    val candidates = cards
     val labels = remember(cards, references) { assistantCardLabels(cards, references) }
     val missingSelection = references.values.any { id -> candidates.none { it.id == id } }
-    val direct = explicitGroup(demand, cards, references)?.takeIf { named -> named.cardIds.none { it in groupedIds } }
+    val direct = explicitGroup(demand, cards, references)
     fun updateDemand(text: String, bindings: Map<String, String> = references) {
         demand = text.take(800)
         references = bindings.filterKeys { "「$it」" in demand }
@@ -176,7 +175,7 @@ internal fun AssistantScreen(
                         enabled = !busy,
                         maxLines = 4,
                     )
-                    if (missingSelection) Text("所选卡片已移除或已建组，请删掉对应卡名再选择。", color = DockColors.Error,
+                    if (missingSelection) Text("所选卡片已移除，请删掉对应卡名再选择。", color = DockColors.Error,
                         style = MaterialTheme.typography.bodySmall)
                     else if (candidates.size < 2) Text(
                         "选择或创建至少两张独立卡片后，可以请助手建议建组。",

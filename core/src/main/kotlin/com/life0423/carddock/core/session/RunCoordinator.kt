@@ -38,10 +38,10 @@ internal class RunCoordinator(
      * 收尾才摘不掉这次 job：start 正持有同一把可重入的锁。launch 返回后会留下一个已结束任务。
      * 正常读设备会先挂起，不走这条。
      */
-    fun start(cardId: String): Job? =
+    fun start(cardId: String, reader: RuleEngine = engine): Job? =
         synchronized(jobs) {
             if (jobs[cardId]?.isActive == true || cards.find(cardId)?.rule == null) return null
-            val job = scope.launch(start = CoroutineStart.LAZY) { run(cardId) }
+            val job = scope.launch(start = CoroutineStart.LAZY) { run(cardId, reader) }
             jobs[cardId] = job
             job.start()
             job
@@ -84,7 +84,7 @@ internal class RunCoordinator(
     fun hasLiveJob(cardId: String): Boolean =
         synchronized(jobs) { jobs[cardId]?.isCompleted == false }
 
-    private suspend fun run(cardId: String) {
+    private suspend fun run(cardId: String, reader: RuleEngine) {
         val job = currentCoroutineContext()[Job]
         val runId = newId()
         try {
@@ -114,7 +114,7 @@ internal class RunCoordinator(
                     phase = RunPhase.RUNNING,
                     message = "正在读取数据来源",
                 )) }
-                val result = engine.execute(rule) { progress ->
+                val reading = reader.execute(rule) { progress ->
                     update(cardId, runId) { it.copy(run = it.run!!.copy(
                         currentStep = progress.currentStep,
                         totalSteps = progress.totalSteps,
@@ -124,8 +124,14 @@ internal class RunCoordinator(
                 currentCoroutineContext().ensureActive()
                 val committed = update(cardId, runId) { current ->
                     val run = current.run!!
+                    val comparison = current.guidedComparison
+                    val result = if (reading is EngineResult.Success && comparison != null) {
+                        comparison.compare(current.snapshot, reading.snapshot)?.let(EngineResult::Success)
+                            ?: EngineResult.NeedsUser("新读数无法按已确认的标准比较，已保留上次结果。")
+                    } else reading
                     when (result) {
                         is EngineResult.Success -> current.copy(
+                            refreshPendingAt = null,
                             snapshot = result.snapshot,
                             run = run.copy(phase = RunPhase.SUCCEEDED,
                                 message = "核验通过 · ${result.snapshot.sourceLabel}", endedAt = now()),

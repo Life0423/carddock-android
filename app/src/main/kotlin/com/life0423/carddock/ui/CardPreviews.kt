@@ -1,6 +1,7 @@
 package com.life0423.carddock.ui
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,9 +78,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.life0423.carddock.ai.comparisonMetrics
 import com.life0423.carddock.core.model.CardRecord
+import com.life0423.carddock.core.model.PageRoute
 import com.life0423.carddock.core.model.CompareGroup
+import com.life0423.carddock.core.model.CompareGroupField
+import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.rule.RuleStep
 import com.life0423.carddock.core.session.PrototypeActions
+import com.life0423.carddock.platform.embedding.CardActivityHost
 import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import com.life0423.carddock.platform.mika.NativeLiveCover
 import com.life0423.carddock.platform.mika.nativePreviewUnavailableReason
@@ -92,7 +99,6 @@ import com.life0423.carddock.ui.theme.DockSheetHeader
 import com.life0423.carddock.ui.theme.DockSwitch
 import com.life0423.carddock.ui.theme.dockSharedContainer
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
@@ -212,6 +218,61 @@ internal fun PreviewWindow(
     }
 }
 
+/** 应用卡直接打开来源小窗；只有选择具体编辑操作时才显示相应工具。 */
+@Composable
+internal fun CardWindow(card: CardRecord, actions: PrototypeActions, onBack: () -> Unit, sharedKey: String? = null,
+                        onCreationChat: (() -> Unit)? = null) {
+    val page = card.page
+    val context = LocalContext.current
+    val target = remember(page) {
+        (page?.controlActivity ?: page?.embeddedActivity)?.let(ComponentName::unflattenFromString)
+            ?: page?.route?.packageName?.let { context.packageManager.getLaunchIntentForPackage(it)?.component }
+    }
+    if (target != null && card.rule == null && !card.phoneRoute) {
+        val scope = rememberCoroutineScope()
+        var launched by rememberSaveable(card.id) { mutableStateOf(false) }
+        val record = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val encoded = result.data?.getStringExtra(PageRouteActivity.ROUTE)
+            scope.launch {
+                if (result.resultCode == Activity.RESULT_OK && encoded != null &&
+                    !actions.setAppCardRoute(card.id, Json.decodeFromString<PageRoute>(encoded))) {
+                    android.widget.Toast.makeText(context, "直达页面未保存", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                launched = false
+            }
+        }
+        val host = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            when (result.resultCode) {
+                CardActivityHost.RESULT_RECORD_ROUTE -> record.launch(Intent(context, PageRouteActivity::class.java)
+                    .putExtra(Intent.EXTRA_PACKAGE_NAME, target.packageName).putExtra(Intent.EXTRA_TITLE, card.title))
+                else -> onBack()
+            }
+        }
+        LaunchedEffect(card.id, launched) {
+            if (!launched) {
+                launched = true
+                host.launch(CardActivityHost.openIntent(context, target, card.title, cardId = card.id, route = page?.route))
+            }
+        }
+    } else {
+        PreviewWindow(
+            title = card.title, onBack = onBack, closeLabel = "收起", sharedKey = sharedKey,
+            trailing = { if (card.rule != null || card.phoneRoute) TaskRefreshSettings(card, actions, onCreationChat) },
+        ) { CardDetail(card, actions) }
+    }
+}
+
+internal val CardRecord.reviewedPhoneResult: Boolean
+    get() = PhoneTools.available && phoneRoute && latestPhase() == RunPhase.SUCCEEDED &&
+        snapshot?.fields?.any { it.key == "result" } == true
+
+internal val CardRecord.reviewedPhoneTitle: String
+    get() {
+        val target = snapshot?.fields?.firstOrNull { it.key == "target" }?.value
+        return if (title == phoneDefaultTitle && target != null && target.take(40) == title) reviewedRouteTitle(target)
+        else title
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
@@ -230,37 +291,37 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
         (nativeUnavailable == null && appPackage != null) ||
         card.rule?.sourceId?.startsWith("demo.") == true
 
-    if (page != null) {
-        PageCardContent(card.id, page, card.title) { actions.setCover(card.id, it) }
-        page.route?.let { savedRoute ->
-            val context = LocalContext.current
-            val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-                if (result.resultCode == Activity.RESULT_OK) {
-                    result.data?.getStringExtra(PageRouteActivity.FIELD_ID)?.let { resourceId ->
-                        actions.openCreator(PageFieldTarget(savedRoute, resourceId).template())
-                    }
-                }
-            }
-            OutlinedButton(
-                onClick = {
-                    picker.launch(
-                        Intent(context, PageRouteActivity::class.java)
-                            .putExtra(PageRouteActivity.ROUTE, Json.encodeToString(savedRoute))
-                            .putExtra(PageRouteActivity.PICK_FIELD, true),
-                    )
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
-            ) { Text("从这页建读取任务", color = DockColors.Text, fontWeight = FontWeight.Medium) }
-            Text(
-                text = "在来源页面选择一个可见、能唯一识别的字段，再回卡坞试运行。",
-                style = MaterialTheme.typography.bodySmall,
-                color = DockColors.Muted,
-            )
-        }
+    if (page != null && page.controlActivity == null && page.embeddedActivity == null) {
+        PageCardContent(card.id, page) { actions.setCover(card.id, it) }
     }
-    if (rule != null) {
+    if (card.comparisonReadings.isNotEmpty()) {
+        CompareEvidenceTable(card.comparisonReadings.map { CompareGroupField(it.field) }, listOf(card))
+    }
+    if (card.reviewedPhoneResult) {
+        val context = LocalContext.current
+        val snapshot = requireNotNull(card.snapshot)
+        val raw = snapshot.fields.first { it.key == "result" }.value
+        val demand = snapshot.fields.firstOrNull { it.key == "target" }?.value ?: card.title
+        ReviewedResult(
+            raw = raw,
+            goal = demand,
+            sourcePackage = snapshot.sourceLabel.takeIf { '.' in it },
+            at = snapshot.fetchedAt,
+            title = if (card.refreshPendingAt != null) "上次核验结果" else null,
+            numbered = true,
+            originalLabel = "查看结果原文",
+        )
+        DockCardFrame(shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                ReviewedLink("查看路线回执", { PhoneTools.receipt(context, card.id) })
+            }
+        }
+        Button(
+            onClick = { actions.refreshCard(card.id) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("refresh_${card.id}"),
+            shape = RoundedCornerShape(12.dp),
+        ) { Text("刷新卡片", fontWeight = FontWeight.SemiBold) }
+    } else if (rule != null || card.phoneRoute) {
         FunctionCard(
             card = card,
             onRefresh = { actions.refreshCard(card.id) },
@@ -268,6 +329,14 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
             onResume = { actions.resumeCard(card.id) },
             onDelete = { actions.deleteCard(card.id) },
         )
+        if (card.phoneRoute && PhoneTools.available) {
+            val context = LocalContext.current
+            DockCardFrame(shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    ReviewedLink("查看路线回执", { PhoneTools.receipt(context, card.id) })
+                }
+            }
+        }
     }
 
     DockCardFrame(shape = RoundedCornerShape(18.dp)) {
@@ -405,52 +474,56 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
         }
     }
 
-    if (settings) {
-        ModalBottomSheet(
-            onDismissRequest = { settings = false },
-            containerColor = DockColors.Surface,
-            contentColor = DockColors.Text,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp)) {
-                DockSheetHeader(
-                    title = "封面与资料",
-                    onClose = { settings = false },
-                    closeLabel = "关闭封面与资料",
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        .padding(top = 14.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    CardCoverSettings(card) { actions.setCover(card.id, it) }
+    if (settings) CardMaterialsSheet(card, actions) { settings = false }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CardMaterialsSheet(card: CardRecord, actions: PrototypeActions, onClose: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        containerColor = DockColors.Surface,
+        contentColor = DockColors.Text,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp)) {
+            DockSheetHeader(
+                title = "封面与资料",
+                onClose = onClose,
+                closeLabel = "关闭封面与资料",
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 14.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                CardCoverSettings(card) { actions.setCover(card.id, it) }
+                HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
+                CardCategorySetting(card, actions)
+                CardAttachments(card, actions)
+                if (card.page != null) {
+                    var confirmRemoval by rememberSaveable(card.id) { mutableStateOf(false) }
                     HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
-                    CardCategorySetting(card, actions)
-                    CardAttachments(card, actions)
-                    if (page != null) {
-                        var confirmRemoval by rememberSaveable(card.id) { mutableStateOf(false) }
-                        HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
-                        OutlinedButton(
-                            onClick = { confirmRemoval = true },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(0.8.dp, DockColors.Error.copy(alpha = 0.45f)),
-                        ) { Text("移除页面卡", color = DockColors.Error, fontWeight = FontWeight.Medium) }
-                        if (confirmRemoval) {
-                            DockDialog(
-                                onDismissRequest = { confirmRemoval = false },
-                                title = "移除这张页面卡？",
-                                message = "「${card.title}」会从空间移除。",
-                                confirmText = "移除",
-                                confirmDestructive = true,
-                                dismissText = "保留",
-                                onConfirm = { actions.deleteCard(card.id); confirmRemoval = false },
-                            )
-                        }
+                    OutlinedButton(
+                        onClick = { confirmRemoval = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.8.dp, DockColors.Error.copy(alpha = 0.45f)),
+                    ) { Text("移除页面卡", color = DockColors.Error, fontWeight = FontWeight.Medium) }
+                    if (confirmRemoval) {
+                        DockDialog(
+                            onDismissRequest = { confirmRemoval = false },
+                            title = "移除这张页面卡？",
+                            message = "「${card.title}」会从空间移除。",
+                            confirmText = "移除",
+                            confirmDestructive = true,
+                            dismissText = "保留",
+                            onConfirm = { actions.deleteCard(card.id); confirmRemoval = false },
+                        )
                     }
                 }
             }
@@ -479,7 +552,7 @@ internal fun GroupPreview(
     val pages = rememberSaveableStateHolder()
     val active = members.firstOrNull { it.id == memberId }
     if (active != null) {
-        PreviewWindow(active.title, { memberId = null }) { CardDetail(active, actions) }
+        CardWindow(active, actions, { memberId = null })
     } else if (!managing) {
         pages.SaveableStateProvider("comparison") {
             PreviewWindow(
@@ -504,6 +577,10 @@ internal fun GroupPreview(
                     }
                 },
             ) {
+                if (group.fields.isNotEmpty()) {
+                    SavedCompareTable(group, members)
+                    MemberLinks(members) { memberId = it }
+                } else {
                 ComparePagePreviews(members)
                 DockSegmentedToggle(
                     options = listOf("全部字段", "按目标对比"),
@@ -515,6 +592,7 @@ internal fun GroupPreview(
                     comparisonState.SaveableStateProvider("assistant") { CompareWithAssistant(members, initiallyExpanded = true) }
                 } else {
                     ComparisonFields(members) { memberId = it }
+                }
                 }
             }
         }

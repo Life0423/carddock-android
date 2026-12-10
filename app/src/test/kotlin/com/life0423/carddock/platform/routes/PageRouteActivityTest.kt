@@ -3,6 +3,10 @@ package com.life0423.carddock.platform.routes
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
+import org.robolectric.Shadows.shadowOf
 import android.os.Bundle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -19,6 +23,27 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, shadows = [NavigationServiceShadow::class])
 class PageRouteActivityTest {
+    @Test fun recordingFromACardStartsOnlyTheSelectedApp() {
+        val connection = Robolectric.buildService(PageRouteService::class.java).create()
+        try {
+            val service = connection.get()
+            ReflectionHelpers.callInstanceMethod<Unit>(service, "onServiceConnected")
+            val component = ComponentName("example.reader", "example.reader.Main")
+            val pm = shadowOf(service.packageManager)
+            pm.addActivityIfNotPresent(component)
+            pm.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+            val intent = Intent(service, PageRouteActivity::class.java)
+                .putExtra(Intent.EXTRA_PACKAGE_NAME, component.packageName)
+                .putExtra(Intent.EXTRA_TITLE, "阅读")
+            val screen = Robolectric.buildActivity(PageRouteActivity::class.java, intent).create().start().resume()
+            assertEquals(component, shadowOf(screen.get()).nextStartedActivity.component)
+            screen.get().finish()
+            screen.pause().stop().destroy()
+        } finally {
+            connection.destroy()
+        }
+    }
+
     @Test fun finishingCleansOnlyTheOwnedSessionAndRecreationKeepsIt() {
         val controller = Robolectric.buildService(PageRouteService::class.java).create()
         val service = controller.get()

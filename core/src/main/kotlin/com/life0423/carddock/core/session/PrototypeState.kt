@@ -1,9 +1,14 @@
 package com.life0423.carddock.core.session
 
 import com.life0423.carddock.core.model.CardAttachment
+import com.life0423.carddock.core.model.CardRefreshSchedule
+import com.life0423.carddock.core.rule.RuleSpec
+import com.life0423.carddock.core.model.GuidedComparison
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
+import com.life0423.carddock.core.model.CompareGroupField
 import com.life0423.carddock.core.model.CardSnapshot
+import com.life0423.carddock.core.model.PageRoute
 import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.core.model.CloudCardKey
 import com.life0423.carddock.core.model.RunPhase
@@ -84,4 +89,10 @@ data class PrototypeActions(
     val renameCard: (String, String) -> Unit = { _, _ -> },
     val saveWidgetCard: suspend (String) -> String? = { null },
     val saveWidgetPage: suspend (String, PageTarget) -> String? = { _, _ -> null },
+    val saveGuidedTask: suspend (String, String, String, RuleSpec, CardSnapshot, GuidedComparison) -> String? = { _, _, _, _, _, _ -> null },
+    val saveTaskCover: suspend (String, String) -> Boolean = { _, _ -> false },
+    val setRefreshSchedule: (String, CardRefreshSchedule?) -> Unit = { _, _ -> },
+    val saveCompareGroup: suspend (sessionId: String, name: String, criterion: String, fields: List<CompareGroupField>,
+                                   memberIds: List<String>, newCards: List<CardRecord>) -> String? = { _, _, _, _, _, _ -> null },
+    val setAppCardRoute: suspend (String, PageRoute) -> Boolean = { _, _ -> false },
 )

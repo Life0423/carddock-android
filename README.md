@@ -8,8 +8,8 @@
 
 | 在哪里 | 已有实现和证据 | 下一步 |
 | --- | --- | --- |
-| 主线 `main` · v0.1.4-prototype | 更新空间导航、建卡与对比组面板，将出行路线放到模板页，统一操作台与确认弹窗。[发布与下载](https://github.com/Life0423/carddock-android/releases/tag/v0.1.4-prototype) | vivo Android 16 两处网页预览不再复现旧擦白，起始合成帧偶有淡入叠影。 |
-| 协作分支 `dev` · beta.37 · `8d914ab` | 该分支把 Mika 0.1.38 和手机配对向导编进同一个 APK。后台执行使用用户启用的手机助手；人工接管会把来源任务移回主屏。当前主线普通包尚未合入这套配对和执行流程。[构建依赖](https://github.com/Life0423/carddock-android/blob/8d914abd773745fdc3ed91187160e5856e1fe749/app/build.gradle.kts#L81) · [人工接管](https://github.com/Life0423/carddock-android/blob/8d914abd773745fdc3ed91187160e5856e1fe749/experiments/mika-android/app/src/main/java/com/wangzan101/mika/takeover/Takeover.kt#L92-L95) | 通用窗口的验收需记录启用条件，并在卡坞保持前台时实际点按来源页面，回到原应用核对同一结果。 |
+| 主线 `main` · v0.1.5-prototype | 创建对比组会打开助手会话。确认比较目标和字段后，可从零逐张带路或试读，核对各张再一起保存。退出后可在创建入口继续草稿。[发布与下载](https://github.com/Life0423/carddock-android/releases/tag/v0.1.5-prototype) | 来源应用需提供可读取内容；页面缺项或比较条件不一致时，预览会提示限制。 |
+| 协作分支 `dev` · beta.37 · `8d914ab` | 该分支把 Mika 0.1.38 和手机配对向导编进同一个 APK。后台执行使用用户启用的手机助手；人工接管会把来源任务移回主屏。主线另提供内建该助手的手机版，基础兼容包仍可单独安装。[构建依赖](https://github.com/Life0423/carddock-android/blob/8d914abd773745fdc3ed91187160e5856e1fe749/app/build.gradle.kts#L81) · [人工接管](https://github.com/Life0423/carddock-android/blob/8d914abd773745fdc3ed91187160e5856e1fe749/experiments/mika-android/app/src/main/java/com/wangzan101/mika/takeover/Takeover.kt#L92-L95) | 通用窗口的验收需记录启用条件，并在卡坞保持前台时实际点按来源页面，回到原应用核对同一结果。 |
 | 应用操作卡 · 普通与调试两种方式 | 在「空间 → 建卡 → 保存页面 → 应用操作卡」选择已安装应用。普通版可在分屏面板点选来源控件；Android 14+ 的调试版接通 ADB 助手后，可从同一张卡进入真实应用触控窗口。[操作和实测](docs/verification.md#应用操作卡) | 用目标手机和常用 App 核验窗口、键盘和安全页面的兼容性。 |
 | 普通 APK · 应用组件封面 | 从「建卡 → 保存页面 → 应用组件」选择本机应用提供的桌面组件，保存后可在卡面操作或放大。Android 14 模拟器上，番茄的「一键追更，更方便」能显示最近阅读区域，点击标题会打开番茄。 | 用有阅读记录的账号核对封面书目及更新时机。组件可用的操作由来源应用提供。[测试清单](docs/TEST_CHECKLIST.md) |
 | 普通 APK · 菜鸟整页窗口 | **未实现。** 在所测菜鸟 8.11.1125 上，页面卡可打开原应用，任务卡可显示上次核验结果，另可绑定菜鸟提供的物流组件。 | 验收要求仅安装卡坞 APK，保持卡坞在前台，在默认封面内滑动同一份包裹列表、打开详情并返回。[测试清单](docs/TEST_CHECKLIST.md) · [设备验证记录](docs/verification.md) |
@@ -40,6 +40,12 @@
 **助手与对比。** 已选好两张卡时，可就地发起对比。想「今晚读完一本」和想「找一部长期追更的小说」需要不同指标；助手按任务建议指标，允许增删，每个值都能追到来源，缺失时写「未取得」。对「整理一下空间」这样范围较大的委托，先给调整方案；对象与动作都明确的建组指令可以直接执行并提供撤销。置顶仍由用户决定。
 
 **设计参考。** 番茄书架给首页的启发是靠稳定的封面认出自己的内容；豆包手机助手给建卡的启发是把眼前页面直接作为任务输入。Mika 的后台屏是通用执行的技术参考。人和助手交接参考 Grok Bot：用户可以看当前进度、查看现场、主动接手；交回助手后才恢复执行。
+
+## 创建对比组
+
+在空间点「＋」并选「创建对比组」，说清要比哪些对象、想解决什么问题。助手先用自己的话重述目标和问题，并列出执行步骤。确认后，会话会依次提示「第 1 张」「第 2 张」。每一步可以亲自打开原应用定位对象，或在已配置手机助手的版本中让 Mika 试读。字段需要能在原应用核对。可截图框选本张封面，也可跳过。
+
+逐张确认后预览整组，点字段看其对象、来源和采集时间，再命名保存。比较条件有差异或关键读数缺失时只并排展示。中途返回可从同一入口继续草稿；已有卡也可以直接选入组。本次采集记录是本机快照，不能据此承诺来源应用的实时状态。安装时请按 Release 说明选择与旧安装包相同的版本类型。
 
 ## 验收清单
 
@@ -75,7 +81,9 @@ API 34 模拟器在显式 ADB 授权后打开了未适配的系统时钟与设�
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ~~~
 
-安装包名为 `com.life0423.carddock.prototype`。可从「空间 → 建卡 → 创建任务卡」或「模板」选择演示任务，经试运行确认后保存。用「保存页面」粘贴 HTTPS 分享链接，打开并核对目标再保存。自定义任务匹配、助手提案和指标推荐使用「我的」中配置的 HTTPS OpenAI 兼容服务。导出规则在「模板 → 规则文件」。
+基础调试包的包名为 `com.life0423.carddock.prototype`。手机版另需 Android SDK Platform 36。使用 `./gradlew -PcarddockPhone=true -PcarddockPhoneSuffix=.merged :app:testPhoneUnitTest :app:assemblePhone` 生成 `app/build/outputs/apk/phone/app-phone.apk`，包名为 `com.life0423.carddock.merged`。手机试读使用用户配置的模型和设备授权；请先核对将要打开的来源与读取的字段。
+
+基础版可从「空间 → 建卡 → 创建任务卡」或「模板」选择演示任务，经试运行确认后保存。用「保存页面」粘贴 HTTPS 分享链接，打开并核对目标再保存。自定义任务匹配、助手提案和指标推荐使用「我的」中配置的 HTTPS OpenAI 兼容服务。导出规则在「模板 → 规则文件」。
 
 应用内预览实验需要 Android 14+、当前本地构建的 Debug APK 及已授权的 ADB 设备。打开卡坞后，在根目录执行 `bash tools/start-live-preview.sh <设备序列号>`。脚本会核对设备已安装的 APK 与本地构建一致。然后从「我的 → 应用内预览 · 真机实验」选应用，或从页面卡携带已保存的链接进入。恢复依赖当前显示会话。断开后可看到带时间的最后画面，重新连接后可以再开预览。
 

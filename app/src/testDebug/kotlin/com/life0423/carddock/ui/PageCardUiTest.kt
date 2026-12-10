@@ -1,6 +1,8 @@
 package com.life0423.carddock.ui
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.IntentFilter
 import android.app.Activity
 import android.os.Binder
 import android.os.Bundle
@@ -17,6 +19,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.lifecycleScope
+import androidx.test.core.app.ActivityScenario
+import com.life0423.carddock.CardDockApplication
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +31,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.unit.dp
-import com.life0423.carddock.CardDockApplication
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.FieldValue
@@ -33,11 +39,8 @@ import com.life0423.carddock.core.model.RunInfo
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.testing.UiFixture
 import com.life0423.carddock.core.model.PageTarget
-import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.platform.mika.LivePreviewHandoff
-import com.life0423.carddock.platform.mika.LivePreviewActivity
-import com.life0423.carddock.platform.routes.AppControlActivity
-import com.life0423.carddock.platform.routes.PageFieldTarget
+import com.life0423.carddock.platform.embedding.CardActivityHost
 import com.life0423.carddock.platform.routes.PageRouteActivity
 import kotlinx.serialization.json.Json
 import org.junit.After
@@ -87,16 +90,24 @@ class PageCardUiTest {
     }
 
     @Test
-    fun emptyDraftOffersBothSourcesAndKeepsLinkWhenReturningToThePicker() {
-        compose.setContent { PageCreator("", { _, _ -> false }, {}) }
-        compose.onNodeWithTag("page_link").assertDoesNotExist()
-        compose.onNodeWithTag("page_demonstrate").assertIsDisplayed()
-        compose.onNodeWithTag("page_web").performClick()
+    fun newMenuOpensWebFormAndSearchableAppListDirectly() {
+        compose.setContent { CardDockApp(UiFixture.state(emptyList()).copy(cards = emptyList()), UiFixture.actions(mutableListOf())) }
+        compose.onNodeWithTag("first_page").performClick()
+        listOf("添加网页", "添加应用", "添加小组件", "创建任务卡", "创建对比组").forEach {
+            compose.onNodeWithText(it).assertIsDisplayed()
+        }
+        compose.onNodeWithTag("create_web").performClick()
         compose.onNodeWithTag("page_link").performTextInput("https://example.org/books")
-        compose.onNodeWithContentDescription("返回来源选择").performClick()
-        compose.onNodeWithTag("page_web").performClick()
-        compose.onNodeWithText("https://example.org/books").assertExists()
         compose.onNodeWithTag("page_trial").assertIsEnabled()
+        compose.onNodeWithTag("page_demonstrate").assertDoesNotExist()
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.onNodeWithTag("open_creator").performClick()
+        compose.onNodeWithTag("create_app").performClick()
+        compose.onNodeWithTag("control_app_search").assertIsDisplayed()
+        listOf("打开并操作应用", "在卡坞窗口打开", "直达应用内页面").forEach {
+            compose.onNodeWithText(it).assertDoesNotExist()
+        }
+        compose.onNodeWithTag("page_link").assertDoesNotExist()
     }
 
     @Test
@@ -173,31 +184,29 @@ class PageCardUiTest {
     }
 
     @Test
-    fun controlCardUsesTouchOnlyWhileConnectedAndRetainsSplitModeInDetails() {
-        val page = PageTarget(null, 0L, controlActivity = "example.clock/example.clock.Main")
-        val card = CardRecord("clock-card", "时钟", page = page)
-        val state = UiFixture.state(emptyList()).copy(cards = listOf(card), groups = emptyList())
-        compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf())) }
-        val face = compose.onNodeWithTag("open_control_clock-card")
-        face.assertTextContains("分屏操作")
-        assertNull(shadowOf(compose.activity).nextStartedActivity)
-        face.performClick()
-        assertEquals(AppControlActivity::class.java.name, shadowOf(compose.activity).nextStartedActivity.component?.className)
-        compose.runOnIdle { connectPreview() }
-        face.assertTextContains("卡内触控")
-        assertNull(shadowOf(compose.activity).nextStartedActivity)
-        face.performClick()
-        val intent = shadowOf(compose.activity).nextStartedActivity
-        assertEquals(LivePreviewActivity::class.java.name, intent.component?.className)
-        assertEquals("example.clock", intent.getStringExtra("target_package"))
-        assertEquals(card.id, intent.getStringExtra("card_id"))
-        assertNull(intent.getStringExtra(PageRouteActivity.ROUTE))
-        compose.onNodeWithText(card.title).performClick()
-        compose.onNodeWithTag("open_control_touch").assertIsDisplayed()
-        compose.onNodeWithTag("open_control_activity").assertIsDisplayed()
-        compose.runOnIdle { disconnectPreview() }
-        compose.onNodeWithTag("open_control_touch").assertDoesNotExist()
-        compose.onNodeWithTag("open_control_activity").assertIsDisplayed()
+    fun materialsEditorReadsTheActualCardAndOffersTheExistingControls() {
+        val controller = (compose.activity.application as CardDockApplication).container.controller
+        var id: String? = null
+        compose.runOnIdle {
+            compose.activity.lifecycleScope.launch {
+                controller.state.first { !it.loading }
+                id = controller.actions.saveWidgetPage("时钟", PageTarget(null, 0L, controlActivity = "example.clock/example.clock.Main"))
+            }
+        }
+        compose.waitUntil(5_000) {
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            id != null
+        }
+        val editor = Intent(compose.activity, CardMaterialsActivity::class.java).putExtra(CardActivityHost.CARD_ID, id)
+        ActivityScenario.launch<CardMaterialsActivity>(editor).use { scenario ->
+            compose.onNodeWithText("封面与资料").assertIsDisplayed()
+            compose.onNodeWithText("移除页面卡").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("从这页建读取任务").assertDoesNotExist()
+            lateinit var activity: CardMaterialsActivity
+            scenario.onActivity { activity = it }
+            compose.onNodeWithContentDescription("关闭封面与资料").performClick()
+            compose.runOnIdle { assertTrue(activity.isFinishing) }
+        }
     }
 
     @Test
@@ -216,47 +225,41 @@ class PageCardUiTest {
     }
 
     @Test
-    fun pinnedPageExpandsInSpaceAndKeepsItsExternalRouteInDetails() {
-        connectPreview()
-        val route = PageRoute("com.android.settings", "设置", emptyList(), "网络", secondLabel = "互联网")
-        val card = CardRecord("network-page", "网络", page = PageTarget(null, 100L, route), pinOrder = 0)
+    fun routeOnlyCardOpensTheSavedTargetFromItsFaceWithOrWithoutDebugPreview() {
+        val source = ComponentName("example.reader", "example.reader.Library")
+        val pm = shadowOf(compose.activity.packageManager)
+        pm.addActivityIfNotPresent(source)
+        pm.addIntentFilterForActivity(source, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+        val route = PageRoute(source.packageName, "阅读", emptyList(), "已收藏")
+        val card = CardRecord("reading", "我的书架", page = PageTarget(null, 100L, route), pinOrder = 0)
         val state = UiFixture.state(emptyList()).copy(cards = listOf(card), groups = emptyList())
         compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf())) }
-        compose.onNodeWithTag("preview_network-page").performClick()
-        compose.onNodeWithContentDescription("收起").assertExists()
-        assertNull(shadowOf(compose.activity).nextStartedActivity)
-        compose.onNodeWithTag("details_network-page").performScrollTo().performClick()
-        compose.onNodeWithTag("open_saved_page").performScrollTo().performClick()
-        val intent = shadowOf(compose.activity).nextStartedActivity
-        assertEquals(PageRouteActivity::class.java.name, intent.component?.className)
-        assertEquals(route, Json.decodeFromString<PageRoute>(intent.getStringExtra(PageRouteActivity.ROUTE)!!))
-        compose.onNodeWithTag("card_materials").performScrollTo().performClick()
-        compose.onNodeWithTag("default_cover").assertTextContains("实时应用（默认）")
+        val host = shadowOf(compose.activity)
+        for (connected in listOf(false, true)) {
+            if (connected) compose.runOnIdle { connectPreview() }
+            compose.onNodeWithTag("preview_reading").performClick()
+            compose.waitForIdle()
+            val opened = host.nextStartedActivityForResult
+            assertEquals(CardActivityHost::class.java.name, opened.intent.component?.className)
+            assertEquals(source, ComponentName.unflattenFromString(requireNotNull(opened.intent.getStringExtra("component"))))
+            assertEquals(route, Json.decodeFromString<PageRoute>(requireNotNull(opened.intent.getStringExtra(PageRouteActivity.ROUTE))))
+            assertEquals(opened.intent, host.nextStartedActivity)
+            assertNull(host.nextStartedActivity)
+            compose.runOnIdle { compose.activity.activityResultRegistry.dispatchResult(opened.requestCode, Activity.RESULT_CANCELED, null) }
+        }
     }
 
     @Test
-    fun nativePageWithoutHelperUsesItsCardTitleAndKeepsTheRouteMarkerInDetails() {
-        val route = PageRoute("com.google.android.documentsui", "Files", emptyList(), "Atlas-marker.txt")
-        val card = CardRecord("files-page", "QAAtlas", page = PageTarget(null, 100L, route), pinOrder = 0)
+    fun routeOnlyCardWithMissingSourceDoesNotSilentlyLaunchAnotherApp() {
+        val route = PageRoute("example.missing", "阅读", emptyList(), "已收藏")
+        val card = CardRecord("missing", "我的书架", page = PageTarget(null, 100L, route))
         val state = UiFixture.state(emptyList()).copy(cards = listOf(card), groups = emptyList())
         compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf())) }
-        compose.onNodeWithText("实时预览未连接").assertDoesNotExist()
-        compose.onNodeWithText(card.title).assertIsDisplayed()
-        compose.onNodeWithText(route.targetLabel, substring = true, useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithText("已核对 · ${formatShortTimestamp(100L)}").assertIsDisplayed()
-        compose.onNodeWithText("打开 Files").assertIsDisplayed().performClick()
-        val shortcut = shadowOf(compose.activity).nextStartedActivity
-        assertEquals(PageRouteActivity::class.java.name, shortcut.component?.className)
-        assertEquals(route, Json.decodeFromString<PageRoute>(shortcut.getStringExtra(PageRouteActivity.ROUTE)!!))
-        compose.onNodeWithContentDescription("放大").assertDoesNotExist()
-        compose.onNodeWithText(card.title).performClick()
-        compose.onNodeWithText("Files · Atlas-marker.txt").assertIsDisplayed()
-        compose.onNodeWithTag("open_live_page").assertDoesNotExist()
-        compose.onNodeWithTag("open_saved_page").performScrollTo().performClick()
-        val intent = shadowOf(compose.activity).nextStartedActivity
-        assertEquals(route, Json.decodeFromString<PageRoute>(intent.getStringExtra(PageRouteActivity.ROUTE)!!))
-        compose.onNodeWithTag("card_materials").performScrollTo().performClick()
-        compose.onNodeWithTag("default_cover").assertTextContains("页面入口（默认）")
+        compose.onNodeWithTag("preview_missing").performClick()
+        compose.onNodeWithTag("card_materials").assertExists()
+        assertNull(shadowOf(compose.activity).nextStartedActivity)
+        compose.onNodeWithTag("preview_back").performClick()
+        compose.onNodeWithTag("preview_missing").assertIsDisplayed()
     }
 
     @Test
@@ -282,27 +285,55 @@ class PageCardUiTest {
     }
 
     @Test
-    fun demonstratedPageOpensCreatorOnlyAfterFieldSelection() {
-        val route = PageRoute("com.android.settings", "设置", emptyList(), "网络", secondLabel = "互联网")
-        val card = CardRecord("network-page", "网络", page = PageTarget(null, 100L, route))
-        val controller = (compose.activity.application as CardDockApplication).container.controller
-        var draft: TemplateDefinition? = null
+    fun savingAnAppDestinationReturnsToTheWindowWithTheNewRoute() {
+        val page = PageTarget(null, 0L, controlActivity = "com.android.settings/.Settings")
+        val card = mutableStateOf(CardRecord("my-app", "设置", page = page))
+        val route = PageRoute("com.android.settings", "设置", emptyList(), "网络")
+        val actions = UiFixture.actions(mutableListOf()).copy(setAppCardRoute = { id, result ->
+            assertEquals("my-app", id)
+            card.value = card.value.copy(page = page.copy(route = result))
+            true
+        })
         compose.setContent {
-            Column { CardDetail(card, controller.actions.copy(openCreator = { draft = it })) }
+            CardDockApp(UiFixture.state(emptyList()).copy(cards = listOf(card.value), groups = emptyList()), actions)
         }
         val host = shadowOf(compose.activity)
-        val button = compose.onNodeWithText("从这页建读取任务")
-        button.performClick()
-        val first = host.nextStartedActivityForResult
-        assertEquals(route, Json.decodeFromString<PageRoute>(first.intent.getStringExtra(PageRouteActivity.ROUTE)!!))
-        assertEquals(true, first.intent.getBooleanExtra(PageRouteActivity.PICK_FIELD, false))
+        compose.onNodeWithTag("preview_my-app").performClick()
+        compose.waitForIdle()
+        val initial = host.nextStartedActivityForResult
+        assertEquals(CardActivityHost::class.java.name, initial.intent.component?.className)
+        assertNull(initial.intent.getStringExtra(PageRouteActivity.ROUTE))
+        assertEquals(initial.intent, host.nextStartedActivity)
+        fun recordFrom(window: org.robolectric.shadows.ShadowActivity.IntentForResult): org.robolectric.shadows.ShadowActivity.IntentForResult {
+            compose.runOnIdle { compose.activity.activityResultRegistry.dispatchResult(window.requestCode, CardActivityHost.RESULT_RECORD_ROUTE, null) }
+            compose.waitForIdle()
+            val result = host.nextStartedActivityForResult
+            assertEquals(result.intent, host.nextStartedActivity)
+            return result
+        }
+        val first = recordFrom(initial)
+        assertEquals("com.android.settings", first.intent.getStringExtra(Intent.EXTRA_PACKAGE_NAME))
+        assertNull(first.intent.getStringExtra(PageRouteActivity.ROUTE))
         compose.runOnIdle { compose.activity.activityResultRegistry.dispatchResult(first.requestCode, Activity.RESULT_CANCELED, null) }
-        assertNull(draft)
-        button.performClick()
-        val second = host.nextStartedActivityForResult
-        val field = "com.android.settings:id/summary"
-        compose.runOnIdle { compose.activity.activityResultRegistry.dispatchResult(second.requestCode, Activity.RESULT_OK,
-            Intent().putExtra(PageRouteActivity.FIELD_ID, field)) }
-        assertEquals(PageFieldTarget(route, field).template(), draft)
+        compose.waitForIdle()
+        assertNull(card.value.page?.route)
+        val reopened = host.nextStartedActivityForResult
+        assertEquals(reopened.intent, host.nextStartedActivity)
+        val next = recordFrom(reopened)
+        compose.runOnIdle { compose.activity.activityResultRegistry.dispatchResult(next.requestCode, Activity.RESULT_OK,
+            Intent().putExtra(PageRouteActivity.ROUTE, Json.encodeToString(PageRoute.serializer(), route))) }
+        compose.waitForIdle()
+        val opened = host.nextStartedActivity
+        assertEquals(CardActivityHost::class.java.name, opened.component?.className)
+        assertEquals(route, Json.decodeFromString<PageRoute>(requireNotNull(opened.getStringExtra(PageRouteActivity.ROUTE)) { opened.toString() }))
+    }
+
+    @Test
+    fun routeCardDetailsDoNotOfferAFieldReadingTask() {
+        val route = PageRoute("com.android.settings", "设置", emptyList(), "网络", secondLabel = "互联网")
+        val card = CardRecord("network-page", "网络", page = PageTarget(null, 100L, route))
+        compose.setContent { Column { CardDetail(card, UiFixture.actions(mutableListOf())) } }
+        compose.onNodeWithText("从这页建读取任务").assertDoesNotExist()
+        compose.onNodeWithTag("card_materials").assertExists()
     }
 }

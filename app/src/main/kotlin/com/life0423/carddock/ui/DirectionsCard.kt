@@ -5,13 +5,16 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -99,10 +102,39 @@ internal fun DirectionsCard(onDraft: (String, String) -> Unit, onClose: () -> Un
                     style = MaterialTheme.typography.bodySmall,
                     color = DockColors.Muted,
                 )
-                OutlinedTextField(origin, { origin = it }, label = { Text("起点（可用当前位置）") }, singleLine = true,
-                    shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(end, { end = it }, label = { Text("终点") }, singleLine = true,
-                    shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(origin, { origin = it }, label = { Text("起点（可用当前位置）") }, singleLine = true,
+                            shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(end, { end = it }, label = { Text("终点") }, singleLine = true,
+                            shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                    }
+                    Surface(
+                        onClick = {
+                            val previous = origin
+                            origin = end
+                            end = previous
+                        },
+                        enabled = origin.isNotBlank() || end.isNotBlank(),
+                        shape = CircleShape,
+                        color = DockColors.SurfaceSubtle,
+                        border = BorderStroke(0.6.dp, DockColors.OutlineStrong),
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                DockIcons.SwapVert,
+                                contentDescription = "互换起点和终点",
+                                modifier = Modifier.size(18.dp),
+                                tint = if (origin.isNotBlank() || end.isNotBlank()) DockColors.Text else DockColors.Muted.copy(alpha = 0.5f),
+                            )
+                        }
+                    }
+                }
                 DockSegmentedToggle(
                     options = listOf("步行", "驾车"),
                     selectedIndex = if (walking) 0 else 1,

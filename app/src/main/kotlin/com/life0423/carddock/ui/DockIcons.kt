@@ -18,6 +18,8 @@ package com.life0423.carddock.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
@@ -315,6 +317,239 @@ internal object DockIcons {
                 horizontalLineToRelative(5.0f)
                 verticalLineToRelative(4.0f)
                 close()
+            }
+        }.build()
+    }
+
+    /** 网页链接与实时网页卡：简约地球经纬线图标。 */
+    val Globe: ImageVector by lazy {
+        ImageVector.Builder("DockGlobe", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(21f, 12f); arcTo(9f, 9f, 0f, true, true, 3f, 12f); arcTo(9f, 9f, 0f, true, true, 21f, 12f); close()
+                moveTo(3.5f, 12f); lineTo(20.5f, 12f)
+                moveTo(12f, 3f); quadTo(16f, 7.5f, 16f, 12f); quadTo(16f, 16.5f, 12f, 21f)
+                moveTo(12f, 3f); quadTo(8f, 7.5f, 8f, 12f); quadTo(8f, 16.5f, 12f, 21f)
+            }
+        }.build()
+    }
+
+    /** 个人路线：起止节点与曲线路径。 */
+    val Route: ImageVector by lazy {
+        ImageVector.Builder("DockRoute", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(8f, 6f); arcTo(2.5f, 2.5f, 0f, true, true, 3f, 6f); arcTo(2.5f, 2.5f, 0f, true, true, 8f, 6f); close()
+                moveTo(21f, 18f); arcTo(2.5f, 2.5f, 0f, true, true, 16f, 18f); arcTo(2.5f, 2.5f, 0f, true, true, 21f, 18f); close()
+                moveTo(8f, 6f); lineTo(14f, 6f); quadTo(17f, 6f, 17f, 9f); quadTo(17f, 12f, 14f, 12f)
+                lineTo(10f, 12f); quadTo(7f, 12f, 7f, 15f); quadTo(7f, 18f, 10f, 18f); lineTo(16f, 18f)
+            }
+        }.build()
+    }
+
+    /** 应用操作卡 / 分屏操作：左右分屏窗口。 */
+    val SplitScreen: ImageVector by lazy {
+        ImageVector.Builder("DockSplitScreen", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(5f, 4f); lineTo(19f, 4f); quadTo(21f, 4f, 21f, 6f); lineTo(21f, 18f)
+                quadTo(21f, 20f, 19f, 20f); lineTo(5f, 20f); quadTo(3f, 20f, 3f, 18f)
+                lineTo(3f, 6f); quadTo(3f, 4f, 5f, 4f); close()
+                moveTo(12f, 4f); lineTo(12f, 20f)
+            }
+        }.build()
+    }
+
+    /** 原生应用窗口：带顶栏的应用窗口框。 */
+    val AppWindow: ImageVector by lazy {
+        ImageVector.Builder("DockAppWindow", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(5f, 4f); lineTo(19f, 4f); quadTo(21f, 4f, 21f, 6f); lineTo(21f, 18f)
+                quadTo(21f, 20f, 19f, 20f); lineTo(5f, 20f); quadTo(3f, 20f, 3f, 18f)
+                lineTo(3f, 6f); quadTo(3f, 4f, 5f, 4f); close()
+                moveTo(3f, 9f); lineTo(21f, 9f)
+            }
+        }.build()
+    }
+
+    /** 应用组件 / 桌面微件：四宫格错位块。 */
+    val Widgets: ImageVector by lazy {
+        ImageVector.Builder("DockWidgets", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 4f); lineTo(10f, 4f); lineTo(10f, 10f); lineTo(4f, 10f); close()
+                moveTo(14f, 4f); lineTo(20f, 4f); lineTo(20f, 10f); lineTo(14f, 10f); close()
+                moveTo(4f, 14f); lineTo(10f, 14f); lineTo(10f, 20f); lineTo(4f, 20f); close()
+                moveTo(17f, 14f); lineTo(17f, 20f); moveTo(14f, 17f); lineTo(20f, 17f)
+            }
+        }.build()
+    }
+
+    /** 应用页面读取（无障碍能力）：聚焦阅读之眼。 */
+    val AccessibilityEye: ImageVector by lazy {
+        ImageVector.Builder("DockAccessibilityEye", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(2.5f, 12f); quadTo(12f, 4f, 21.5f, 12f); quadTo(12f, 20f, 2.5f, 12f); close()
+                moveTo(15f, 12f); arcTo(3f, 3f, 0f, true, true, 9f, 12f); arcTo(3f, 3f, 0f, true, true, 15f, 12f); close()
+            }
+        }.build()
+    }
+
+    /** 手机助手（Mika）：智能手机轮廓。 */
+    val Smartphone: ImageVector by lazy {
+        ImageVector.Builder("DockSmartphone", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(8f, 2.5f); lineTo(16f, 2.5f); quadTo(18f, 2.5f, 18f, 4.5f); lineTo(18f, 19.5f)
+                quadTo(18f, 21.5f, 16f, 21.5f); lineTo(8f, 21.5f); quadTo(6f, 21.5f, 6f, 19.5f)
+                lineTo(6f, 4.5f); quadTo(6f, 2.5f, 8f, 2.5f); close()
+                moveTo(10.5f, 18.5f); lineTo(13.5f, 18.5f)
+            }
+        }.build()
+    }
+
+    /** 云空间：简洁云朵轮廓。 */
+    val CloudSync: ImageVector by lazy {
+        ImageVector.Builder("DockCloudSync", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(7f, 18f); lineTo(17.5f, 18f); quadTo(21f, 18f, 21f, 14.5f)
+                quadTo(21f, 11.4f, 18f, 11f); quadTo(17.2f, 6.5f, 12.5f, 6.5f)
+                quadTo(8.5f, 6.5f, 7.5f, 10f); quadTo(3.5f, 10.3f, 3.5f, 14f)
+                quadTo(3.5f, 18f, 7f, 18f); close()
+            }
+        }.build()
+    }
+
+    /** 规则文件（JSON）：折角文档与代码符号。 */
+    val FileCode: ImageVector by lazy {
+        ImageVector.Builder("DockFileCode", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6f, 3f); lineTo(14f, 3f); lineTo(19f, 8f); lineTo(19f, 19f)
+                quadTo(19f, 21f, 17f, 21f); lineTo(6f, 21f); quadTo(4f, 21f, 4f, 19f)
+                lineTo(4f, 5f); quadTo(4f, 3f, 6f, 3f); close()
+                moveTo(14f, 3f); lineTo(14f, 8f); lineTo(19f, 8f)
+                moveTo(9.5f, 13f); lineTo(7.5f, 15f); lineTo(9.5f, 17f)
+                moveTo(13.5f, 13f); lineTo(15.5f, 15f); lineTo(13.5f, 17f)
+            }
+        }.build()
+    }
+
+    /** 模板广场：简约橱窗/商店。 */
+    val Storefront: ImageVector by lazy {
+        ImageVector.Builder("DockStorefront", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 9f); lineTo(5.5f, 4f); lineTo(18.5f, 4f); lineTo(20f, 9f)
+                moveTo(3.5f, 9f); lineTo(20.5f, 9f); lineTo(20.5f, 11.5f)
+                quadTo(20.5f, 13f, 19f, 13f); lineTo(5f, 13f); quadTo(3.5f, 13f, 3.5f, 11.5f); close()
+                moveTo(5.5f, 13f); lineTo(5.5f, 20f); lineTo(18.5f, 20f); lineTo(18.5f, 13f)
+                moveTo(10f, 20f); lineTo(10f, 16f); lineTo(14f, 16f); lineTo(14f, 20f)
+            }
+        }.build()
+    }
+
+    /** 收藏书签。 */
+    val Bookmark: ImageVector by lazy {
+        ImageVector.Builder("DockBookmark", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6.5f, 4f); lineTo(17.5f, 4f); quadTo(19f, 4f, 19f, 5.5f); lineTo(19f, 20.5f)
+                lineTo(12f, 16f); lineTo(5f, 20.5f); lineTo(5f, 5.5f); quadTo(5f, 4f, 6.5f, 4f); close()
+            }
+        }.build()
+    }
+
+    /** 已下载。 */
+    val Download: ImageVector by lazy {
+        ImageVector.Builder("DockDownload", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 4f); lineTo(12f, 15f)
+                moveTo(7.5f, 11f); lineTo(12f, 15.5f); lineTo(16.5f, 11f)
+                moveTo(5f, 19.5f); lineTo(19f, 19.5f)
+            }
+        }.build()
+    }
+
+    /** 双向对比 / 互换图标。 */
+    val SwapVert: ImageVector by lazy {
+        ImageVector.Builder("DockSwapVert", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(8f, 5f); lineTo(8f, 18f); moveTo(5f, 8f); lineTo(8f, 5f); lineTo(11f, 8f)
+                moveTo(16f, 19f); lineTo(16f, 6f); moveTo(13f, 16f); lineTo(16f, 19f); lineTo(19f, 16f)
+            }
+        }.build()
+    }
+
+    /** 组合流程：顺序节点连接图标。 */
+    val Workflow: ImageVector by lazy {
+        ImageVector.Builder("DockWorkflow", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 4f); lineTo(11f, 4f); lineTo(11f, 9f); lineTo(4f, 9f); close()
+                moveTo(13f, 15f); lineTo(20f, 15f); lineTo(20f, 20f); lineTo(13f, 20f); close()
+                moveTo(7.5f, 9f); lineTo(7.5f, 17.5f); lineTo(13f, 17.5f)
             }
         }.build()
     }

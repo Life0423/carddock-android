@@ -15,7 +15,7 @@ internal object PhoneAutomationEngine {
     fun find(screen: ScreenSnapshot, query: Query, limit: Int): JsonObject {
         val matches = mutableListOf<JsonObject>()
         var total = 0
-        fun visit(node: UiTreeNode, parents: List<String>, clickableParent: String?, editableParent: String?) {
+        fun visit(node: UiTreeNode, parents: List<String>, clickableParent: String?, editableParent: String?, windowPackage: String?) {
             val clickRef = if (node.clickable) node.ref ?: clickableParent else clickableParent
             val editRef = if (node.editable) node.ref ?: editableParent else editableParent
             val label = listOfNotNull(node.text.takeUnless { node.secret }, node.description, node.hintText).filter(String::isNotBlank).joinToString(" ")
@@ -25,6 +25,7 @@ internal object PhoneAutomationEngine {
             if (hit) {
                 total++
                 if (matches.size < limit) matches += buildJsonObject {
+                    windowPackage?.let { put("windowPackage", it) }
                     node.ref?.let { put("ref", it) }
                     clickRef?.let { put("actionRef", it) }
                     editRef?.let { put("editRef", it) }
@@ -41,9 +42,9 @@ internal object PhoneAutomationEngine {
             }
             val next = (parents + listOfNotNull(node.text.takeUnless { node.secret }, node.description, node.resourceId)
                 .firstOrNull { it.isNotBlank() }?.take(100).orEmpty()).filter(String::isNotBlank).takeLast(8)
-            node.children.forEach { visit(it, next, clickRef, editRef) }
+            node.children.forEach { visit(it, next, clickRef, editRef, windowPackage) }
         }
-        screen.windows.forEach { window -> window.nodes.forEach { visit(it, listOfNotNull(window.title, window.packageName), null, null) } }
+        screen.windows.forEach { window -> window.nodes.forEach { visit(it, listOfNotNull(window.title, window.packageName), null, null, window.packageName) } }
         if (screen.windows.isEmpty()) {
             screen.elements.forEach { e ->
                 if ((query.text == null || (!e.secret && e.name.contains(query.text, true))) &&

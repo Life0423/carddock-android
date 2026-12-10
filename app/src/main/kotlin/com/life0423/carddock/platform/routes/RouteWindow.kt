@@ -1,6 +1,7 @@
 package com.life0423.carddock.platform.routes
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -16,9 +17,17 @@ internal class RouteWindow(
     val scrolls: Map<PageNavigationStep, AccessibilityNodeInfo>,
     val fields: Map<String, String>,
     val openingAdSkip: AccessibilityNodeInfo?,
+    val tabs: Map<String, Boolean>,
+    val objectInListRow: Boolean = false,
+    val objectFound: Boolean = false,
+    val objectTexts: Set<String> = emptySet(),
 ) {
     fun perform(step: PageNavigationStep): Boolean = (step.windowTitle == null || title == step.windowTitle) && when (step.scrollForward) {
-        null -> actions[step.label]?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        null -> when {
+            step.isTab && step.label !in tabs -> false
+            step.isTab && tabs[step.label] == true -> true
+            else -> actions[step.label]?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
         true -> scrolls[step.copy(windowTitle = null)]?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
         false -> scrolls[step.copy(windowTitle = null)]?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
     } == true
@@ -35,7 +44,38 @@ internal class RouteWindow(
             RegexOption.IGNORE_CASE,
         )
 
-        fun read(service: AccessibilityService, display: Int, source: String, fieldId: String? = null): RouteWindow? {
+        private val tabClasses = setOf("TabWidget", "TabLayout", "TabView", "Tab", "BottomNavigationView",
+            "NavigationBarItemView", "BottomNavigationItemView", "BottomNavigationMenuView")
+        private val tabRoles = setOf("tab", "标签页", "标签", "选项卡")
+        private data class TabLabel(val name: String, val selected: Boolean, val semantic: Boolean, val id: String?,
+            val bounds: Rect, val action: AccessibilityNodeInfo?, val isText: Boolean, val parent: AccessibilityNodeInfo?)
+
+        /** 同一基线上的显式标签优先。未声明角色时，仅采信底边同排、具有唯一选中态的兄弟入口或同资源 ID 标签。 */
+        private fun navigationTabs(nodes: List<TabLabel>, window: Rect,
+            actions: Map<String, AccessibilityNodeInfo>): Map<String, Boolean> {
+            for (seed in nodes.sortedWith(compareByDescending<TabLabel> { it.semantic }.thenByDescending { it.selected }
+                .thenByDescending { it.bounds.centerY() })) {
+                if (!seed.semantic && (!seed.selected || window.isEmpty ||
+                        seed.bounds.centerY() < window.bottom - window.height() / 6)) continue
+                val aligned = nodes.filter {
+                    it.semantic == seed.semantic && (seed.semantic || (seed.id != null && it.id == seed.id) ||
+                        (seed.parent != null && it.parent == seed.parent && it.isText == seed.isText)) &&
+                        kotlin.math.abs(it.bounds.centerY() - seed.bounds.centerY()) <= minOf(it.bounds.height(), seed.bounds.height()) / 2
+                }
+                // Material 标签可在同一按钮上同时暴露外层说明和可见文字；展示内层文字一次。
+                val row = aligned.groupBy { it.action ?: it }.values.map { labels ->
+                    labels.firstOrNull { it.isText } ?: labels.first()
+                }.sortedBy { it.bounds.left }
+                if (row.size < 2 || row.count { it.selected } > 1 || row.distinctBy { it.name }.size != row.size ||
+                    row.zipWithNext().any { (a, b) -> a.bounds.right > b.bounds.left }) continue
+                if (!seed.semantic && row.last().bounds.centerX() - row.first().bounds.centerX() < window.width() / 2) continue
+                val available = row.filter { it.selected || (it.action != null && actions[it.name] == it.action) }
+                if (available.size >= 2) return available.associate { it.name to it.selected }
+            }
+            return emptyMap()
+        }
+
+        fun read(service: AccessibilityService, display: Int, source: String, fieldId: String? = null, objectLabel: String? = null): RouteWindow? {
             val windows = if (Build.VERSION.SDK_INT >= 30) service.windowsOnAllDisplays[display].orEmpty()
                 else if (display == Display.DEFAULT_DISPLAY) service.windows else return null
             if (windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
@@ -43,11 +83,11 @@ internal class RouteWindow(
             val window = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
                 .maxByOrNull { it.layer } ?: return null
             val root = window.root ?: return null
-            return fromRoot(root, window.title?.toString(), source, fieldId)
+            return fromRoot(root, window.title?.toString(), source, fieldId, objectLabel = objectLabel)
         }
 
         internal fun fromRoot(root: AccessibilityNodeInfo, title: String?, source: String, fieldId: String? = null,
-                              manualControls: Boolean = false): RouteWindow? {
+                              manualControls: Boolean = false, objectLabel: String? = null): RouteWindow? {
             if (root.packageName?.toString() != source) return null
             val labels = mutableSetOf<String>()
             val headings = mutableSetOf<String>()
@@ -55,33 +95,57 @@ internal class RouteWindow(
             // Files 的一行由可点击布局和独立的标题节点构成。只能用唯一的子标题给无名按钮命名。
             val childNames = if (manualControls) mutableMapOf<AccessibilityNodeInfo, MutableSet<String>>() else null
             val scrolls = mutableMapOf<PageNavigationStep, MutableSet<AccessibilityNodeInfo>>()
-            val fields = mutableMapOf<String, String>()
+            // 同一个字段 ID 可以在其他书行中重复。交接读取只接受目标文字所属的那一行。
+            val fieldsByRow = mutableMapOf<AccessibilityNodeInfo?, MutableMap<String, String>>()
+            val idsByRow = mutableMapOf<AccessibilityNodeInfo?, MutableSet<String>>()
+            val objectRows = mutableListOf<AccessibilityNodeInfo?>()
+            val textsByRow = mutableMapOf<AccessibilityNodeInfo?, MutableSet<String>>()
             val adSkips = mutableSetOf<AccessibilityNodeInfo>()
-            val seenIds = mutableSetOf<String>()
+            val windowBounds = Rect().also(root::getBoundsInScreen)
+            val tabLabels = mutableListOf<TabLabel>()
             var locked = false
 
-            fun collect(node: AccessibilityNodeInfo, ancestor: AccessibilityNodeInfo?, list: AccessibilityNodeInfo?) {
+            fun collect(node: AccessibilityNodeInfo, ancestor: AccessibilityNodeInfo?, list: AccessibilityNodeInfo?,
+                        inTabs: Boolean, selectedItem: Boolean, parent: AccessibilityNodeInfo?, inheritedRow: AccessibilityNodeInfo?) {
                 if (!node.isVisibleToUser || node.packageName?.toString() != source) return
                 if (node.isPassword) {
                     locked = true
                     return
                 }
-                if (node.isEditable || node.isCheckable || Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive) return
+                if (node.isEditable || Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive) return
+                val tab = inTabs || node.className?.toString()?.substringAfterLast('.')?.substringAfterLast('$') in tabClasses ||
+                    node.extras.getCharSequence("AccessibilityNodeInfo.roleDescription")?.toString()?.lowercase() in tabRoles
+                if (node.isCheckable && !tab) return
+                val selected = selectedItem || node.isSelected || node.collectionItemInfo?.isSelected == true ||
+                    (tab && node.isCheckable && node.isChecked)
+                val row = if (objectLabel != null && (node.collectionItemInfo != null || parent?.collectionInfo != null ||
+                    parent?.className?.toString()?.substringAfterLast('.') in setOf("GridView", "ListView", "RecyclerView"))) node else inheritedRow
+                if (objectLabel != null && listOf(node.text, node.contentDescription).any { it?.toString()?.trim() == objectLabel })
+                    objectRows += row
                 val id = node.viewIdResourceName
                 if (fieldId != null && id != null && (id.startsWith("$source:id/") || id.startsWith("android:id/")) &&
                     (fieldId.isEmpty() || id == fieldId)) {
                     val value = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
-                    if (!seenIds.add(id)) fields.remove(id)
+                    val fields = fieldsByRow.getOrPut(row) { mutableMapOf() }
+                    if (!idsByRow.getOrPut(row) { mutableSetOf() }.add(id)) fields.remove(id)
                     else if (value.length in 1..512 && !privateAction.containsMatchIn(value) && !privateAction.containsMatchIn(id)) fields[id] = value
                 }
                 val listNode = if (node.isScrollable) node else list
                 val action = if (node.isClickable) node.takeIf { it.isEnabled } else ancestor
-                for (value in listOf(node.text, node.contentDescription)) {
+                val tabName = (node.text?.takeIf { it.isNotBlank() } ?: node.contentDescription)?.toString()?.trim()
+                for (value in listOf(node.text, node.contentDescription).distinct()) {
                     val label = value?.toString()?.trim().orEmpty()
                     if (node != action && action != null && label.isNotEmpty())
                         childNames?.getOrPut(action) { mutableSetOf() }?.add(label)
                     if (label.isEmpty() || label.length > 90 || label.contains('\n') || privateAction.containsMatchIn(label)) continue
                     labels += label
+                    if (objectLabel != null && label != objectLabel) textsByRow.getOrPut(row) { mutableSetOf() }.add(label)
+                    if (label == tabName && (action != null || selected) && (tab || listNode == null)) {
+                        val bounds = Rect().also(node::getBoundsInScreen)
+                        if (!bounds.isEmpty && (tab || bounds.centerY() >= windowBounds.bottom - windowBounds.height() / 6)) {
+                            tabLabels += TabLabel(label, selected, tab, id, bounds, action, !node.text.isNullOrBlank(), parent)
+                        }
+                    }
                     // 部分应用在虚拟屏上只报告应用名，但仍提供真实的当前页工具栏标题。
                     if ((Build.VERSION.SDK_INT >= 28 && node.isHeading) ||
                         node.viewIdResourceName?.substringAfterLast('/') in setOf("action_bar_title", "toolbar_title", "collapsing_toolbar")) {
@@ -100,20 +164,25 @@ internal class RouteWindow(
                         if (isAdSkip(label, id.orEmpty()) || isAdSkip(label, action.viewIdResourceName.orEmpty())) adSkips += action
                     }
                 }
-                for (i in 0 until node.childCount) node.getChild(i)?.let { collect(it, action, listNode) }
+                for (i in 0 until node.childCount) node.getChild(i)?.let { collect(it, action, listNode, tab, selected, node, row) }
             }
-            collect(root, null, null)
+            collect(root, null, null, false, false, null, null)
             if (locked) return null
-            return RouteWindow(title?.trim()?.takeIf { it.isNotEmpty() && it.length <= 90 }, labels, headings, byLabel.mapNotNull { (label, matches) ->
+            val actions = byLabel.mapNotNull { (label, matches) ->
                 val button = matches.singleOrNull() ?: return@mapNotNull null
                 if (manualControls) {
                     val names = listOfNotNull(button.text, button.contentDescription).map { it.toString().trim() }.filter { it.isNotEmpty() }
                     if (if (names.isEmpty()) childNames?.get(button)?.singleOrNull() != label else label !in names) return@mapNotNull null
                 }
                 label to button
-            }.toMap(), scrolls.mapNotNull { (step, matches) ->
+            }.toMap()
+            val objectRow = objectRows.singleOrNull()
+            // 无列表语义时只有页标题能证明整页属于该对象，避免把相邻书的状态归给它。
+            val objectFound = objectRows.size == 1 && (objectRow != null || title == objectLabel || objectLabel in headings)
+            val fields = if (objectLabel == null || objectFound) fieldsByRow[objectRow].orEmpty() else emptyMap()
+            return RouteWindow(title?.trim()?.takeIf { it.isNotEmpty() && it.length <= 90 }, labels, headings, actions, scrolls.mapNotNull { (step, matches) ->
                 matches.singleOrNull()?.let { step to it }
-            }.toMap(), fields, adSkips.singleOrNull())
+            }.toMap(), fields, adSkips.singleOrNull(), navigationTabs(tabLabels, windowBounds, actions), objectRow != null, objectFound, if (objectFound) textsByRow[objectRow].orEmpty() else emptySet())
         }
     }
 }

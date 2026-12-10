@@ -9,8 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,7 +48,7 @@ internal fun ComparisonValue(card: CardRecord, metric: ComparisonMetric, modifie
     val snapshot = card.snapshot
     val value = metric.value(card)
     if (snapshot == null || value == null) {
-        Text("未取得", modifier, style = MaterialTheme.typography.bodyMedium)
+        Text("未取得", modifier, style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted.copy(alpha = 0.72f))
         return
     }
     val context = LocalContext.current
@@ -56,10 +57,10 @@ internal fun ComparisonValue(card: CardRecord, metric: ComparisonMetric, modifie
     Row(modifier.clickable(role = Role.Button, onClickLabel = "查看核验来源") {
         unavailable = false
         showing = true
-    }.testTag("source_${card.id}_${metric.id}").padding(vertical = 4.dp),
+    }.testTag("source_${card.id}_${metric.id}").padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Icon(Icons.AutoMirrored.Rounded.ArrowForward, "查看核验来源", tint = DockColors.Muted)
+        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "查看核验来源", Modifier.size(16.dp), tint = DockColors.Muted.copy(alpha = 0.7f))
     }
     if (!showing) return
     val rule = card.rule

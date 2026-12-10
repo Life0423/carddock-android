@@ -87,7 +87,8 @@ private fun CardReplyLinks(message: CardMessage, cards: Map<String, CardRecord>,
 @Composable
 internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, card: CardRecord?, browsing: Boolean,
     conversations: AssistantConversations, keyboardVisible: Boolean, onBrowse: () -> Unit, onSelect: (String?) -> Unit, onOpenCard: (String) -> Unit,
-    onWorkspace: () -> Unit, onSettings: () -> Unit, onBrowseTemplates: () -> Unit) {
+    onWorkspace: () -> Unit, onSettings: () -> Unit, onBrowseTemplates: () -> Unit,
+    onCreationHistory: (() -> Unit)? = null) {
     val context = LocalContext.current
     val selected = card?.id
     DisposableEffect(conversations, selected, browsing) {
@@ -153,7 +154,7 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
             var cardLinks = emptyMap<String, String>()
             val reply = if (card == null) {
                 when {
-                    command == "空间概览" -> "共 ${cards.size} 张卡片，其中 ${cards.count { it.rule != null }} 张任务卡、${cards.count { it.pinOrder != null }} 张已置顶。"
+                    command == "空间概览" -> "共 ${cards.size} 张卡片，其中 ${cards.count { it.rule != null || it.phoneRoute }} 张任务卡、${cards.count { it.pinOrder != null }} 张已置顶。"
                     command == "列出卡片" || (command.startsWith("查找") && command.length > 2) -> {
                         val matches = if (command == "列出卡片") cards else cards.filter { it.title.contains(command.removePrefix("查找").trim(), true) }
                         cardLinks = matches.associate { it.id to it.title }
@@ -170,11 +171,11 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                         snapshot.fields.forEach { append("\n${it.label} · ${it.value}") }
                         if (snapshot.sourceLabel.isNotBlank()) append("\n来源 · ${snapshot.sourceLabel}")
                         if (card.latestPhase() != RunPhase.SUCCEEDED) append("\n当前状态 · ${card.latestPhase().label()}")
-                    } else if (page?.controlActivity != null) append("已保存分屏操作入口。")
+                    } else if ((page?.controlActivity ?: page?.embeddedActivity) != null) append("已保存应用入口。")
                     else if (page != null) append("已保存页面，上次确认于 ${formatShortTimestamp(page.verifiedAt)}。")
                     else append("当前状态 · ${card.latestPhase().label()}。尚无核验结果。")
                 }
-                "刷新", "刷新卡片" -> if (card.rule == null) "这张页面卡可以在详情中重新打开。" else {
+                "刷新", "刷新卡片" -> if (card.rule == null && !card.phoneRoute) "这张页面卡可以在详情中重新打开。" else {
                     actions.refreshCard(card.id); "已请求刷新，可在卡片详情查看运行进度。"
                 }
                 "置顶", "置顶卡片", "取消置顶" -> {
@@ -327,6 +328,8 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                             shape = RoundedCornerShape(16.dp),
                             containerColor = DockColors.Surface,
                         ) {
+                            if (onCreationHistory != null) DropdownMenuItem(text = { Text("建卡会话") },
+                                onClick = { menu = false; onCreationHistory() }, leadingIcon = { Icon(DockIcons.Conversation, null) })
                             DropdownMenuItem(
                                 text = { Text("查看资料", style = MaterialTheme.typography.bodyMedium) },
                                 onClick = { menu = false; showingProfile = true },
@@ -501,7 +504,7 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                             }
                             DropdownMenu(quickOpen, { quickOpen = false }, shape = RoundedCornerShape(16.dp), containerColor = DockColors.Surface) {
                                 if (card == null) DropdownMenuItem({ Text("跨卡整理") }, { quickOpen = false; onWorkspace() }, modifier = Modifier.testTag("assistant_workspace"))
-                                val quick = if (card == null) listOf("空间概览", "列出卡片") else listOfNotNull("查看近况", "刷新卡片".takeIf { card.rule != null }, if (card.pinOrder == null) "置顶卡片" else "取消置顶")
+                                val quick = if (card == null) listOf("空间概览", "列出卡片") else listOfNotNull("查看近况", "刷新卡片".takeIf { card.rule != null || card.phoneRoute }, if (card.pinOrder == null) "置顶卡片" else "取消置顶")
                                 quick.forEach { label -> DropdownMenuItem({ Text(label) }, { quickOpen = false; send(label) }, enabled = !busy) }
                             }
                         }

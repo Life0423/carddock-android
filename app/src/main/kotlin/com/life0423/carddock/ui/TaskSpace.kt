@@ -56,6 +56,8 @@ internal fun TaskSpace(
     openGroup: (String) -> Unit,
     currentSpace: SpacePage? = null,
     onSelectSpace: ((SpacePage) -> Unit)? = null,
+    onCreateTask: () -> Unit,
+    onCreateCompare: () -> Unit = {},
 ) {
     val prefs = LocalContext.current.getSharedPreferences("card-workflows-v1", Context.MODE_PRIVATE)
     var flows by remember { mutableStateOf(Json.decodeFromString<List<CardWorkflow>>(prefs.getString("items", "[]") ?: "[]").map { flow ->
@@ -181,7 +183,9 @@ internal fun TaskSpace(
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (compare) {
                     val visibleGroups = state.groups.filter { visible == null || it.id in visible }
-                    Button(
+                    Button(onClick = onCreateCompare, modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                        shape = RoundedCornerShape(12.dp)) { Text("创建对比组") }
+                    OutlinedButton(
                         onClick = { creating = true },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                         shape = RoundedCornerShape(12.dp),
@@ -261,7 +265,7 @@ internal fun TaskSpace(
                             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("组合流程需要至少两张任务卡。", color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
                                 Button(
-                                    onClick = { actions.openCreator(null) },
+                                    onClick = onCreateTask,
                                     enabled = active == null,
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                                     shape = RoundedCornerShape(12.dp),
@@ -332,8 +336,7 @@ internal fun TaskSpace(
         }
     }
     if (creating && compare) {
-        val grouped = state.groups.flatMap { it.memberCardIds }.toSet()
-        GroupEditor(state, state.cards.filter { it.id !in grouped }, actions) { creating = false }
+        GroupEditor(state, state.cards, actions) { creating = false }
     }
     removing?.let { flow ->
         DockDialog(

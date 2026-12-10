@@ -56,7 +56,7 @@ internal fun CardRecord.resultSource(): String = snapshot?.sourceLabel ?: when (
     FANQIE_PACKAGE -> "番茄免费小说"
     CAINIAO_PACKAGE -> "菜鸟"
     MEITUAN_PACKAGE, LUNCH_SOURCE -> "美团"
-    null -> if (page?.controlActivity != null) "应用操作卡" else if (page?.embeddedActivity != null) "原生应用窗口" else
+    null -> if ((page?.controlActivity ?: page?.embeddedActivity) != null) "应用卡" else
         page?.widget?.appName ?: page?.route?.appName ?: page?.url?.let { Uri.parse(it).host }.orEmpty()
     else -> if (source.startsWith("demo.")) "模拟设备 · 演示数据" else source
 }
@@ -96,7 +96,10 @@ internal fun FunctionCard(
                 Icon(card.kind.icon(), null, Modifier.size(18.dp), tint = card.kind.accent())
                 Text(if (widget != null) "菜鸟物流组件" else card.resultSource(), Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
-                if (phase != RunPhase.IDLE) StatusBadge(phase)
+                if (phase != RunPhase.IDLE && !(phase == RunPhase.SUCCEEDED && card.refreshPendingAt != null)) {
+                    if (card.guidedComparison != null && phase == RunPhase.SUCCEEDED) TextPill("已检查", DockColors.Success)
+                    else StatusBadge(phase)
+                }
                 Box {
                     IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("menu_${card.id}")) {
                         Icon(DockIcons.MoreHoriz, contentDescription = "${card.title}的更多操作", tint = DockColors.Muted)
@@ -140,7 +143,7 @@ internal fun FunctionCard(
             val primary = fields.firstOrNull()
             if (primary != null || widget == null) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (primary != null) {
-                    Text(if (phase == RunPhase.SUCCEEDED || phase == RunPhase.IDLE) primary.label else "上次核验 · ${primary.label}", style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+                    Text(if (card.refreshPendingAt == null && (phase == RunPhase.SUCCEEDED || phase == RunPhase.IDLE)) primary.label else "上次核验 · ${primary.label}", style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
                     SelectionContainer {
                         Text(primary.value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
                     }

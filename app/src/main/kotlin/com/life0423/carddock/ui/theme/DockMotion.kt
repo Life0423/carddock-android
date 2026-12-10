@@ -746,3 +746,62 @@ fun DockSegmentedToggle(
         }
     }
 }
+
+/** 统一空态卡片：居中柔和图标瓦片 + 标题 + 可选主操作按钮，供个人路线/云空间/流程/对比等共用。 */
+@Composable
+fun DockEmptyCard(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier,
+    accentColor: Color = DockColors.Accent,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    DockCardFrame(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = accentColor.copy(alpha = if (DockColors.isDark) 0.18f else 0.10f),
+                modifier = Modifier.size(44.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = DockColors.Text,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (actionLabel != null && onAction != null) {
+                val interaction = remember { MutableInteractionSource() }
+                Surface(
+                    onClick = onAction,
+                    interactionSource = interaction,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 46.dp)
+                        .dockPressable(interaction, pressedScale = 0.98f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = DockColors.Text,
+                    contentColor = DockColors.Surface,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(actionLabel, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}

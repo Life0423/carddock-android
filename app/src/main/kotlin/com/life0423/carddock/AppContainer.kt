@@ -1,5 +1,7 @@
 package com.life0423.carddock
 
+import android.app.KeyguardManager
+import android.os.PowerManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -11,6 +13,8 @@ import com.life0423.carddock.core.session.PrototypeController
 import com.life0423.carddock.data.AtomicFileCardStore
 import com.life0423.carddock.demo.DemoDeviceGateway
 import com.life0423.carddock.demo.TemplateCatalog
+import com.life0423.carddock.platform.CardDockAccessibilityService
+import com.life0423.carddock.platform.CardRefreshAlarms
 import com.life0423.carddock.platform.CAINIAO_PACKAGE
 import com.life0423.carddock.platform.CainiaoDeviceGateway
 import com.life0423.carddock.platform.FANQIE_PACKAGE
@@ -43,6 +47,7 @@ import java.io.File
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+    internal val coverWidgets by lazy { com.life0423.carddock.ui.CoverWidgets(appContext) }
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     // 演示文件给人读，所以排版。未知字段显式拒绝，避免以后多出来的键被静默丢掉。
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = false }
@@ -82,10 +87,34 @@ class AppContainer(context: Context) {
         scope = applicationScope,
         setDeviceScenario = device::setScenario,
         releaseCover = ::releaseCover,
+        phoneCards = phoneCardSource(appContext),
+        // 带路卡定时只读取已在屏幕上的来源；手动刷新才使用可导航的 routedDevice。
+        visibleFieldEngine = RuleEngine(object : DeviceGateway {
+            override suspend fun inspect(sourceId: String, targetKey: String): DeviceResponse {
+                if (sourceId != PAGE_FIELD_SOURCE || !appContext.getSystemService(PowerManager::class.java).isInteractive ||
+                    appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked)
+                    return DeviceResponse.NeedsUser("请解锁并打开已确认的来源页，再检查。")
+                return PageRouteService.instance?.readVisibleField(Json.decodeFromString<PageFieldTarget>(targetKey), targetKey)
+                    ?: DeviceResponse.NeedsUser("本次待检查，页面导航未开启。")
+            }
+        }),
+        canReadInBackground = { source ->
+            when (source) {
+                CAINIAO_PACKAGE, FANQIE_PACKAGE -> appContext.getSystemService(PowerManager::class.java).isInteractive &&
+                    !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked &&
+                    CardDockAccessibilityService.instance?.activePackage() == source
+                else -> TemplateCatalog.templates.any { it.rule.sourceId == source }
+            }
+        },
     )
 
     // 不阻塞构造。读成功才发布磁盘或种子；读失败则结束 loading，集合为空且不可写。
-    init { applicationScope.launch { controller.initialize() } }
+    init { applicationScope.launch {
+        controller.initialize()
+        controller.state.collect { state ->
+            if (!state.loading) CardRefreshAlarms.sync(appContext, state.cards)
+        }
+    } }
 
     /** 只清理由预览生成的私有文件，用户选择的文档只释放本应用的长期读取授权。 */
     private suspend fun releaseCover(value: String) = withContext<Unit>(Dispatchers.IO) {

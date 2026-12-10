@@ -149,7 +149,7 @@ internal fun ConversationDirectory(
                 for (card in candidates) {
                     val preview = previews[card.id].orEmpty()
                     val excerpt = preview.matchingExcerpt(filter)
-                    if (excerpt != null || card.title.contains(filter, ignoreCase = true)) {
+                    if (excerpt != null || card.reviewedPhoneTitle.contains(filter, ignoreCase = true) || card.title.contains(filter, ignoreCase = true)) {
                         put(card.id, DirectoryMatch(excerpt ?: preview))
                         continue
                     }
@@ -277,7 +277,7 @@ internal fun ConversationDirectory(
                         BotAvatar(card.id, Modifier.size((width * .145f).dp), active = active)
                         Column(Modifier.weight(1f).padding(start = 14.dp, top = 9.dp, bottom = 9.dp)) {
                             Box(Modifier.heightIn(min = titleHeight), contentAlignment = Alignment.CenterStart) {
-                                Text(card.title, color = DockColors.Text, fontSize = (width * .046f).sp, lineHeight = titleLine,
+                                Text(card.reviewedPhoneTitle, color = DockColors.Text, fontSize = (width * .046f).sp, lineHeight = titleLine,
                                     fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (hasSecondLine) Box(Modifier.padding(top = 3.dp).heightIn(min = previewHeight), contentAlignment = Alignment.CenterStart) {

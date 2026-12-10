@@ -12,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.LifecycleStartEffect
-import com.life0423.carddock.ui.CoverWidgets
 import com.life0423.carddock.ui.LocalCoverWidgets
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,11 +55,11 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
-        val controller = (application as CardDockApplication).container.controller
+        val container = (application as CardDockApplication).container
         setContent {
-            val viewModel: CardDockViewModel = viewModel(factory = CardDockViewModel.factory(controller))
+            val viewModel: CardDockViewModel = viewModel(factory = CardDockViewModel.factory(container.controller))
             val state = viewModel.state.collectAsStateWithLifecycle()
-            val widgets = remember { CoverWidgets(this) }
+            val widgets = container.coverWidgets
             if (widgets.ids.isNotEmpty()) {
                 LifecycleStartEffect(widgets) {
                     widgets.startListening()

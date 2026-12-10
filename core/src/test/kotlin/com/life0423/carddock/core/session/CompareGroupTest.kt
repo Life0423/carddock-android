@@ -1,6 +1,10 @@
 package com.life0423.carddock.core.session
 
 import com.life0423.carddock.core.engine.RuleEngine
+import com.life0423.carddock.core.model.CompareGroupField
+import com.life0423.carddock.core.model.ComparisonFieldReading
+import com.life0423.carddock.core.model.CardSnapshot
+import com.life0423.carddock.core.model.FieldValue
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.testing.FixedCompiler
@@ -70,10 +74,64 @@ class CompareGroupTest {
         controller.actions.createGroup("组", listOf("card-1", "card-2"))
         runCurrent()
         val saved = store.groups
-        controller.actions.createGroup("重复归属", listOf("card-2", "card-3"))
         controller.actions.renameGroup(saved.single().id, " ")
         runCurrent()
         assertEquals(saved, store.groups)
+    }
+
+    @Test fun `saved group and new members commit once together and shared references survive removal`() = runTest {
+        val store = MemoryCardStore(originals)
+        val c = controller(store)
+        c.initialize()
+        runCurrent()
+        c.actions.createGroup("午餐", listOf("card-1", "card-2"))
+        runCurrent()
+        val first = store.groups.single()
+        val read = ComparisonFieldReading("价格", "17元", "food.b", "B", "牛肉饭", 123)
+        val second = CardRecord("draft-a", "午餐 B", snapshot = CardSnapshot(listOf(FieldValue("价格", "价格", "17元")), 123, "B"),
+            coverUri = "file:///local/crop.png", comparisonReadings = listOf(read))
+        val fields = listOf(CompareGroupField("门店", true), CompareGroupField("价格"))
+        val memberIds = listOf(second.id, "card-2")
+        suspend fun save() = c.actions.saveCompareGroup("thread", "工作餐", "同店同份数", fields, memberIds, listOf(second))
+        store.failWrite = true
+        assertNull(save())
+        assertFalse(store.disk!!.any { it.id == second.id })
+        assertEquals(listOf(first), store.groups)
+        store.failWrite = false
+        val writes = store.writes
+        val group = requireNotNull(save())
+        assertEquals(group, save())
+        assertEquals(writes + 1, store.writes)
+        assertEquals(second, store.disk!!.last())
+        val added = store.groups.last()
+        assertEquals(fields, added.fields)
+        assertEquals("同店同份数", added.criterion)
+        assertEquals(memberIds, added.memberCardIds)
+        assertEquals(first, store.groups.first())
+        c.actions.removeGroupMember(group, "card-2")
+        runCurrent()
+        assertEquals(listOf(first), store.groups)
+        assertEquals(second, store.disk!!.single { it.id == second.id })
+        c.actions.createGroup("再对比", listOf("card-1", second.id))
+        runCurrent()
+        assertEquals(2, store.groups.size)
+        c.actions.deleteCard("card-1")
+        runCurrent()
+        assertTrue(store.groups.isEmpty())
+        assertTrue(store.disk!!.any { it.id == second.id })
+    }
+
+    @Test fun `new group cannot steal a card id or commit an unobserved draft`() = runTest {
+        val store = MemoryCardStore(originals)
+        val c = controller(store)
+        c.initialize()
+        runCurrent()
+        val fields = listOf(CompareGroupField("价格"))
+        assertNull(c.actions.saveCompareGroup("t", "试用", "", fields, listOf("card-1", "unknown"), emptyList()))
+        assertNull(c.actions.saveCompareGroup("t", "试用", "", fields, listOf("card-1", "card-2"), listOf(originals.first())))
+        assertNull(c.actions.saveCompareGroup("t", "试用", "", fields, listOf("card-1", "unseen"), listOf(CardRecord("unseen", "未读取"))))
+        assertTrue(store.groups.isEmpty())
+        assertEquals(originals, store.disk)
     }
 
     @Test fun `two member removal dissolves and card deletion cleans references`() = runTest {

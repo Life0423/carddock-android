@@ -52,11 +52,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.PageRoute
-import com.life0423.carddock.core.model.WidgetPage
 import com.life0423.carddock.platform.CAINIAO_PACKAGE
 import com.life0423.carddock.platform.mika.nativePreviewUnavailableReason
 import com.life0423.carddock.platform.routes.PageRouteActivity
-import com.life0423.carddock.platform.routes.AppControlActivity
 import com.life0423.carddock.platform.embedding.CardActivityHost
 import com.life0423.carddock.platform.embedding.canEmbedActivity
 import com.life0423.carddock.platform.embedding.isCardWidgetEditor
@@ -102,16 +100,12 @@ internal fun Context.livePreviewIntent(url: String? = null) =
     Intent().setComponent(ComponentName(packageName, "com.life0423.carddock.platform.mika.LivePreviewActivity"))
         .putExtra("target_url", url)
 
-/** 操作卡由用户主动打开，只把已选来源与本卡 ID 交给已连接的调试预览。 */
-internal fun Context.controlPreviewIntent(component: ComponentName, cardId: String) =
-    livePreviewIntent().putExtra("target_package", component.packageName).putExtra("card_id", cardId)
-
-private enum class PageSource { Web, App, Native, Control }
+internal enum class PageEntry { Web, Application }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) -> Boolean, onClose: () -> Unit,
-                         initialTitle: String = "", saveWidget: (suspend (String, PageTarget) -> String?)? = null) {
+                         initialTitle: String = "", entry: PageEntry = PageEntry.Web) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var url by rememberSaveable { mutableStateOf(initialUrl) }
@@ -121,47 +115,18 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
     var confirmed by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
-    var demonstrated by rememberSaveable { mutableStateOf<String?>(null) }
-    var source by rememberSaveable { mutableStateOf(if (initialUrl.isBlank()) null else PageSource.Web) }
-    var appTitle by rememberSaveable { mutableStateOf(initialTitle.takeIf { it.isNotBlank() }) }
-    val widgets = LocalCoverWidgets.current
-    val pickWidget = if (widgets != null && saveWidget != null) rememberPageWidgetRequest(widgets) { widgetId, info ->
-        val label = info.loadLabel(context.packageManager).orEmpty().ifBlank { info.provider.packageName }
-        val appName = try {
-            val app = context.packageManager.getApplicationInfo(info.provider.packageName, 0)
-            app.loadLabel(context.packageManager).toString()
-        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
-            info.provider.packageName
-        }
-        val page = PageTarget(url = null, verifiedAt = System.currentTimeMillis(),
-            widget = WidgetPage(info.provider.packageName, info.provider.className, appName))
-        saving = true
-        scope.launch {
-            val id = withContext(kotlinx.coroutines.NonCancellable) {
-                saveWidget(label, page).also { cardId ->
-                    if (cardId == null) widgets.host.deleteAppWidgetId(widgetId) else widgets.bind(cardId, widgetId)
-                }
-            }
-            saving = false
-            if (id == null) message = "组件卡未保存，请重试。" else onClose()
-        }
-    } else null
-    val demonstrate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            result.data?.getStringExtra(PageRouteActivity.ROUTE)?.let { encoded ->
-                demonstrated = encoded
-                source = PageSource.App
-                message = null
-            }
-        }
-    }
     val destination = remember(url) { pageLink(url) }
     val link = destination?.toASCIIString()
     val suggestedTitle = destination?.host.orEmpty().take(40)
-    val route = remember(demonstrated) { demonstrated?.let { Json.decodeFromString<PageRoute>(it) } }
-    val routeTitle = appTitle ?: route?.let { (it.windowTitle?.takeIf { name -> name.isNotBlank() && name != it.appName } ?: it.targetLabel).take(40) }.orEmpty()
-    val web = source == PageSource.Web
-    val review = if (web) confirmed || visited != null else source == PageSource.App && route != null
+    val review = confirmed || visited != null
+    fun submit(name: String, target: PageTarget) {
+        saving = true
+        message = null
+        scope.launch {
+            if (save(name, target)) onClose() else message = "卡片未保存，请重试。"
+            saving = false
+        }
+    }
     if (!previewing) ModalBottomSheet(
         onDismissRequest = { if (!saving) onClose() },
         modifier = Modifier.statusBarsPadding(),
@@ -186,98 +151,12 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                 .padding(horizontal = 20.dp),
         ) {
             DockSheetHeader(
-                title = when (source) {
-                    PageSource.Web -> "保存网页"
-                    PageSource.App -> "保存应用页面"
-                    PageSource.Native -> "原生应用窗口"
-                    PageSource.Control -> "应用操作卡"
-                    null -> "保存页面"
-                },
+                title = if (entry == PageEntry.Application) "添加应用" else "保存网页",
                 onClose = { if (!saving) onClose() },
-                closeLabel = "关闭保存页面",
-                onBack = if (source != null) {
-                    {
-                        if (!saving) {
-                            focus.clearFocus()
-                            source = null
-                            message = null
-                        }
-                    }
-                } else null,
-                backLabel = "返回来源选择",
             )
             Spacer(Modifier.height(14.dp))
-            if (source == null) {
-                DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
-                    Column {
-                        ProfileSettingRow(
-                            icon = Icons.Rounded.Share,
-                            title = "网页链接",
-                            subtitle = "支持预览与框选",
-                            tag = "page_web",
-                            onClick = { source = PageSource.Web },
-                            enabled = !saving,
-                        )
-                        if (Build.VERSION.SDK_INT >= 32) {
-                            HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
-                            ProfileSettingRow(
-                                icon = DockIcons.Layers,
-                                title = "应用操作卡",
-                                subtitle = if (nativePreviewUnavailableReason() == null) "卡内触控" else "分屏操作",
-                                tag = "page_control",
-                                onClick = {
-                                    message = null
-                                    source = PageSource.Control
-                                },
-                                enabled = !saving,
-                            )
-                        }
-                        if (Build.VERSION.SDK_INT >= 33) {
-                            HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
-                            ProfileSettingRow(
-                                icon = DockIcons.AutoAwesomeMosaic,
-                                title = "原生应用窗口",
-                                subtitle = "打开开放首页的应用",
-                                tag = "page_native",
-                                onClick = {
-                                    message = null
-                                    source = PageSource.Native
-                                },
-                                enabled = !saving,
-                            )
-                        }
-                        HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
-                        ProfileSettingRow(
-                            icon = DockIcons.Layers,
-                            title = "应用页面",
-                            subtitle = "记录应用内页面路径",
-                            tag = "page_demonstrate",
-                            onClick = {
-                                if (route == null) demonstrate.launch(Intent(context, PageRouteActivity::class.java))
-                                else source = PageSource.App
-                            },
-                            enabled = !saving,
-                        )
-                        if (pickWidget != null) {
-                            HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
-                            ProfileSettingRow(
-                                icon = DockIcons.AutoAwesomeMosaic,
-                                title = "应用组件",
-                                subtitle = "添加系统桌面小组件",
-                                tag = "page_widget",
-                                onClick = {
-                                    message = null
-                                    pickWidget(null)
-                                },
-                                enabled = !saving,
-                            )
-                        }
-                    }
-                }
-                message?.let { Text(it, Modifier.padding(top = 10.dp), color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
-                Spacer(Modifier.height(16.dp))
-            } else if (source == PageSource.Native || source == PageSource.Control) {
-                ActivityPagePicker(source == PageSource.Control, save, onClose)
+            if (entry == PageEntry.Application) {
+                ActivityPagePicker(saving, ::submit)
             } else {
                 Column(
                     modifier = Modifier
@@ -286,62 +165,43 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                         .padding(vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (web) {
-                        SettingsField(
-                            label = "网页链接",
-                            value = url,
-                            update = {
-                                url = it
-                                visited = null
-                                confirmed = false
-                                message = null
-                            },
-                            tag = "page_link",
-                            type = KeyboardType.Uri,
+                    SettingsField(
+                        label = "网页链接",
+                        value = url,
+                        update = {
+                            url = it
+                            visited = null
+                            confirmed = false
+                            message = null
+                        },
+                        tag = "page_link",
+                        type = KeyboardType.Uri,
+                        enabled = !saving,
+                        hint = "https://…",
+                    )
+                    if (visited != null || confirmed) {
+                        OutlinedButton(
+                            onClick = preview,
+                            modifier = Modifier.testTag("page_trial"),
                             enabled = !saving,
-                            hint = "https://…",
-                        )
-                        if (visited != null || confirmed) {
-                            OutlinedButton(
-                                onClick = preview,
-                                modifier = Modifier.testTag("page_trial"),
-                                enabled = !saving,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
-                            ) {
-                                Text("重新预览", color = DockColors.Text)
-                            }
-                        }
-                    } else if (route != null) {
-                        DockCardFrame(shape = RoundedCornerShape(14.dp), containerColor = DockColors.SurfaceSubtle) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "${route.appName} · ${route.targetLabel}",
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                TextButton({ demonstrate.launch(Intent(context, PageRouteActivity::class.java)) }, enabled = !saving) {
-                                    Text("重新选择页面")
-                                }
-                            }
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
+                        ) {
+                            Text("重新预览", color = DockColors.Text)
                         }
                     }
-                    if (review || web && title.isNotBlank()) {
+                    if (review || title.isNotBlank()) {
                         SettingsField(
-                            label = if (web) "卡片名称（选填）" else "卡片名称",
-                            value = if (web) title else routeTitle,
-                            update = { if (web) title = it.take(40) else appTitle = it.take(40) },
+                            label = "卡片名称（选填）",
+                            value = title,
+                            update = { title = it.take(40) },
                             tag = "page_title",
                             type = KeyboardType.Text,
                             enabled = !saving,
-                            hint = if (web) suggestedTitle else null,
+                            hint = suggestedTitle,
                         )
                     }
-                    if (web && link != null && visited == link) {
+                    if (link != null && visited == link) {
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -362,23 +222,16 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                             }
                         }
                     }
-                    message?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
                 }
                 Spacer(Modifier.height(12.dp))
                 if (review) {
                     Button(
                         onClick = {
-                            val target = PageTarget(if (web) link else null, System.currentTimeMillis(), if (web) null else route)
-                            val name = if (web) title.ifBlank { suggestedTitle } else routeTitle
                             focus.clearFocus()
-                            saving = true
-                            scope.launch {
-                                if (save(name, target)) onClose() else message = "页面卡未保存，请重试。"
-                                saving = false
-                            }
+                            submit(title.ifBlank { suggestedTitle }, PageTarget(link, System.currentTimeMillis()))
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("page_save"),
-                        enabled = !saving && (if (web) confirmed else routeTitle.isNotBlank()),
+                        enabled = !saving && confirmed,
                         shape = RoundedCornerShape(12.dp),
                     ) { Text("保存到空间", fontWeight = FontWeight.SemiBold) }
                 } else {
@@ -391,6 +244,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                 }
                 Spacer(Modifier.height(16.dp))
             }
+            message?.let { Text(it, Modifier.padding(bottom = 12.dp), color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
         }
     }
     if (previewing && link != null) WebPageDialog(suggestedTitle, link, onUsePage = { selected ->
@@ -404,45 +258,28 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
     }) { previewing = false }
 }
 
+/** 这里只确认添加哪个应用；启动方式与页面路径留在卡片详情中选择。 */
 @Composable
-private fun ActivityPagePicker(control: Boolean, save: suspend (String, PageTarget) -> Boolean, onClose: () -> Unit) {
+private fun ActivityPagePicker(saving: Boolean, onAdd: (String, PageTarget) -> Unit) {
     val context = LocalContext.current
-    if (!control && !remember(context) { context.supportsCardActivityEmbedding() }) {
-        Text("这台设备不支持在卡坞内显示其他应用的原生页面。", Modifier.padding(vertical = 16.dp))
-        return
-    }
     var apps by remember { mutableStateOf<List<Pair<ComponentName, String>>?>(null) }
-    LaunchedEffect(context, control) {
+    LaunchedEffect(context) {
         apps = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             @Suppress("DEPRECATION")
             val entries = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            val targets = if (control) {
-                // 调试助手按包打开默认入口；分屏也保存这个组件，避免同一个包的不同图标打开不同页面。
-                entries.map { it.activityInfo.packageName }.distinct().filter { it != context.packageName }.mapNotNull { pkg ->
-                    val launch = pm.getLaunchIntentForPackage(pkg) ?: return@mapNotNull null
-                    val component = launch.component ?: return@mapNotNull null
-                    val info = launch.resolveActivityInfo(pm, 0) ?: return@mapNotNull null
-                    if (info.exported) component to info.loadLabel(pm).toString() else null
-                }
-            } else entries.mapNotNull { entry ->
-                val component = ComponentName(entry.activityInfo.packageName, entry.activityInfo.name)
-                if (context.canEmbedActivity(component)) component to entry.loadLabel(pm).toString() else null
-            }.distinctBy { it.first }
-            targets.sortedBy { it.second }
+            // 每个包只列出系统默认的桌面入口。
+            entries.map { it.activityInfo.packageName }.distinct().filter { it != context.packageName }.mapNotNull { pkg ->
+                val launch = pm.getLaunchIntentForPackage(pkg) ?: return@mapNotNull null
+                val component = launch.component ?: return@mapNotNull null
+                val info = launch.resolveActivityInfo(pm, 0) ?: return@mapNotNull null
+                if (info.exported) component to info.loadLabel(pm).toString() else null
+            }.sortedBy { it.second }
         }
     }
     var component by rememberSaveable { mutableStateOf<String?>(null) }
     var title by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
-    var verified by rememberSaveable { mutableStateOf(false) }
-    var error by rememberSaveable { mutableStateOf<String?>(null) }
-    var writing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        verified = it.resultCode == Activity.RESULT_OK
-        error = if (verified) null else "没有确认原生窗口，未保存卡片。"
-    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -452,7 +289,7 @@ private fun ActivityPagePicker(control: Boolean, save: suspend (String, PageTarg
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         val picked = component
-        if ((control || verified) && picked != null) {
+        if (picked != null) {
             val selectedTarget = remember(picked) { ComponentName.unflattenFromString(picked) }
             val selectedIcon = rememberActivityIcon(selectedTarget)
             DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
@@ -468,37 +305,24 @@ private fun ActivityPagePicker(control: Boolean, save: suspend (String, PageTarg
                         selectedIcon?.let { Image(it, null, Modifier.size(38.dp).clip(RoundedCornerShape(9.dp))) }
                             ?: Icon(DockIcons.Layers, null, Modifier.size(21.dp), tint = DockColors.Text)
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
-                        if (control) {
-                            Text("保存后，轻点空间里的卡面即可直接操作", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                        }
-                    }
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                    TextButton(onClick = { component = null }, enabled = !saving) { Text("重选") }
                 }
             }
             Button(
-                onClick = {
-                    writing = true
-                    scope.launch {
-                        // 操作卡只记录用户选择的桌面入口，此时尚未在来源应用执行操作。
-                        val page = if (control) PageTarget(null, 0L, controlActivity = component)
-                            else PageTarget(null, System.currentTimeMillis(), embeddedActivity = component)
-                        if (save(title, page)) onClose() else error = "卡片未保存，请重试。"
-                        writing = false
-                    }
-                },
-                enabled = !writing,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(if (control) "save_control_page" else "save_native_page"),
+                onClick = { onAdd(title, PageTarget(null, 0L, controlActivity = picked)) },
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_control_page"),
                 shape = RoundedCornerShape(12.dp),
-            ) { Text("保存到空间", fontWeight = FontWeight.SemiBold) }
+            ) { Text("添加", fontWeight = FontWeight.SemiBold) }
         } else {
-            if (control) SettingsField("搜索应用名称", query, { query = it }, "control_app_search", KeyboardType.Text, true)
+            SettingsField("搜索应用名称", query, { query = it }, "control_app_search", KeyboardType.Text, true)
             val choices = apps?.filter { it.second.contains(query.trim(), ignoreCase = true) }
             if (choices == null) {
                 Text("正在查找可用的应用…", Modifier.padding(vertical = 12.dp), color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
             } else if (choices.isEmpty()) {
                 Text(
-                    text = if (control) "没有找到可选择的应用。" else "已安装的应用中，没有向卡坞开放原生首页的应用。",
+                    text = "没有找到可选择的应用。",
                     modifier = Modifier.padding(vertical = 12.dp),
                     color = DockColors.Muted,
                     style = MaterialTheme.typography.bodyMedium,
@@ -514,14 +338,12 @@ private fun ActivityPagePicker(control: Boolean, save: suspend (String, PageTarg
                                     .fillMaxWidth()
                                     .clickable(
                                         role = Role.Button,
-                                        onClickLabel = if (control) "选择应用" else "在卡坞内打开",
+                                        onClickLabel = "选择应用",
                                     ) {
                                         component = target.flattenToString()
                                         title = label
-                                        error = null
-                                        if (!control) open.launch(CardActivityHost.openIntent(context, target, label))
                                     }
-                                    .testTag((if (control) "control_" else "native_") + target.flattenToString())
+                                    .testTag("control_" + target.flattenToString())
                                     .heightIn(min = 56.dp)
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -550,7 +372,6 @@ private fun ActivityPagePicker(control: Boolean, save: suspend (String, PageTarg
                 }
             }
         }
-        error?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -568,87 +389,8 @@ internal fun Context.openRecordedRoute(route: PageRoute) {
 
 /** 页面卡没有任务字段。保留确认时间，打开时由来源应用或浏览器恢复其当前状态。 */
 @Composable
-internal fun PageCardContent(cardId: String, page: PageTarget, cardTitle: String = "应用操作卡", setCover: (String) -> Unit) {
+internal fun PageCardContent(cardId: String, page: PageTarget, setCover: (String) -> Unit) {
     val context = LocalContext.current
-    page.controlActivity?.let { component ->
-        val target = ComponentName.unflattenFromString(component) ?: return
-        val split = { context.startActivity(AppControlActivity.intent(context, target, cardTitle)) }
-        val connected = nativePreviewUnavailableReason() == null
-        val appIcon = rememberActivityIcon(target)
-        DockCardFrame(shape = RoundedCornerShape(18.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(DockColors.SurfaceSubtle),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        appIcon?.let { Image(it, null, Modifier.size(36.dp).clip(RoundedCornerShape(9.dp))) }
-                            ?: Icon(DockIcons.Layers, null, Modifier.size(20.dp), tint = DockColors.Text)
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(cardTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (connected) DockColors.Success else DockColors.OutlineStrong),
-                            )
-                            Text(
-                                text = if (connected) "支持卡内触控" else "分屏模式",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DockColors.Muted,
-                            )
-                        }
-                    }
-                }
-                if (connected) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { context.startActivity(context.controlPreviewIntent(target, cardId)) },
-                            modifier = Modifier.weight(1f).heightIn(min = 46.dp).testTag("open_control_touch"),
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text("卡内触控", fontWeight = FontWeight.SemiBold) }
-                        OutlinedButton(
-                            onClick = split,
-                            modifier = Modifier.weight(1f).heightIn(min = 46.dp).testTag("open_control_activity"),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
-                        ) { Text("分屏操作", color = DockColors.Text) }
-                    }
-                } else {
-                    Button(
-                        onClick = split,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("open_control_activity"),
-                        shape = RoundedCornerShape(12.dp),
-                    ) { Text("分屏操作", fontWeight = FontWeight.SemiBold) }
-                }
-            }
-        }
-        return
-    }
-    if (page.embeddedActivity != null) {
-        val target = ComponentName.unflattenFromString(page.embeddedActivity.orEmpty()) ?: return
-        DockCardFrame(shape = RoundedCornerShape(18.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(cardTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
-                Text("原生应用窗口", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                Button(
-                    onClick = { context.startActivity(CardActivityHost.openIntent(context, target, "原生应用窗口")) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("open_native_activity"),
-                    shape = RoundedCornerShape(12.dp),
-                ) { Text("在卡坞内操作", fontWeight = FontWeight.SemiBold) }
-            }
-        }
-        return
-    }
     val widgetPage = page.widget
     if (widgetPage != null) {
         val widgets = LocalCoverWidgets.current ?: return
@@ -1011,8 +753,7 @@ internal fun CardCoverSettings(card: CardRecord, setCover: (String?) -> Unit) {
     val hasWidget = widgetId != null && widgets.manager.getAppWidgetInfo(widgetId) != null
     val sourcePackage = card.sourceRoute()?.packageName ?: card.livePackage()
     val source = when {
-        card.page?.controlActivity != null -> "应用操作入口"
-        card.page?.embeddedActivity != null -> "原生应用窗口入口"
+        (card.page?.controlActivity ?: card.page?.embeddedActivity) != null -> "应用入口"
         card.page?.widget != null -> "应用组件"
         sourcePackage != null -> when {
             nativePreviewUnavailableReason() == null -> "实时应用"

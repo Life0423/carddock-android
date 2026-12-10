@@ -49,6 +49,14 @@ class PhoneAutomationToolsTest {
         assertEquals(0, PhoneAutomationEngine.find(tree(), PhoneAutomationEngine.Query(text = "123456"), 20)["total"]!!.jsonPrimitive.content.toInt())
     }
 
+    @Test fun matchingNodesKeepTheirOwnWindowPackageInSplitScreen() {
+        val screen = tree()
+        val window = screen.windows.single()
+        val both = screen.copy(windows = listOf(window, window.copy(packageName = "com.example.other")))
+        val hits = PhoneAutomationEngine.find(both, PhoneAutomationEngine.Query(text = "午餐"), 20)["matches"]!!.jsonArray
+        assertEquals(listOf("com.example.app", "com.example.other"), hits.map { it.jsonObject["windowPackage"]!!.jsonPrimitive.content })
+    }
+
     @Test fun queryReturnsClickableAncestorForTextOnlyChild() {
         val screen = ScreenSnapshot("p1", "com.example.app", emptyList(), 1080, 2400, windows = listOf(
             UiWindowTree(1, "application", 0, null, "com.example.app", true, true, listOf(

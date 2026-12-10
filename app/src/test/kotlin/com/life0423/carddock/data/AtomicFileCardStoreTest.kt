@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.core.util.AtomicFile
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
+import com.life0423.carddock.core.model.CompareGroupField
+import com.life0423.carddock.core.model.ComparisonFieldReading
 import com.life0423.carddock.core.model.SpaceRecords
 import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.FieldValue
@@ -38,7 +40,7 @@ import org.robolectric.annotation.Config
  * 两把锁互不相让，读回校验会偶发失败。入口冒烟仍用真实 Application。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(application = Application::class)
 class AtomicFileCardStoreTest {
     private lateinit var context: Context
     private lateinit var baseFile: File
@@ -156,13 +158,27 @@ class AtomicFileCardStoreTest {
         val invalid = listOf(
             listOf(group.copy(memberCardIds = listOf(card.id, "missing"))),
             listOf(group.copy(memberCardIds = listOf(card.id, card.id))),
-            listOf(group, group.copy(id = "another")),
+            listOf(group, group.copy(name = "同标识")),
             listOf(group.copy(name = " ")),
         )
         invalid.forEach { groups ->
             assertThrows(IOException::class.java) { runBlocking { newStore().saveSpace(space.copy(groups = groups)) } }
             assertEquals(space, newStore().loadSpace())
         }
+    }
+
+    @Test
+    fun comparisonReadingsFieldsAndSharedMembersSurviveDiskRoundTrip() = runBlocking {
+        val base = exampleCard()
+        val read = ComparisonFieldReading("价格", "17元", "app.b", "B", "牛肉饭", 321L)
+        val sampled = CardRecord("sample-b", "B 牛肉饭", comparisonReadings = listOf(read), comparisonExpectedObject = "小份牛肉饭",
+            snapshot = CardSnapshot(listOf(FieldValue("价格", "价格", "17元")), 321L, "B"))
+        val a = CompareGroup("a", "价格", listOf(base.id, sampled.id), "同店同规格",
+            listOf(CompareGroupField("门店", true), CompareGroupField("价格")))
+        val space = SpaceRecords(listOf(base, sampled), listOf(a, a.copy(id = "b", name = "另一个标准")))
+        newStore().saveSpace(space)
+        assertEquals(space, newStore().loadSpace())
+        assertEquals("app.b", newStore().loadSpace()!!.cards.last().comparisonSourcePackage)
     }
 
     @Test
@@ -223,6 +239,25 @@ class AtomicFileCardStoreTest {
             }
         }
         assertEquals(listOf(card), newStore().load())
+    }
+
+    @Test
+    fun sameAppShortcutSurvivesReloadWhileMixedTargetsDoNotReplaceSavedCards() = runBlocking {
+        val route = PageRoute("books.app", "阅读器", emptyList(), "书架")
+        val app = PageTarget(null, 123, route, controlActivity = "books.app/.Main")
+        val oldWindow = app.copy(controlActivity = null, embeddedActivity = "books.app/.Window")
+        val cards = listOf(CardRecord("books", "阅读", page = app), CardRecord("window", "阅读窗口", page = oldWindow))
+        newStore().save(cards)
+        val invalid = listOf(
+            app.copy(route = route.copy(packageName = "maps.app")),
+            app.copy(embeddedActivity = oldWindow.embeddedActivity),
+            app.copy(url = "https://example.org"),
+            app.copy(controlActivity = null, widget = WidgetPage("books.app", ".Widget", "书架")),
+        )
+        for (target in invalid) {
+            assertThrows(IOException::class.java) { runBlocking { newStore().save(listOf(cards.first().copy(page = target))) } }
+        }
+        assertEquals(cards, newStore().load())
     }
 
     @Test

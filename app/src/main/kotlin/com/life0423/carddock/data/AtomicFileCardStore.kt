@@ -1,7 +1,6 @@
 package com.life0423.carddock.data
 
 import android.content.Context
-import androidx.core.util.AtomicFile
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.model.SpaceRecords
@@ -30,7 +29,7 @@ import kotlinx.serialization.json.Json
  * load 也要占这把锁：openRead 在正式文件还在时会删掉未完成的 .new。
  */
 class AtomicFileCardStore(context: Context, private val json: Json) : CardStore {
-    private val file = AtomicFile(File(context.applicationContext.filesDir, FILE_NAME))
+    private val file = CollectionFile(File(context.applicationContext.filesDir, FILE_NAME))
     private val lock = lockFor(file.baseFile)
 
     /**
@@ -112,22 +111,30 @@ class AtomicFileCardStore(context: Context, private val json: Json) : CardStore 
                 throw IOException("Invalid or duplicate card identity")
             }
             val rule = card.rule
-            if (rule == null && card.page == null || rule != null && (card.page != null || card.kind == null)) {
+            if (card.phoneRoute && (rule != null || card.page != null) ||
+                !card.phoneRoute && rule == null && card.page == null && card.comparisonReadings.isEmpty() ||
+                rule != null && (card.page != null || card.kind == null)) {
                 throw IOException("Invalid card target")
             }
             card.page?.let { target ->
                 val component = target.controlActivity ?: target.embeddedActivity
-                if (listOfNotNull(target.url, target.route, target.widget, target.embeddedActivity, target.controlActivity).size != 1 ||
-                    component?.let { android.content.ComponentName.unflattenFromString(it) == null } == true)
+                // 老页面卡以路线为唯一来源；应用卡的路线是同一应用内可选的直达入口。
+                val route = target.route
+                val standaloneRoute = route.takeIf { component == null }
+                if (listOfNotNull(target.url, standaloneRoute, target.widget, target.embeddedActivity, target.controlActivity).size != 1)
                     throw IOException("Invalid page target")
+                if (component != null) {
+                    val app = android.content.ComponentName.unflattenFromString(component) ?: throw IOException("Invalid page component")
+                    if (route != null && route.packageName != app.packageName) throw IOException("Page route belongs to another app")
+                }
             }
             rule?.let(RuleValidator::validate)?.let { throw IOException("Invalid stored rule: ${it.code}") }
         }
         val groupIds = mutableSetOf<String>()
-        val assigned = mutableSetOf<String>()
         for (group in space.groups) {
             if (group.id.isBlank() || !groupIds.add(group.id) || group.name.isBlank() || group.name.length > 30 ||
-                group.memberCardIds.size < 2 || group.memberCardIds.any { it !in ids || !assigned.add(it) }) {
+                group.memberCardIds.size < 2 || group.memberCardIds.size != group.memberCardIds.toSet().size ||
+                group.memberCardIds.any { it !in ids }) {
                 throw IOException("Invalid comparison group or member reference")
             }
         }

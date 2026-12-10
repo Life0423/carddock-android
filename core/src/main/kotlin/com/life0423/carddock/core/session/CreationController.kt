@@ -200,6 +200,7 @@ internal class CreationController(
                     if (existing.id == card.id) existing.copy(
                         title = card.title, kind = card.kind, rule = card.rule,
                         snapshot = card.snapshot, originalPrompt = card.originalPrompt, run = card.run,
+                        guidedComparison = existing.guidedComparison.takeIf { existing.rule == card.rule },
                         cloud = card.cloud ?: existing.cloud, category = if (card.cloud != null) card.category else existing.category,
                     ) else existing
                 }

@@ -18,6 +18,7 @@ internal data class CloudCard(
             ?: UUID.nameUUIDFromBytes((scope + "/" + card.id).toByteArray(Charsets.UTF_8)).toString()
 
         fun from(card: CardRecord, catalog: List<TemplateDefinition>, scope: String): CloudCard? {
+            if (card.comparisonReadings.isNotEmpty()) return null
             val rule = card.rule?.takeIf { SkillFile.portableTemplate(it, catalog) != null }
             val url = card.page?.url
             if (rule == null && url == null) return null
@@ -36,8 +37,8 @@ internal data class CloudDocument(val cards: List<CloudCard>, val groups: List<C
     fun merge(selected: List<CloudCard>, localGroups: List<CompareGroup>): CloudDocument {
         val combined = (cards + selected).associateBy { it.id }
         val selectedIds = selected.map { it.id }.toSet()
-        val addedGroups = localGroups.filter { g -> g.memberCardIds.all { it in selectedIds } }
-        // 本机取回的组有新的本地 ID，同一批云卡只能属于一个本地对比组。
+        val addedGroups = localGroups.filter { g -> g.fields.isEmpty() && g.criterion.isEmpty() && g.memberCardIds.all { it in selectedIds } }
+        // 云端只承载普通卡片组合。相同组合可能是云组取回后重新分享。
         val merged = groups.distinctBy { it.memberCardIds.toSet() }.associateBy { it.id }.toMutableMap()
         for (group in addedGroups) {
             val id = merged[group.id]?.id ?: merged.values.firstOrNull {

@@ -115,6 +115,11 @@ private fun CardDockAppContent(
     openAccessibilitySettings: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(DockTab.Space) }
+    var creationId by rememberSaveable { mutableStateOf<String?>(null) }
+    var compareCreationId by rememberSaveable { mutableStateOf<String?>(null) }
+    var comparingExisting by rememberSaveable { mutableStateOf(false) }
+    var creationHistory by rememberSaveable { mutableStateOf(false) }
+    var returnToSpace by rememberSaveable { mutableStateOf(false) }
     var browsingChats by rememberSaveable { mutableStateOf(false) }
     var chatCardId by rememberSaveable { mutableStateOf<String?>(null) }
     var groupAssistant by rememberSaveable { mutableStateOf(false) }
@@ -124,6 +129,7 @@ private fun CardDockAppContent(
     var groupId by rememberSaveable { mutableStateOf<String?>(null) }
     var space by rememberSaveable { mutableStateOf(SpacePage.Cards) }
     var cloudPage by rememberSaveable { mutableStateOf<PendingCloudPage?>(null) }
+    var pageEntry by rememberSaveable { mutableStateOf(PageEntry.Web) }
     var pageDraftTitle by rememberSaveable { mutableStateOf("") }
     var orderCreator by rememberSaveable { mutableStateOf(false) }
     var beforeSave by rememberSaveable { mutableStateOf<List<String>?>(null) }
@@ -139,6 +145,17 @@ private fun CardDockAppContent(
     val snackbar = remember { SnackbarHostState() }
     val application = LocalContext.current.applicationContext as Application
     val conversations = viewModel { AssistantConversations(application) }
+    fun startCompare() {
+        compareCreationId = java.util.UUID.randomUUID().toString()
+        assistantModel = false
+        tab = DockTab.Assistant
+    }
+    fun startTask() {
+        returnToSpace = tab == DockTab.Space
+        creationId = java.util.UUID.randomUUID().toString()
+        groupAssistant = false; assistantModel = false
+        tab = DockTab.Assistant
+    }
     val viewportCrops = remember(application) { ViewportCropStore(application) }
     val webHistory = remember { mutableMapOf<Pair<String, String>, Bundle>() }
 
@@ -184,10 +201,14 @@ private fun CardDockAppContent(
             state.draft == null && pageDraft == null,
     ) { tab = DockTab.Space }
 
+    if (comparingExisting) GroupEditor(state, state.cards, actions, onSaved = {
+        comparingExisting = false; compareCreationId = null; tab = DockTab.Space
+    }) { comparingExisting = false }
+
     val navItems = remember {
         DockTab.entries.map { DockNavItem(it.label, it.tag, it.icon()) }
     }
-    val showTabs = card == null && group == null && (
+    val showTabs = card == null && group == null && creationId == null && compareCreationId == null && !creationHistory && (
         tab != DockTab.Assistant || browsingChats || groupAssistant || assistantModel ||
             (chatCard == null && !chatKeyboardVisible)
         )
@@ -223,7 +244,8 @@ private fun CardDockAppContent(
                                 webHistory = webHistory,
                                 currentSpace = currentSpace,
                                 onSelectSpace = { space = it },
-                                onCreatePage = { pageDraft = "" },
+                                onCreateTask = ::startTask, onCreateCompare = ::startCompare,
+                                onCreatePage = { pageEntry = it; pageDraft = "" },
                                 onBrowseTemplates = openTemplateCatalog,
                                 onOpenCard = { groupId = null; cardId = it },
                                 onOpenGroup = { cardId = null; groupId = it },
@@ -260,6 +282,7 @@ private fun CardDockAppContent(
                                         actions = actions,
                                         compare = currentSpace == SpacePage.Compare,
                                         back = { space = SpacePage.Cards },
+                                        onCreateTask = ::startTask, onCreateCompare = ::startCompare,
                                         openCard = { cardId = it },
                                         openGroup = { groupId = it },
                                         currentSpace = currentSpace,
@@ -275,6 +298,27 @@ private fun CardDockAppContent(
                             assistantModel -> PreviewWindow("模型设置", { assistantModel = false }) {
                                 ModelSettingsScreen(initiallyEditing = true, onClose = { assistantModel = false })
                             }
+                            compareCreationId != null -> androidx.compose.runtime.key(compareCreationId) {
+                                CompareCreationChat(requireNotNull(compareCreationId), actions,
+                                    onBack = { compareCreationId = null; tab = DockTab.Space },
+                                    onSaved = { saved -> compareCreationId = null; groupId = saved; tab = DockTab.Space; space = SpacePage.Compare },
+                                    onChooseExisting = { comparingExisting = true },
+                                    onModelSettings = { assistantModel = true })
+                            }
+                            creationId != null -> androidx.compose.runtime.key(creationId) {
+                                TaskCreationChat(requireNotNull(creationId), conversations, actions,
+                                    onBack = { creationId = null; if (returnToSpace && !creationHistory) tab = DockTab.Space },
+                                    onHistory = { creationId = null; creationHistory = true },
+                                    onSettings = { assistantModel = true },
+                                    onCard = { cardId = it }, onFork = { prompt ->
+                                        startTask()
+                                        conversations.drafts.edit().putString("task:$creationId", prompt).apply()
+                                    })
+                            }
+                            creationHistory -> TaskCreationHistory(conversations, open = { creationId = it }, create = ::startTask, back = {
+                                creationHistory = false
+                                if (returnToSpace) tab = DockTab.Space
+                            })
                             groupAssistant -> {
                                 BackHandler { groupAssistant = false }
                                 AssistantScreen(
@@ -295,7 +339,13 @@ private fun CardDockAppContent(
                                     conversations,
                                     chatKeyboardVisible,
                                     onBrowse = { browsingChats = true },
-                                    onSelect = { chatCardId = it; browsingChats = false },
+                                    onSelect = { selected ->
+                                        val linked = selected?.let { id -> conversations.creations.values.find { it.cardId == id } }
+                                        if (linked != null) {
+                                            creationId = linked.id; returnToSpace = false
+                                        } else { chatCardId = selected; browsingChats = false }
+                                    },
+                                    onCreationHistory = { returnToSpace = false; creationHistory = true },
                                     onOpenCard = { cardId = it },
                                     onWorkspace = { groupAssistant = true },
                                     onSettings = { assistantModel = true },
@@ -364,7 +414,7 @@ private fun CardDockAppContent(
                 } else {
                     // 主界面层：独立 AnimatedVisibility 保证 SaveableStateProvider 永不重复挂载，同时与详情层共享物理边界。
                     AnimatedVisibility(
-                        visible = card == null && group == null,
+                        visible = group == null && (card == null || card.page?.let { it.controlActivity != null || it.embeddedActivity != null || it.route != null } == true),
                         enter = fadeIn(tween(200)),
                         exit = fadeOut(tween(180)),
                     ) {
@@ -388,14 +438,12 @@ private fun CardDockAppContent(
                                 LocalSharedTransitionScope provides sharedScope,
                                 LocalAnimatedVisibilityScope provides this,
                             ) {
-                                PreviewWindow(
-                                    title = activeCard.title,
-                                    onBack = { cardId = null },
-                                    closeLabel = "收起",
-                                    sharedKey = "card_${activeCard.id}",
-                                ) {
-                                    CardDetail(activeCard, actions)
-                                }
+                                val creation = conversations.creations.values.find { it.cardId == activeCard.id }
+                                CardWindow(activeCard, actions, { cardId = null }, "card_${activeCard.id}",
+                                    onCreationChat = creation?.let { thread -> {
+                                        returnToSpace = tab == DockTab.Space
+                                        cardId = null; creationId = thread.id; tab = DockTab.Assistant
+                                    } })
                             }
                         }
                     }
@@ -431,8 +479,6 @@ private fun CardDockAppContent(
     }
 
     val overlayHost = remember { FullScreenOverlayHost() }
-    var lastOverlay by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
-    if (overlayHost.content != null) lastOverlay = overlayHost.content
     val hostContext = LocalContext.current
     val appIsDark = DockColors.isDark
     val effectiveDarkBars = overlayHost.darkSystemBars ?: appIsDark
@@ -451,7 +497,8 @@ private fun CardDockAppContent(
             val backgroundSemantics = if (overlayHost.content != null) Modifier.clearAndSetSemantics {} else Modifier
             Box(Modifier.fillMaxSize().then(backgroundSemantics)) {
                 if (enableSharedTransitions) {
-                    // Robolectric 软件离屏截图不支持 RenderNode，跳过共享元素转场。
+                    // 真机与模拟器硬件加速环境启用完整 SharedTransitionLayout 共享元素容器转场；
+                    // Robolectric 软件离屏截图（Canvas.drawRenderNode 不支持）下跳过 RenderNode 层。
                     SharedTransitionLayout {
                         AppShellScaffold(sharedScope = this)
                     }
@@ -459,15 +506,10 @@ private fun CardDockAppContent(
                     AppShellScaffold(sharedScope = null)
                 }
             }
-            AnimatedVisibility(
-                visible = overlayHost.content != null,
-                // 让浮层的空白区域也接收命中，避免触控落到下层卡片。
-                modifier = Modifier.fillMaxSize().pointerInput(Unit) {},
-                enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.98f, animationSpec = tween(170)),
-                exit = fadeOut(tween(110)),
-            ) {
-                (overlayHost.content ?: lastOverlay)?.let { overlay ->
-                    Box(Modifier.fillMaxSize()) { overlay() }
+            // 不透明全屏浮层（网页预览 / 框选器）直接无透底挂载，彻底消除首 ~0.1s 透明淡入叠加底层标题的残影。
+            overlayHost.content?.let { overlay ->
+                Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
+                    overlay()
                 }
             }
         }
@@ -501,26 +543,16 @@ private fun CardDockAppContent(
             PageCreator(
                 initial,
                 initialTitle = pageDraftTitle,
-                saveWidget = if (cloudPage == null) { title, target ->
-                    actions.saveWidgetPage(title, target)?.also {
-                        tab = DockTab.Space
-                        space = SpacePage.Cards
-                        groupId = null
-                        cardId = it
-                    }
-                } else null,
+                entry = pageEntry,
                 save = { title, target ->
                     val source = cloudPage
                     beforeSave = if (source?.localId == null) state.cards.map { it.id } else null
-                    val saved = if (source == null) {
-                        actions.savePage(title, target)
-                    } else {
+                    val saved = if (source == null) actions.savePage(title, target) else
                         actions.saveCloudPage(title, target, CloudCardKey(source.scope, source.remoteId), source.localId, source.category)
-                    }
                     if (!saved) beforeSave = null else if (source?.localId != null) cardId = source.localId
                     saved
                 },
-                onClose = { pageDraft = null; pageDraftTitle = ""; cloudPage = null },
+                onClose = { pageDraft = null; pageEntry = PageEntry.Web; pageDraftTitle = ""; cloudPage = null },
             )
         }
     }

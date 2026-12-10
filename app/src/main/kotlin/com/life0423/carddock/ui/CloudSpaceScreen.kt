@@ -107,7 +107,7 @@ internal fun CloudSpaceScreen(
                             modifier = Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)).background(DockColors.AccentSoft),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(DockIcons.Layers, null, tint = DockColors.Accent, modifier = Modifier.size(21.dp))
+                            Icon(DockIcons.CloudSync, null, tint = DockColors.Accent, modifier = Modifier.size(21.dp))
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text("云空间同步", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
@@ -245,14 +245,12 @@ internal fun CloudSpaceScreen(
                                         if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp), thickness = 0.5.dp, color = DockColors.Outline)
                                         val members = group.memberCardIds.mapNotNull { verified[it]?.id }
                                         val missing = group.memberCardIds.size - members.size
-                                        val existing = state.groups.firstOrNull { it.memberCardIds.toSet() == members.toSet() }
-                                        val conflict = state.groups.any { local -> local.memberCardIds.any { it in members } }
+                                        val existing = state.groups.firstOrNull { it.fields.isEmpty() && it.criterion.isEmpty() && it.memberCardIds.toSet() == members.toSet() }
                                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(group.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
                                             when {
                                                 missing > 0 -> Text("请先在本机核验剩余 ${missing} 张成员卡。", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
                                                 existing != null -> Text("本机已有对比组「${existing.name}」。", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                                                conflict -> Text("成员已在其他本机对比组中。", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
                                                 else -> OutlinedButton(
                                                     onClick = { onCreateGroup(group.name, members) },
                                                     shape = RoundedCornerShape(10.dp),
@@ -309,7 +307,7 @@ internal fun CloudSpaceScreen(
                     DockDialog(
                         onDismissRequest = { sharing = false },
                         title = "选择要共享的卡片",
-                        message = "成员可见卡名、分类、规则或页面链接，以及完整选中的对比组。本机资料、账号绑定和运行结果保存在此设备。",
+                        message = "成员可见卡名、分类、规则或页面链接，以及完整选中的普通对比组。助手对比的口径、来源读数和截图仅保存在本机。",
                         confirmText = "同步所选",
                         confirmEnabled = ids.isNotEmpty(),
                         onConfirm = {

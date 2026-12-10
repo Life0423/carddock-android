@@ -43,6 +43,7 @@ data class DockPalette(
     val success: Color,
     val successSoft: Color,
     val error: Color,
+    val errorSoft: Color,
     val floatingDock: Color,
     val cardTopHighlight: Color,
     val heroDarkStart: Color,
@@ -68,6 +69,7 @@ val LightDockPalette = DockPalette(
     success = Color(0xFF10B981),
     successSoft = Color(0xFFECFDF5),
     error = Color(0xFFDC2626),
+    errorSoft = Color(0xFFFEF2F2),
     floatingDock = Color(0xFAFFFFFF),
     cardTopHighlight = Color(0x00FFFFFF),
     heroDarkStart = Color(0xFF141824),
@@ -93,6 +95,7 @@ val DarkDockPalette = DockPalette(
     success = Color(0xFF34D399),
     successSoft = Color(0x2434D399),
     error = Color(0xFFF87171),
+    errorSoft = Color(0x24F87171),
     floatingDock = Color(0xFA12141A),
     cardTopHighlight = Color(0x1AFFFFFF),
     heroDarkStart = Color(0xFF111520),
@@ -172,6 +175,9 @@ object DockColors {
     val Error: Color
         @Composable @ReadOnlyComposable get() = palette.error
 
+    val ErrorSoft: Color
+        @Composable @ReadOnlyComposable get() = palette.errorSoft
+
     val FloatingDock: Color
         @Composable @ReadOnlyComposable get() = palette.floatingDock
 
@@ -196,6 +202,11 @@ private fun dockColorScheme(p: DockPalette) = if (p.isDark) {
         onSurface = p.ink,
         surfaceVariant = p.surfaceSubtle,
         onSurfaceVariant = p.muted,
+        surfaceContainerLowest = p.background,
+        surfaceContainerLow = p.surfaceSubtle,
+        surfaceContainer = p.surface,
+        surfaceContainerHigh = p.surface,
+        surfaceContainerHighest = p.raised,
         outline = p.outlineStrong,
         outlineVariant = p.outline,
         error = p.error,
@@ -217,6 +228,11 @@ private fun dockColorScheme(p: DockPalette) = if (p.isDark) {
         onSurface = p.ink,
         surfaceVariant = p.surfaceSubtle,
         onSurfaceVariant = p.muted,
+        surfaceContainerLowest = p.background,
+        surfaceContainerLow = p.surfaceSubtle,
+        surfaceContainer = p.surface,
+        surfaceContainerHigh = p.surface,
+        surfaceContainerHighest = p.raised,
         outline = p.outlineStrong,
         outlineVariant = p.outline,
         error = p.error,

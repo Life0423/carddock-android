@@ -77,7 +77,17 @@ data class CardRecord(
     val attachments: List<CardAttachment> = emptyList(),
     val category: String? = null,
     val cloud: CloudCardKey? = null,
-)
+    /** 卡片 ID 同时引用手机助手的独立路线实例。 */
+    val phoneRoute: Boolean = false,
+    val phoneDefaultTitle: String? = null,
+    val refreshSchedule: CardRefreshSchedule? = null,
+    val refreshPendingAt: Long? = null,
+    val guidedComparison: GuidedComparison? = null,
+    val comparisonReadings: List<ComparisonFieldReading> = emptyList(),
+    val comparisonExpectedObject: String? = null,
+) {
+    val comparisonSourcePackage: String? get() = comparisonReadings.firstOrNull()?.packageName
+}
 
 @Serializable
 data class CloudCardKey(val scope: String, val id: String)
@@ -99,16 +109,18 @@ data class PageRoute(
     val targetLabel: String,
     val windowTitle: String? = null,
     val secondLabel: String? = null,
+    val targetIsTab: Boolean = false,
 ) {
     /** 子页和入口常有同名文字；核对录制时一起确认的窗口标题或第二项页面标识。 */
-    fun matches(title: String?, labels: Set<String>, headings: Set<String> = emptySet()): Boolean =
-        targetLabel in labels && (windowTitle == null || windowTitle == title || title == appName && windowTitle in headings) &&
-            (secondLabel == null || secondLabel in labels)
+    fun matches(title: String?, labels: Set<String>, headings: Set<String> = emptySet(), tabs: Map<String, Boolean> = emptyMap()): Boolean =
+        (if (targetIsTab) tabs[targetLabel] == true else targetLabel in labels) && (windowTitle == null || windowTitle == title || title == appName && windowTitle in headings) &&
+            (secondLabel == null || if (targetIsTab) secondLabel in tabs else secondLabel in labels)
 }
 
 /** 点击以入口文字定位；滚动以列表内当时可见的文字及方向定位。 */
 @Serializable
-data class PageNavigationStep(val label: String, val scrollForward: Boolean? = null, val windowTitle: String? = null)
+data class PageNavigationStep(val label: String, val scrollForward: Boolean? = null, val windowTitle: String? = null,
+                              val isTab: Boolean = false)
 
 /** 一条可试运行的演示模板。examplePrompt 只负责预填，编译器仍按用户最终输入分流，不按模板 id。 */
 @Serializable

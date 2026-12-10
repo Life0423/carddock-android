@@ -16,7 +16,12 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import androidx.core.widget.doAfterTextChanged
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -25,6 +30,7 @@ import com.life0423.carddock.core.model.PageRoute
 import androidx.compose.ui.graphics.toArgb
 import com.life0423.carddock.ui.theme.dockPaletteFor
 import com.life0423.carddock.MainActivity
+import com.life0423.carddock.core.model.ComparisonFieldReading
 import com.life0423.carddock.core.port.DeviceResponse
 import com.life0423.carddock.core.port.DeviceSnapshot
 import kotlinx.coroutines.CompletableDeferred
@@ -55,6 +61,17 @@ class PageRouteService : AccessibilityService() {
     internal var selectedField: String? = null
         private set
     private var choosingField = false
+    private var taskHandoff = false
+    private var subject: String? = null
+    private var latestChapter = false
+    private var compareFields: List<String> = emptyList()
+    internal var comparisonResult: List<ComparisonFieldReading>? = null
+        private set
+    private var sampleInRow = false
+    private var recordingTaskRoute = false
+    private var sample: TaskPageEvidence? = null
+    internal var taskEvidence: TaskPageEvidence? = null
+        private set
     private data class FieldRead(val target: PageFieldTarget, val key: String, val result: CompletableDeferred<DeviceResponse>)
     private var fieldRead: FieldRead? = null
 
@@ -69,11 +86,18 @@ class PageRouteService : AccessibilityService() {
     }
 
     /** 从卡坞选定来源后建立一次示范或重放会话。上次被取消的路线不会混入本次。 */
-    internal fun start(owner: String, packageName: String, label: String, route: PageRoute?, pickField: Boolean = false) {
+    internal fun start(owner: String, packageName: String, label: String, route: PageRoute?, pickField: Boolean = false,
+                       taskHandoff: Boolean = false, subject: String? = null, latestChapter: Boolean = false,
+                       compareFields: List<String> = emptyList()) {
         prepareSource(packageName, label)
         navigationOwner = owner
         choosingField = pickField
-        if (route == null) recordBar("选择前往目标页的入口")
+        this.taskHandoff = taskHandoff
+        this.compareFields = compareFields
+        this.latestChapter = latestChapter
+        this.subject = subject?.trim()?.takeIf { it.isNotEmpty() }
+        if (taskHandoff) handoffBar("打开要检查的页面，准备好后交给卡坞。")
+        else if (route == null) recordBar("选择前往目标页的入口")
         else replayRoute(route)
     }
 
@@ -86,6 +110,12 @@ class PageRouteService : AccessibilityService() {
         verified = null
         selectedField = null
         choosingField = false
+        taskHandoff = false
+        recordingTaskRoute = false
+        taskEvidence = null
+        compareFields = emptyList()
+        comparisonResult = null
+        sample = null
         verifying = false
         nextStep = 0
         steps.clear()
@@ -98,11 +128,14 @@ class PageRouteService : AccessibilityService() {
         stop()
     }
 
-    private fun recordBar(message: String) = show(message, buildList {
+    private fun recordBar(message: String) {
+        if (taskHandoff) { handoffBar(message); return }
+        show(message, buildList {
         if (steps.isNotEmpty()) add("选目标" to { pick(target = true) })
         add("选导航" to { pick(target = false) })
         add("取消" to ::returnToCardDock)
-    })
+        })
+    }
 
     private fun pick(target: Boolean) {
         val screen = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source)
@@ -110,44 +143,102 @@ class PageRouteService : AccessibilityService() {
             recordBar("请回到来源页面，完成登录或收起键盘后重试。")
             return
         }
-        val navigation = screen.actions.keys.associateWith { PageNavigationStep(it) }.toMutableMap()
-        for (forward in listOf(true, false)) {
-            // 在列表边缘取实际可见文字，重放时只有同一列表仍含该标识才允许滚动。
-            val candidates = screen.scrolls.keys.filter { it.scrollForward == forward }
-            val step = if (forward) candidates.lastOrNull() else candidates.firstOrNull()
-            if (step != null) navigation[if (forward) "向下浏览 · ${step.label}" else "向上浏览 · ${step.label}"] = step
-        }
-        val choices = if (target) screen.labels - seenBefore else navigation.keys
-        if (choices.isEmpty()) {
-            val message = if (target) "当前页面没有新的目标标识" else "当前页面没有可单独操作的导航入口"
-            show(message, buildList {
-                if (steps.isNotEmpty()) add("上一步" to { recordBar("已示范 ${steps.size} 步") })
-                add("返回建卡" to ::returnToCardDock)
-                add("再试一次" to { pick(target) })
-            })
-            return
-        }
-        val message = if (target) "选择能辨认此页的文字" else "选择本次要进入的项目"
-        show(message, listOf("返回" to { recordBar("已演示 ${steps.size} 步") }), choices.toList()) { label ->
-            val current = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source)
-            if (target && current != null && label in current.labels && label !in seenBefore) {
-                if (current.title != null && current.title != appName && current.title != label) {
+        val back = "返回" to { recordBar("已演示 ${steps.size} 步") }
+        if (target) {
+            val choices = screen.labels - seenBefore
+            if (choices.isEmpty()) {
+                recordBar("当前页面没有新的目标标识")
+                return
+            }
+            show("选择能辨认此页的文字", listOf(back), choices.toList()) { label ->
+                val current = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source)
+                if (current == null || label !in current.labels || label in seenBefore) {
+                    recordBar("页面已经变化，请重新选择。")
+                } else if (current.title != null && current.title != appName && current.title != label) {
                     verifyFromStart(PageRoute(source, appName, steps.toList(), label, current.title))
                 } else {
-                    val others = current.labels - label
-                    show("再选一个能区分此页的标识", listOf("返回" to { pick(true) }), others.toList()) { second ->
+                    show("再选一个能区分此页的标识", listOf("返回" to { pick(true) }), (current.labels - label).toList()) { second ->
                         val checked = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source)
                         if (checked != null && label in checked.labels && second in checked.labels) {
                             verifyFromStart(PageRoute(source, appName, steps.toList(), label, checked.title, second))
                         } else recordBar("页面已经变化，请重新选择。")
                     }
                 }
-            } else if (!target && current != null && navigation[label]?.let(current::perform) == true) {
-                seenBefore.addAll(current.labels)
-                steps += navigation.getValue(label).copy(windowTitle = current.title)
-                recordBar("已演示 ${steps.size} 步")
-            } else recordBar("页面已经变化，请重新选择。")
+            }
+            return
         }
+
+        val navigation = (screen.actions.keys + screen.tabs.keys).associateWith {
+            PageNavigationStep(it, isTab = it in screen.tabs)
+        }.toMutableMap()
+        for (forward in listOf(true, false)) {
+            val candidates = screen.scrolls.keys.filter { it.scrollForward == forward }
+            val step = if (forward) candidates.lastOrNull() else candidates.firstOrNull()
+            if (step != null) navigation[if (forward) "向下浏览 · ${step.label}" else "向上浏览 · ${step.label}"] = step
+        }
+        if (navigation.isEmpty()) {
+            recordBar("当前页面没有可单独操作的导航入口")
+            return
+        }
+
+        fun select(label: String) {
+            // 搜索浮层先收起输入法，再从来源应用重新核对入口。搜索词本身不会成为操作。
+            running?.cancel()
+            running = CoroutineScope(Dispatchers.Main.immediate).launch {
+                show("正在核对入口", listOf("取消" to ::returnToCardDock))
+                val current = withTimeoutOrNull(1800) {
+                    var window = RouteWindow.read(this@PageRouteService, Display.DEFAULT_DISPLAY, source)
+                    while (window == null) {
+                        delay(100)
+                        window = RouteWindow.read(this@PageRouteService, Display.DEFAULT_DISPLAY, source)
+                    }
+                    window
+                }
+                val step = navigation.getValue(label).copy(windowTitle = screen.title)
+                if (current == null || !current.perform(step)) {
+                    recordBar("页面已经变化，请重新选择。")
+                    return@launch
+                }
+                seenBefore.addAll(current.labels)
+                steps += step
+                if (taskHandoff || !step.isTab) {
+                    recordBar("已演示 ${steps.size} 步")
+                    return@launch
+                }
+
+                val selected = withTimeoutOrNull(2400) {
+                    var window = RouteWindow.read(this@PageRouteService, Display.DEFAULT_DISPLAY, source)
+                    while (window?.tabs?.get(label) != true) {
+                        delay(120)
+                        window = RouteWindow.read(this@PageRouteService, Display.DEFAULT_DISPLAY, source)
+                    }
+                    window
+                }
+                if (selected != null) {
+                    // 记录切换后的窗口及同组标签，避免在另一个同名栏目误报到达。
+                    val route = PageRoute(source, appName, steps.toList(), label, selected.title,
+                        selected.tabs.keys.firstOrNull { it != label }, targetIsTab = true)
+                    show("将「${label}」设为直达页？", listOf("设为直达页" to {
+                        val now = RouteWindow.read(this@PageRouteService, Display.DEFAULT_DISPLAY, source)
+                        if (now != null && route.matches(now.title, now.labels, now.headings, now.tabs)) {
+                            // 已停在目标标签时，本次没有执行切页。先从其他页重走一次再保存。
+                            if (steps.size > 1 || current.tabs[label] == true) verifyFromStart(route) else {
+                                verified = route
+                                returnToCardDock()
+                            }
+                        } else recordBar("标签已切换，请重新选择。")
+                    }, "继续选入口" to { pick(false) }, "取消" to ::returnToCardDock))
+                } else recordBar("未能确认「${label}」已选中，可手动选目标")
+            }
+        }
+        val hasTabs = screen.tabs.isNotEmpty()
+        fun showEntries(searching: Boolean) {
+            if (searching) show("搜索当前页面的入口", listOf(if (hasTabs) "返回" to { showEntries(false) } else back),
+                choices = navigation.keys.toList(), searchable = true, select = ::select)
+            else show("要打开哪个页面？", listOf("其他入口…" to { showEntries(true) }, back),
+                tabs = screen.tabs.keys.toList(), select = ::select)
+        }
+        showEntries(searching = !hasTabs)
     }
 
     private fun verifyFromStart(route: PageRoute) {
@@ -162,14 +253,25 @@ class PageRouteService : AccessibilityService() {
     private fun replayRoute(route: PageRoute) {
         running?.cancel()
         running = CoroutineScope(Dispatchers.Main.immediate).launch {
-            show("正在打开 · ${route.targetLabel}", listOf("我来操作" to { paused("已暂停，完成操作后可以继续。", route) }, "结束" to ::returnToCardDock))
+            if (taskHandoff && verifying) show("正在独立复查 · ${route.targetLabel}", listOf("结束" to ::returnToCardDock))
+            else show("正在打开 · ${route.targetLabel}", listOf("我来操作" to { paused("已暂停，完成操作后可以继续。", route) }, "结束" to ::returnToCardDock))
             val result = follow(route, Display.DEFAULT_DISPLAY, nextStep, verifying) { nextStep = it }
             when (result) {
                 null -> {
+                    val recorded = sample
+                    if (taskHandoff && recorded != null) {
+                        val target = PageFieldTarget(route, recorded.fieldId, recorded.objectLabel, sampleInRow, latestChapter)
+                        val fresh = observed(target)
+                        if (fresh == null) handoffReplayFailed("重走后没有找到同一对象的同一字段。", route)
+                        else {
+                            taskEvidence = recorded.copy(value = fresh, observedAt = System.currentTimeMillis(), target = target)
+                            returnToCardDock()
+                        }
+                        return@launch
+                    }
                     val request = fieldRead
                     if (request != null) {
-                        val current = RouteWindow.read(this@PageRouteService, Display.DEFAULT_DISPLAY, source, request.target.resourceId)
-                        val value = current?.takeIf { route.matches(it.title, it.labels, it.headings) }?.fields?.get(request.target.resourceId)
+                        val value = observed(request.target)
                         if (value == null) paused("未在已核对的页面找到唯一字段，可以接管后继续。", route)
                         else returnToCardDock(DeviceResponse.Ready(DeviceSnapshot(PAGE_FIELD_SOURCE, request.key,
                             mapOf("value" to value), "${route.appName} · ${route.targetLabel}")))
@@ -179,7 +281,7 @@ class PageRouteService : AccessibilityService() {
                         returnToCardDock()
                     } else show("已核对目标 · ${route.targetLabel}", listOf("收起" to ::stop, "返回卡坞" to ::returnToCardDock))
                 }
-                else -> paused(result, route)
+                else -> if (taskHandoff && sample != null) handoffReplayFailed(result, route) else paused(result, route)
             }
         }
     }
@@ -221,7 +323,7 @@ class PageRouteService : AccessibilityService() {
 
     private fun chooseField(route: PageRoute) {
         val screen = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source, fieldId = "")
-        if (screen == null || !route.matches(screen.title, screen.labels, screen.headings) || screen.fields.isEmpty()) {
+        if (screen == null || !route.matches(screen.title, screen.labels, screen.headings, screen.tabs) || screen.fields.isEmpty()) {
             paused("当前目标页没有可唯一辨认的只读字段。", route)
             return
         }
@@ -229,12 +331,148 @@ class PageRouteService : AccessibilityService() {
         show("选择每次要重新读取的字段", listOf("取消" to ::returnToCardDock), labels.keys.toList()) { label ->
             val id = labels.getValue(label).key
             val current = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source, fieldId = id)
-            if (current != null && route.matches(current.title, current.labels, current.headings) && id in current.fields) {
+            if (current != null && route.matches(current.title, current.labels, current.headings, current.tabs) && id in current.fields) {
                 selectedField = id
                 verified = route
                 returnToCardDock()
             } else paused("页面或字段已变化，请重新核对。", route)
         }
+    }
+
+    // 普通带路不订阅点击、不抓取页面。只有在用户选择记录或点击“到了”后才显式读取。
+    private fun handoffBar(message: String): Unit = show(message, buildList {
+        add("到了，从这里继续" to ::handoffObject)
+        if (recordingTaskRoute) add("选下一步" to { pick(false) })
+        else if (compareFields.isEmpty()) add("记录路线…" to {
+            show("请回到来源应用首页。只记录你通过「选下一步」指定的入口，不记录其他操作。", listOf(
+                "从首页开始" to { recordingTaskRoute = true; handoffBar("先选下一步，到达后再交接。") },
+                "不用记录" to { handoffBar("请直接操作原应用。") }))
+        })
+        add("取消" to ::returnToCardDock)
+    })
+
+    private fun handoffObject() {
+        val screen = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source)
+        if (screen == null) { handoffBar("无法读取所选来源。请关闭键盘，回到目标页后再交接。"); return }
+        val expected = subject
+        if (expected != null && (compareFields.isEmpty() || expected in screen.labels)) {
+            if (expected in screen.labels) handoffFields(expected)
+            else handoffBar("没有看到「$expected」。请打开对应书目或详情，再交接。")
+        } else if (screen.labels.isEmpty()) handoffBar("页面没有可辨认的文字。可以进入详情后重试。")
+        else show(if (compareFields.isEmpty()) "请选择要跟踪的对象，例如书名" else "请从页面里选择本张卡的实际对象", listOf("返回" to { handoffBar("请直接操作原应用。") }),
+            screen.labels.toList(), searchable = true) { label ->
+                running?.cancel()
+                running = CoroutineScope(Dispatchers.Main.immediate).launch {
+                    // 搜索对象后输入法可能尚未收起，须重新取得来源窗口。
+                    show("正在确认「$label」", listOf("取消" to ::returnToCardDock))
+                    withTimeoutOrNull(1800) {
+                        while (RouteWindow.read(this@PageRouteService, Display.DEFAULT_DISPLAY, source) == null) delay(100)
+                    }
+                    handoffFields(label)
+                }
+            }
+    }
+
+    private fun handoffFields(label: String) {
+        val screen = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source, "", label)
+        if (screen == null || !screen.objectFound) {
+            handoffBar("「$label」未出现或有重名。请打开它的详情后再交接。"); return
+        }
+        if (compareFields.isNotEmpty()) {
+            collectComparison(label, screen)
+            return
+        }
+        // 无稳定字段 ID 的文字只能作为这次观察，不发放可重复执行的定位规则。
+        val options = buildMap<String, Pair<String, String>> {
+            for ((id, value) in screen.fields) if (value != label && (!latestChapter || isLatestChapter(id, value)))
+                put("${id.substringAfterLast('/')} · $value", id to value)
+            for (value in screen.objectTexts - screen.fields.values.toSet()) if (!latestChapter || isLatestChapter("", value)) put("本次读取 · $value", "" to value)
+        }
+        if (options.isEmpty()) {
+            handoffBar(if (latestChapter) "没有看到「$label」的最新章节。请进入这本书的详情或目录，显示带有「最新」或「更新至」的章号后再交接。"
+                else "没有看到可归给「$label」的字段。请进入它的详情后再交接。")
+            return
+        }
+        show("「$label」要检查哪一项？", listOf("返回" to ::handoffObject), options.keys.toList()) { option ->
+            val (id, picked) = options.getValue(option)
+            val fresh = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source, id, label)
+            val value = if (id.isNotEmpty()) fresh?.fields?.get(id) else picked.takeIf { fresh?.objectTexts?.contains(it) == true }
+            if (fresh == null || !fresh.objectFound || fresh.objectInListRow != screen.objectInListRow || value == null || latestChapter && !isLatestChapter(id, value)) {
+                handoffBar("页面已变化，请重新交接。"); return@show
+            }
+            val result = TaskPageEvidence(source, appName, label, id, value, System.currentTimeMillis())
+            sample = result
+            sampleInRow = fresh.objectInListRow
+            val commands = buildList<Pair<String, () -> Unit>> {
+                add("带回本次结果" to { taskEvidence = result; returnToCardDock() })
+                if (recordingTaskRoute && steps.isNotEmpty() && id.isNotEmpty()) add("复验路线" to {
+                    val marks = (fresh.labels - label - value).sortedBy { it !in fresh.headings && it in seenBefore }
+                    if (marks.isEmpty()) {
+                        show("缺少能辨认目标页的独立标识，仅保留本次读数。", listOf("带回结果" to {
+                            taskEvidence = result; returnToCardDock()
+                        }, "重新交接" to ::handoffObject))
+                    } else show("选择页面标识，例如分组名。不要选会变化的数值。", listOf("只带回结果" to {
+                        taskEvidence = result; returnToCardDock()
+                    }), marks) { mark ->
+                        // 对象名与页面标识都须重现，且字段须仍在同一对象内。
+                        verifyFromStart(PageRoute(source, appName, steps.toList(), label, fresh.title, mark))
+                    }
+                })
+                add("重选" to ::handoffObject)
+            }
+            show("本次读到「$label」：$value", commands)
+        }
+    }
+
+    /** 整张成员卡来自一次显式交接的一次现场观察，之后只在本机将该对象的可见原文映射到共同字段。 */
+    private fun collectComparison(label: String, screen: RouteWindow) {
+        val at = System.currentTimeMillis()
+        val selected = mutableListOf<ComparisonFieldReading>()
+        val options = buildMap {
+            for ((id, value) in screen.fields) put("${id.substringAfterLast('/')} · $value", value)
+            for (value in screen.objectTexts - screen.fields.values.toSet()) put(value, value)
+            put("当前对象 · $label", label)
+        }
+        fun field(index: Int) {
+            if (index == compareFields.size) {
+                show("「$label」已选 ${selected.size} 项，缺少的字段会标为未读取。", buildList {
+                    if (selected.isNotEmpty()) add("带回结果" to { comparisonResult = selected.toList(); returnToCardDock() })
+                    add("重新选择" to { selected.clear(); field(0) })
+                    add("取消" to ::returnToCardDock)
+                })
+                return
+            }
+            val name = compareFields[index]
+            show("「$label」· ${index + 1}/${compareFields.size}：哪项原文对应「$name」？",
+                listOf("本页没有" to { field(index + 1) }, "取消" to ::returnToCardDock), options.keys.toList()) { option ->
+                    selected += ComparisonFieldReading(name, options.getValue(option), source, appName, label, at)
+                    field(index + 1)
+                }
+        }
+        field(0)
+    }
+
+    private fun handoffReplayFailed(message: String, route: PageRoute) = show(message, listOf(
+        "从起点重试" to { nextStep = 0; replayRoute(route) },
+        "只带回本次结果" to { taskEvidence = sample; returnToCardDock() },
+        "取消" to ::returnToCardDock))
+
+    private fun observed(target: PageFieldTarget): String? {
+        val route = target.route
+        val window = RouteWindow.read(this, Display.DEFAULT_DISPLAY, route.packageName, target.resourceId, target.objectLabel)
+        return window?.let(target::valueOn)
+    }
+
+    /** 定时检查只观察当前窗口，不拉起应用、不显示浮层，也不替用户切页。 */
+    internal fun readVisibleField(target: PageFieldTarget, key: String): DeviceResponse {
+        if (panel != null || controlSource != null) return DeviceResponse.NeedsUser("请先结束当前的页面操作。")
+        // 空闲服务平时不订阅其他包，读取前清除系统节点缓存，以免把上次在场的值报告成新读数。
+        if (android.os.Build.VERSION.SDK_INT < 33 || isCacheEnabled && !clearCache())
+            return DeviceResponse.NeedsUser("当前系统无法确认来源页面已刷新，请手动检查。")
+        val value = observed(target)
+        return if (value == null) DeviceResponse.NeedsUser("来源页或指定字段当前不可读取。")
+        else DeviceResponse.Ready(DeviceSnapshot(PAGE_FIELD_SOURCE, key, mapOf("value" to value),
+            "${target.route.appName} · ${target.route.targetLabel}"))
     }
 
     /** 普通来源与授权预览共用同一套有可见标识的动作；超时只交还控制，不尝试坐标。 */
@@ -261,7 +499,7 @@ class PageRouteService : AccessibilityService() {
         while (android.os.SystemClock.elapsedRealtime() < deadline) {
             val current = RouteWindow.read(this, display, route.packageName)
             if (current != null) {
-                if (route.matches(current.title, current.labels, current.headings)) {
+                if (route.matches(current.title, current.labels, current.headings, current.tabs)) {
                     if (checkFromStart && step < route.steps.size) return "请先返回来源的起点，再继续验证。"
                     return null
                 }
@@ -285,9 +523,9 @@ class PageRouteService : AccessibilityService() {
         return "未看到「${route.steps.getOrNull(step)?.label ?: route.targetLabel}」。请核对当前页面，若需登录请手动完成。"
     }
 
-    /** 工具条不抢占来源窗口焦点，仅在已启动的用户会话中存在。 */
+    /** 只有搜索框需要接管键盘焦点，普通工具条保持来源页面可操作。 */
     private fun show(message: String, commands: List<Pair<String, () -> Unit>>, choices: List<String> = emptyList(),
-        select: (String) -> Unit = {}) {
+        tabs: List<String> = emptyList(), searchable: Boolean = false, select: (String) -> Unit = {}) {
         panel?.let(manager::removeView)
         val palette = dockPaletteFor(this)
         val metrics = resources.displayMetrics
@@ -324,9 +562,58 @@ class PageRouteService : AccessibilityService() {
             setTextColor(palette.ink.toArgb())
             setPadding(dp(8), dp(4), dp(8), dp(8))
         })
-        if (choices.isNotEmpty()) {
+        val search = if (searchable) EditText(this).apply {
+            hint = if (taskHandoff && message.contains("跟踪的对象")) "搜索书名或对象名称" else "搜索当前页面的入口"
+            setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            setTextColor(palette.ink.toArgb())
+            setHintTextColor(palette.muted.toArgb())
+            textSize = 16f
+            group.addView(this)
+        } else null
+
+        // 搜索结果只返回选中的真实入口。先撤走自己的输入窗口，再由录制流程重新核对来源。
+        fun leaveSearch() {
+            if (search != null) {
+                getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(search.windowToken, 0)
+                manager.removeView(group)
+                panel = null
+            }
+        }
+        if (tabs.isNotEmpty()) {
+            val strip = LinearLayout(this)
+            tabs.forEach { label ->
+                strip.addView(button(label, primary = true) { select(label) }.apply {
+                    minWidth = dp(52)
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                })
+            }
+            group.addView(HorizontalScrollView(this).apply { addView(strip) })
+        }
+        if (choices.isNotEmpty() || searchable) {
             val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            choices.forEach { label -> list.addView(button(label, primary = false, row = true) { select(label) }) }
+            choices.forEach { label ->
+                list.addView(button(label, primary = false, row = true) { leaveSearch(); select(label) })
+            }
+            if (search != null) {
+                val empty = TextView(this).apply {
+                    text = if (taskHandoff && message.contains("跟踪的对象")) "没有找到匹配的对象" else "没有找到匹配的入口"
+                    setTextColor(palette.muted.toArgb())
+                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                    visibility = if (choices.isEmpty()) View.VISIBLE else View.GONE
+                }
+                list.addView(empty)
+                search.doAfterTextChanged { input ->
+                    val query = input.toString().trim()
+                    var matches = false
+                    choices.forEachIndexed { index, label ->
+                        val visible = label.contains(query, ignoreCase = true)
+                        list.getChildAt(index).visibility = if (visible) View.VISIBLE else View.GONE
+                        if (visible) matches = true
+                    }
+                    empty.visibility = if (matches) View.GONE else View.VISIBLE
+                }
+            }
             val scroll = object : ScrollView(this) {
                 override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                     val limit = minOf(MeasureSpec.getSize(heightMeasureSpec), dp(210), metrics.heightPixels / 3)
@@ -338,18 +625,23 @@ class PageRouteService : AccessibilityService() {
         }
         val bar = LinearLayout(this)
         commands.forEachIndexed { index, (label, action) ->
-            bar.addView(button(label, primary = index == 0 && choices.isEmpty(), click = action),
+            bar.addView(button(label, primary = index == 0 && choices.isEmpty() && tabs.isEmpty()) { leaveSearch(); action() },
                 LinearLayout.LayoutParams(0, -2, 1f))
         }
         group.addView(bar)
         val width = minOf(dp(336), metrics.widthPixels - dp(24))
         val params = WindowManager.LayoutParams(width, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
+            if (searchable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT).apply {
+            if (searchable) softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(8)
         }
         manager.addView(group, params)
         panel = group
+        if (search != null) {
+            search.requestFocus()
+            search.post { getSystemService(InputMethodManager::class.java).showSoftInput(search, InputMethodManager.SHOW_IMPLICIT) }
+        }
     }
 
     /** 分屏操作卡独占一次前台会话，关闭后恢复原来的事件订阅。 */

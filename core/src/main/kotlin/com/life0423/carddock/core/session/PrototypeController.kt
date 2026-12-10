@@ -1,17 +1,27 @@
 package com.life0423.carddock.core.session
 
 import com.life0423.carddock.core.engine.RuleEngine
+import com.life0423.carddock.core.model.CardRefreshSchedule
+import com.life0423.carddock.core.rule.RuleSpec
+import com.life0423.carddock.core.model.CardSnapshot
+import com.life0423.carddock.core.model.TemplateKind
+import com.life0423.carddock.core.model.GuidedComparison
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
+import com.life0423.carddock.core.model.CompareGroupField
 import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.port.CardStore
+import com.life0423.carddock.core.port.PhoneCardAction
+import com.life0423.carddock.core.port.PhoneCardSource
 import com.life0423.carddock.core.port.RuleCompiler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -33,9 +43,12 @@ class PrototypeController(
     private val templates: List<TemplateDefinition>,
     private val scope: CoroutineScope,
     private val setDeviceScenario: (DemoScenario) -> Unit = {},
-    now: () -> Long = System::currentTimeMillis,
+    private val now: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     releaseCover: suspend (String) -> Unit = {},
+    private val phoneCards: PhoneCardSource? = null,
+    private val visibleFieldEngine: RuleEngine? = null,
+    private val canReadInBackground: (String) -> Boolean = { false },
 ) {
     private val notice = MutableStateFlow<String?>(null)
     private val scenario = MutableStateFlow(DemoScenario.NORMAL)
@@ -91,7 +104,15 @@ class PrototypeController(
             creator.trial()
         },
         saveDraft = creator::save,
-        refreshCard = { if (!resetting) runs.start(it) },
+        refreshCard = { if (!resetting && !dispatchPhone(it, PhoneCardAction.REFRESH)) runs.start(it) },
+        saveGuidedTask = ::saveGuidedTask,
+        setRefreshSchedule = { id, schedule -> scope.launch {
+            cards.update { current -> current.map { card ->
+                if (card.id == id && (card.rule != null || card.phoneRoute) && card.refreshSchedule != schedule)
+                    card.copy(refreshSchedule = schedule, refreshPendingAt = null)
+                else card
+            } }
+        } },
         runWorkflowStep = step@{ id ->
             if (resetting) return@step false
             val previous = cards.find(id)?.run?.id
@@ -99,7 +120,7 @@ class PrototypeController(
             try { work.join() } finally { if (work.isActive) work.cancel() }
             cards.find(id)?.run?.let { it.id != previous && it.phase == RunPhase.SUCCEEDED } == true
         },
-        cancelCard = runs::cancel,
+        cancelCard = { if (!dispatchPhone(it, PhoneCardAction.CANCEL)) runs.cancel(it) },
         resumeCard = {
             if (!resetting) {
                 // 继续会把场景拨回正常再读。否则若仍停在接管、读取失败或错目标，这次刷新不会核验通过。
@@ -107,15 +128,18 @@ class PrototypeController(
                 runs.start(it)
             }
         },
-        deleteCard = { id -> scope.launch {
-            // 先取消并等到协程结束再移除。不等的话，这次读取仍占着与试运行共用的通道。
-            runs.cancelAndJoin(id)
-            if (cards.update { it.filterNot { card -> card.id == id } }) notify("卡片已移除")
-        } },
+        deleteCard = { id ->
+            if (!dispatchPhone(id, PhoneCardAction.DELETE)) scope.launch {
+                // 先等待普通任务停止，再移除卡片。
+                runs.cancelAndJoin(id)
+                if (cards.update { it.filterNot { card -> card.id == id } }) notify("卡片已移除")
+            }
+        },
         changeScenario = ::changeScenario,
         resetDemo = ::reset,
         dismissNotice = { notice.value = null },
         createGroup = ::createGroup,
+        saveCompareGroup = ::saveCompareGroup,
         renameGroup = ::renameGroup,
         renameCard = { id, name -> scope.launch {
             val title = name.trim()
@@ -150,14 +174,41 @@ class PrototypeController(
                 if (card.id == id) card.copy(category = category?.trim()?.takeIf { it.isNotEmpty() }) else card
             } }
         } },
-        setCover = { id, uri -> scope.launch {
-            cards.update { current -> current.map { if (it.id == id) it.copy(coverUri = uri) else it } }
-        } },
+        setCover = { id, uri -> scope.launch { setCardCover(id, uri) } },
+        saveTaskCover = ::setCardCover,
         savePage = { title, target -> savePage(title, target) != null },
+        setAppCardRoute = { id, route ->
+            if (resetting) false else cards.update { current ->
+                current.map { card ->
+                    val page = card.page
+                    val component = page?.controlActivity ?: page?.embeddedActivity
+                    val source = component?.substringBefore('/') ?: page?.route?.packageName
+                    if (card.id == id && page != null && source == route.packageName)
+                        card.copy(page = page.copy(route = route, verifiedAt = now()))
+                    else card
+                }
+            }
+        },
         saveWidgetPage = ::savePage,
         saveWidgetCard = ::saveWidgetCard,
         trialPreparedTemplate = { creator.trial(it) },
     )
+
+    private suspend fun setCardCover(id: String, uri: String?) = cards.update { current ->
+        current.map { if (it.id == id) it.copy(coverUri = uri) else it }
+    }
+
+    /** 同一会话重试保存仍指向同一张卡；未核验的证据只留在会话里。 */
+    private suspend fun saveGuidedTask(thread: String, title: String, demand: String, rule: RuleSpec,
+                                       baseline: CardSnapshot, comparison: GuidedComparison): String? {
+        if (resetting || thread.isBlank() || title.isBlank()) return null
+        val snapshot = comparison.compare(null, baseline) ?: return null
+        val id = "guided:$thread"
+        val card = CardRecord(id, title.trim().take(40), TemplateKind.PAGE, rule, snapshot,
+            originalPrompt = demand, guidedComparison = comparison)
+        cards.update { entries -> if (entries.any { it.id == id }) entries else entries + card }
+        return cards.find(id)?.id
+    }
 
     /** 页面卡与任务卡共享空间提交；页面打开不经过任务引擎。 */
     private suspend fun savePage(title: String, target: PageTarget): String? {
@@ -175,20 +226,43 @@ class PrototypeController(
         return if (cards.update { it + card }) card.id else null
     }
 
-    /** 建组只收纳独立卡片，在最早被选卡位置插入有序成员，未选卡相对顺序不变。 */
+    /** 只有最后确认才写入卡片和组；相同会话再次提交不会复制成员或覆盖已保存结果。 */
+    private suspend fun saveCompareGroup(sessionId: String, name: String, criterion: String, fields: List<CompareGroupField>,
+                                         memberIds: List<String>, newCards: List<CardRecord>): String? {
+        if (resetting || sessionId.isBlank()) return null
+        val id = "compare:$sessionId"
+        cards.updateSpace { current ->
+            if (current.groups.any { it.id == id }) return@updateSpace current
+            val title = name.trim()
+            val selected = memberIds.toSet()
+            val existing = current.cards.mapTo(mutableSetOf()) { it.id }
+            val added = newCards.map { it.id }
+            if (title.isEmpty() || title.length > 30 || selected.size < 2 || selected.size != memberIds.size ||
+                added.toSet() != selected - existing || added.size != added.distinct().size ||
+                newCards.any { it.id.isBlank() || it.title.isBlank() || it.comparisonReadings.isEmpty() || it.snapshot == null }) {
+                notify("请检查对比组名称、成员和已确认的来源读数。")
+                return@updateSpace current
+            }
+            current.copy(cards = current.cards + newCards, groups = current.groups +
+                CompareGroup(id, title, memberIds, criterion.trim(), fields))
+        }
+        return cards.state.value.groups.find { it.id == id }?.id
+    }
+
+    /** 快速建组保持原有的首页排列，组内顺序以本组引用为准。 */
     private fun createGroup(name: String, memberIds: List<String>) {
         if (resetting) return
         scope.launch {
             cards.updateSpace { current ->
                 val title = name.trim()
                 val selected = memberIds.toSet()
-                val available = current.cards.map { it.id }.toSet() - current.groups.flatMap { it.memberCardIds }.toSet()
+                val available = current.cards.map { it.id }.toSet()
                 if (title.isEmpty() || title.length > 30) {
                     notify("对比组名称需为 1～30 个字符")
                     return@updateSpace current
                 }
                 if (selected.size < 2 || selected.size != memberIds.size || !available.containsAll(selected)) {
-                    notify("请选择至少 2 张不同的独立卡片")
+                    notify("请选择至少 2 张不同的卡片")
                     return@updateSpace current
                 }
                 val byId = current.cards.associateBy { it.id }
@@ -248,6 +322,65 @@ class PrototypeController(
         if (initialized) return
         initialized = true
         cards.initialize(emptyList())
+        val source = phoneCards ?: return
+        scope.launch {
+            source.cards.catch { notify("暂时无法读取手机路线，已保留上次结果。") }.collect { receipts ->
+                val byId = receipts.associateBy { it.id }
+                cards.update { current ->
+                    val existing = current.mapTo(mutableSetOf()) { it.id }
+                    current.mapNotNull { card ->
+                        if (!card.phoneRoute) card else byId[card.id]?.let { receipt ->
+                            card.copy(
+                                title = if (card.title == card.phoneDefaultTitle) receipt.title else card.title,
+                                phoneDefaultTitle = receipt.phoneDefaultTitle,
+                                refreshPendingAt = card.refreshPendingAt?.takeUnless { since ->
+                                    receipt.run?.phase == RunPhase.SUCCEEDED &&
+                                        receipt.snapshot != null && receipt.snapshot != card.snapshot && receipt.snapshot.fetchedAt >= since
+                                },
+                                snapshot = receipt.snapshot,
+                                run = receipt.run,
+                            )
+                        }
+                    } + receipts.filterNot { it.id in existing }
+                }
+            }
+        }
+    }
+
+    /** 先记下这次到期的检查。来源不可用或执行中断时保留旧结果，只由核验成功的回执清除。 */
+    suspend fun scheduledRefresh(id: String, expected: CardRefreshSchedule) {
+        if (resetting) return
+        val marked = cards.update { current -> current.map { card ->
+            if (card.id == id && card.refreshSchedule == expected) card.copy(refreshPendingAt = now()) else card
+        } }
+        if (!marked) return
+        val card = cards.find(id)?.takeIf { it.refreshSchedule == expected } ?: return
+        if (card.phoneRoute) phoneCards?.refreshInBackground(id)
+        else {
+            val work = when {
+                card.guidedComparison != null -> visibleFieldEngine?.let { runs.start(id, it) }
+                card.rule?.sourceId?.let(canReadInBackground) == true -> runs.start(id)
+                else -> null
+            } ?: return
+            try { work.join() } finally { if (work.isActive) work.cancel() }
+        }
+    }
+
+    /** 停止和移除由手机助手确认，空间随回执更新。 */
+    private fun dispatchPhone(id: String, action: PhoneCardAction): Boolean {
+        val card = cards.find(id)?.takeIf { it.phoneRoute } ?: return false
+        val source = phoneCards
+        if (source == null) notify("请在手机版打开这张路线卡。")
+        else scope.launch {
+            try {
+                source.perform(id, action, card.run?.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                notify(error.localizedMessage ?: "手机助手暂时不可用。")
+            }
+        }
+        return true
     }
 
     /** 用户主动重置演示时，放入两张待运行的示例卡。 */
@@ -272,7 +405,7 @@ class PrototypeController(
             try {
                 // 替换前停掉并等全部运行结束。否则还在通道里的读取会继续占锁，重置后的试运行要排在它后面。
                 runs.cancelAll()
-                if (cards.replace(initialCards())) {
+                if (cards.replace(initialCards() + cards.state.value.cards.filter { it.phoneRoute })) {
                     changeScenario(DemoScenario.NORMAL)
                     notify("已重置演示，可以重新开始")
                 }

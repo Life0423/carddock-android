@@ -1,10 +1,16 @@
 package com.life0423.carddock.core.session
 
 import com.life0423.carddock.core.engine.RuleEngine
+import com.life0423.carddock.core.model.GuidedComparison
+import com.life0423.carddock.core.port.DeviceGateway
+import com.life0423.carddock.core.port.DeviceResponse
+import com.life0423.carddock.core.port.DeviceSnapshot
 import com.life0423.carddock.core.model.CloudCardKey
 import com.life0423.carddock.core.model.CardRecord
+import com.life0423.carddock.core.model.CardRefreshSchedule
 import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.FieldValue
+import com.life0423.carddock.core.model.PageRoute
 import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.core.model.RunInfo
 import com.life0423.carddock.core.model.RunPhase
@@ -16,6 +22,9 @@ import com.life0423.carddock.core.rule.RuleStep
 import com.life0423.carddock.core.testing.FixedCompiler
 import com.life0423.carddock.core.testing.MemoryCardStore
 import com.life0423.carddock.core.testing.ObservedDevice
+import com.life0423.carddock.core.port.PhoneCardSource
+import com.life0423.carddock.core.port.PhoneCardAction
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -28,6 +37,32 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrototypeControllerTest {
+    @Test fun `an app shortcut replaces only the chosen cards verified destination`() = runTest {
+        val page = PageTarget(null, 0L, controlActivity = "books.app/.Main")
+        val book = CardRecord("app", "常读", page = page, pinOrder = 1, category = "阅读")
+        val route = PageRoute("books.app", "阅读器", emptyList(), "书架")
+        val web = CardRecord("web", "网页", page = PageTarget("https://example.org", 10))
+        val other = book.copy(id = "other")
+        val legacy = book.copy(id = "route", page = PageTarget(null, 1, route))
+        val fixture = fixture(listOf(book, web, other, legacy))
+        fixture.initialize()
+
+        assertFalse(fixture.actions.setAppCardRoute(web.id, route))
+        assertFalse(fixture.actions.setAppCardRoute(book.id, route.copy(packageName = "maps.app")))
+        assertEquals(0, fixture.store.writes)
+        advanceTimeBy(10)
+        assertTrue(fixture.actions.setAppCardRoute(book.id, route))
+        val next = route.copy(targetLabel = "收藏")
+        advanceTimeBy(30)
+        assertTrue(fixture.actions.setAppCardRoute(book.id, next))
+        val updated = fixture.store.disk!!.first()
+        assertEquals(book.copy(page = page.copy(route = next, verifiedAt = testScheduler.currentTime)), updated)
+        assertEquals(listOf(web, other, legacy), fixture.store.disk!!.drop(1))
+        assertFalse(fixture.actions.setAppCardRoute(legacy.id, next.copy(packageName = "other.app")))
+        assertTrue(fixture.actions.setAppCardRoute(legacy.id, next))
+        assertEquals(next, fixture.store.disk!!.last().page?.route)
+    }
+
     @Test fun `widget pages keep separate identities names and providers across relaunch`() = runTest {
         val legacy = Json.decodeFromString<CardRecord>(
             """{"id":"web","title":"网页","page":{"url":"https://example.org","verifiedAt":10}}"""
@@ -380,7 +415,139 @@ class PrototypeControllerTest {
         assertFalse(fixture.store.disk!!.any { it.id == id })
     }
 
-    private fun TestScope.fixture(stored: List<CardRecord>? = templates.map { CardRecord(it.id, it.title, it.kind, it.rule) }): Fixture {
+    @Test fun `scheduled refresh only runs the saved schedule and persists a verified result`() = runTest {
+        val f = fixture(listOf(savedCard()))
+        f.initialize()
+        val daily = CardRefreshSchedule(8, 30)
+        val weekly = daily.copy(days = setOf(1, 5))
+        f.actions.setRefreshSchedule("saved", weekly)
+        runCurrent()
+        assertEquals(weekly, f.store.disk!!.single().refreshSchedule)
+        f.controller.scheduledRefresh("saved", daily)
+        assertEquals(0, f.device.calls)
+        f.controller.scheduledRefresh("saved", weekly)
+        runCurrent()
+        val refreshed = f.store.disk!!.single()
+        assertEquals(1, f.device.calls)
+        assertEquals(RunPhase.SUCCEEDED, refreshed.run?.phase)
+        assertNotEquals(oldSnapshot, refreshed.snapshot)
+        assertNull(refreshed.refreshPendingAt)
+        f.actions.setRefreshSchedule("saved", null)
+        runCurrent()
+        f.controller.scheduledRefresh("saved", weekly)
+        assertEquals(1, f.device.calls)
+        assertNull(f.store.disk!!.single().refreshSchedule)
+    }
+
+    @Test fun `foreground-only tasks keep the old result until a successful manual check`() = runTest {
+        val daily = CardRefreshSchedule(20, 0)
+        val task = savedCard().copy(rule = templates.last().rule, refreshSchedule = daily)
+        val f = fixture(listOf(task))
+        f.initialize()
+        f.controller.scheduledRefresh(task.id, daily)
+        assertEquals(0, f.device.calls)
+        val pending = f.store.disk!!.single()
+        assertNotNull(pending.refreshPendingAt)
+        assertEquals(task.snapshot, pending.snapshot)
+        assertEquals(task.run, pending.run)
+        f.actions.changeScenario(DemoScenario.READ_FAILURE)
+        f.actions.refreshCard(task.id)
+        finishOperations()
+        assertNotNull(f.store.disk!!.single().refreshPendingAt)
+        assertEquals(task.snapshot, f.store.disk!!.single().snapshot)
+        f.actions.changeScenario(DemoScenario.NORMAL)
+        f.actions.refreshCard(task.id)
+        finishOperations()
+        assertNull(f.store.disk!!.single().refreshPendingAt)
+        assertEquals(RunPhase.SUCCEEDED, f.store.disk!!.single().run?.phase)
+    }
+
+    @Test fun `phone schedule waits for a new verified receipt and preserves the former result`() = runTest {
+        val schedule = CardRefreshSchedule(9, 0)
+        val phone = CardRecord("phone", "我的书架", phoneRoute = true, snapshot = oldSnapshot,
+            run = RunInfo("old", RunPhase.SUCCEEDED))
+        val receipts = MutableStateFlow(listOf(phone))
+        val requested = mutableListOf<String>()
+        val source = object : PhoneCardSource {
+            override val cards = receipts
+            override suspend fun perform(id: String, action: PhoneCardAction, taskId: String?) = error("定时不走手动入口")
+            override suspend fun refreshInBackground(id: String) { requested += id }
+        }
+        val f = fixture(emptyList(), source)
+        f.initialize()
+        f.actions.setRefreshSchedule(phone.id, schedule)
+        runCurrent()
+        f.controller.scheduledRefresh(phone.id, schedule)
+        assertEquals(listOf(phone.id), requested)
+        receipts.value = listOf(phone.copy(title = "改名"))
+        runCurrent()
+        assertNotNull(f.store.disk!!.single().refreshPendingAt)
+        receipts.value = listOf(phone.copy(run = RunInfo("new", RunPhase.FAILED)))
+        runCurrent()
+        assertEquals(oldSnapshot, f.store.disk!!.single().snapshot)
+        assertNotNull(f.store.disk!!.single().refreshPendingAt)
+        val latest = oldSnapshot.copy(fetchedAt = 200)
+        receipts.value = listOf(phone.copy(run = RunInfo("newer", RunPhase.SUCCEEDED), snapshot = latest))
+        runCurrent()
+        val result = f.store.disk!!.single()
+        assertEquals(schedule, result.refreshSchedule)
+        assertNull(result.refreshPendingAt)
+        assertEquals(latest, result.snapshot)
+    }
+
+    @Test fun `guided book is saved once and only a verified later reading advances it`() = runTest {
+        val store = MemoryCardStore(emptyList())
+        var visibleChapter: String? = null
+        var activeCalls = 0
+        val rule = RuleSpec(id = "latest", sourceId = "source", targetKey = "book", steps = listOf(
+            RuleStep.AssertTarget("book"), RuleStep.ReadField("value", "value", "最新章"), RuleStep.RequireField("value")))
+        fun reader(read: () -> String?) = RuleEngine(object : DeviceGateway {
+            override suspend fun inspect(sourceId: String, targetKey: String) = read()?.let {
+                DeviceResponse.Ready(DeviceSnapshot(sourceId, targetKey, mapOf("value" to it), "测试书架"))
+            } ?: DeviceResponse.NeedsUser("打开养书分组后重试")
+        }) { testScheduler.currentTime }
+        val controller = PrototypeController(store, FixedCompiler(templates.first()),
+            reader { activeCalls++; "第130章" }, templates, backgroundScope, {}, now = { testScheduler.currentTime },
+            visibleFieldEngine = reader { visibleChapter })
+        controller.initialize()
+        val actions = controller.actions
+        suspend fun save(value: String) = actions.saveGuidedTask("chat-1", "远山", "检查新章", rule,
+            CardSnapshot(listOf(FieldValue("value", "最新章", value)), 100L), GuidedComparison.LATEST_CHAPTER)
+        assertNull(save("已读至第128章"))
+        val id = save("第128章")!!
+        assertEquals(id, save("第129章"))
+        val baseline = store.disk!!.single().snapshot
+        assertEquals("第128章", baseline!!.fields.last().value)
+        assertNull(store.disk!!.single().refreshSchedule)
+        val daily = CardRefreshSchedule(8, 30)
+        actions.setRefreshSchedule(id, daily)
+        runCurrent()
+        controller.scheduledRefresh(id, daily)
+        assertEquals(baseline, store.disk!!.single().snapshot)
+        assertNotNull(store.disk!!.single().refreshPendingAt)
+        advanceTimeBy(86_400_000)
+        visibleChapter = "第3章"
+        controller.scheduledRefresh(id, daily)
+        assertEquals(baseline, store.disk!!.single().snapshot)
+        advanceTimeBy(86_400_000)
+        visibleChapter = "第129章"
+        controller.scheduledRefresh(id, daily)
+        assertEquals(store.disk!!.single().run.toString(), "有新增章节 · 第128章 → 第129章", store.disk!!.single().snapshot!!.fields.first().value)
+        assertNull(store.disk!!.single().refreshPendingAt)
+        assertEquals(0, activeCalls)
+        actions.refreshCard(id)
+        runCurrent()
+        assertEquals(1, activeCalls)
+        assertEquals("有新增章节 · 第129章 → 第130章", store.disk!!.single().snapshot!!.fields.first().value)
+    }
+
+    @Test fun `older card json has no schedule or pending occurrence`() {
+        val card = Json.decodeFromString<CardRecord>("""{"id":"old","title":"原卡片"}""")
+        assertNull(card.refreshSchedule)
+        assertNull(card.refreshPendingAt)
+    }
+
+    private fun TestScope.fixture(stored: List<CardRecord>? = templates.map { CardRecord(it.id, it.title, it.kind, it.rule) }, phoneCards: PhoneCardSource? = null): Fixture {
         val store = MemoryCardStore(stored)
         val device = ObservedDevice(templates.associate { it.rule.sourceId to it.rule.targetKey })
         var id = 0
@@ -388,6 +555,7 @@ class PrototypeControllerTest {
         val controller = PrototypeController(
             store, FixedCompiler(templates.first()), RuleEngine(device) { testScheduler.currentTime }, templates,
             backgroundScope, device::setScenario, now = { testScheduler.currentTime }, newId = { "id-${++id}" },
+            canReadInBackground = { it == templates.first().rule.sourceId }, phoneCards = phoneCards,
         )
         return Fixture(controller, store, device, this)
     }
