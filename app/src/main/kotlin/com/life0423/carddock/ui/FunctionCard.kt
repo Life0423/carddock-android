@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -51,6 +50,7 @@ import com.life0423.carddock.platform.LUNCH_SOURCE
 import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
 
 internal fun CardRecord.resultSource(): String = snapshot?.sourceLabel ?: when (val source = rule?.sourceId) {
     FANQIE_PACKAGE -> "番茄免费小说"
@@ -168,18 +168,15 @@ internal fun FunctionCard(
     }
 
     if (confirmDelete) {
-        AlertDialog(
+        DockDialog(
             onDismissRequest = { confirmDelete = false },
-            containerColor = DockColors.Surface,
-            title = { Text("移除这张卡片？") },
-            text = { Text("“${card.title}”将从空间移除，之后可以从模板重新添加。") },
-            confirmButton = {
-                TextButton(
-                    onClick = { confirmDelete = false; onDelete() },
-                    modifier = Modifier.testTag("confirm_remove_${card.id}"),
-                ) { Text("移除", color = DockColors.Error) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("保留") } },
+            title = "移除这张卡片？",
+            message = "“${card.title}”将从空间移除，之后可以从模板重新添加。",
+            confirmText = "移除",
+            confirmDestructive = true,
+            confirmTag = "confirm_remove_${card.id}",
+            dismissText = "保留",
+            onConfirm = { confirmDelete = false; onDelete() },
         )
     }
 }

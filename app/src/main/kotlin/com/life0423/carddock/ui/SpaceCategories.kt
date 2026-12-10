@@ -1,6 +1,7 @@
 package com.life0423.carddock.ui
 
 import android.content.Context
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -29,7 +30,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,7 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.life0423.carddock.ui.theme.DockCheckCircle
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockMotion
 import com.life0423.carddock.ui.theme.DockSheetHeader
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -156,8 +158,10 @@ internal fun SpaceCategories(
             ) {
                 (listOf<String?>(null) + names).forEach { name ->
                     val active = current == name
+                    val chipBg by animateColorAsState(if (active) DockColors.AccentSoft else DockColors.Background.copy(alpha = 0f), DockMotion.ColorTween, label = "cat_bg")
+                    val chipFg by animateColorAsState(if (active) DockColors.Mint else DockColors.Muted, DockMotion.ColorTween, label = "cat_fg")
                     Surface(
-                        color = if (active) DockColors.AccentSoft else DockColors.Background.copy(alpha = 0f),
+                        color = chipBg,
                         shape = RoundedCornerShape(8.dp),
                     ) {
                         Text(
@@ -167,7 +171,7 @@ internal fun SpaceCategories(
                                 .selectable(active, role = Role.Tab) { selected = name }
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                             maxLines = 1,
-                            color = if (active) DockColors.Mint else DockColors.Muted,
+                            color = chipFg,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             style = MaterialTheme.typography.labelMedium,
                         )
@@ -191,8 +195,10 @@ internal fun SpaceCategories(
                 ) {
                     (listOf<String?>(null) + names).forEach { name ->
                         val active = current == name
+                        val chipBg by animateColorAsState(if (active) DockColors.AccentSoft else DockColors.Background.copy(alpha = 0f), DockMotion.ColorTween, label = "cat_bg2")
+                        val chipFg by animateColorAsState(if (active) DockColors.Mint else DockColors.Muted, DockMotion.ColorTween, label = "cat_fg2")
                         Surface(
-                            color = if (active) DockColors.AccentSoft else DockColors.Background.copy(alpha = 0f),
+                            color = chipBg,
                             shape = RoundedCornerShape(8.dp),
                         ) {
                             Text(
@@ -202,7 +208,7 @@ internal fun SpaceCategories(
                                     .selectable(active, role = Role.Tab) { selected = name }
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                                 maxLines = 1,
-                                color = if (active) DockColors.Mint else DockColors.Muted,
+                                color = chipFg,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 style = MaterialTheme.typography.labelMedium,
                             )
@@ -300,7 +306,7 @@ internal fun SpaceCategories(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
                                             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Checkbox(checked, onCheckedChange = null)
+                                            DockCheckCircle(checked = checked)
                                         }
                                     }
                                 }

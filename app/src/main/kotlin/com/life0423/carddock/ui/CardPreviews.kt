@@ -38,7 +38,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,16 +63,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.life0423.carddock.ai.comparisonMetrics
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
@@ -85,7 +85,9 @@ import com.life0423.carddock.platform.routes.PageFieldTarget
 import com.life0423.carddock.platform.routes.PageRouteActivity
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
 import com.life0423.carddock.ui.theme.DockMotion
+import com.life0423.carddock.ui.theme.DockSegmentedToggle
 import com.life0423.carddock.ui.theme.DockSheetHeader
 import com.life0423.carddock.ui.theme.DockSwitch
 import com.life0423.carddock.ui.theme.dockSharedContainer
@@ -269,12 +271,16 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
     }
 
     DockCardFrame(shape = RoundedCornerShape(18.dp)) {
+        val haptics = LocalHapticFeedback.current
         Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("pin_${card.id}")
-                    .toggleable(value = card.pinOrder != null, role = Role.Switch) { actions.togglePin(card.id) }
+                    .toggleable(value = card.pinOrder != null, role = Role.Switch) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        actions.togglePin(card.id)
+                    }
                     .heightIn(min = 54.dp)
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -376,12 +382,9 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
     }
 
     if (editingCrop && cropStore != null) {
-        Dialog(
+        InWindowFullScreenOverlay(
             onDismissRequest = { editingCrop = false },
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false,
-            ),
+            darkSystemBars = true,
         ) {
             LiveCropEditorOverlay(
                 initialCrop = currentCrop,
@@ -438,17 +441,14 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
                             border = BorderStroke(0.8.dp, DockColors.Error.copy(alpha = 0.45f)),
                         ) { Text("移除页面卡", color = DockColors.Error, fontWeight = FontWeight.Medium) }
                         if (confirmRemoval) {
-                            AlertDialog(
+                            DockDialog(
                                 onDismissRequest = { confirmRemoval = false },
-                                containerColor = DockColors.Surface,
-                                title = { Text("移除这张页面卡？") },
-                                text = { Text("「${card.title}」会从空间移除。") },
-                                confirmButton = {
-                                    TextButton({ actions.deleteCard(card.id); confirmRemoval = false }) {
-                                        Text("移除", color = DockColors.Error)
-                                    }
-                                },
-                                dismissButton = { TextButton({ confirmRemoval = false }) { Text("保留") } },
+                                title = "移除这张页面卡？",
+                                message = "「${card.title}」会从空间移除。",
+                                confirmText = "移除",
+                                confirmDestructive = true,
+                                dismissText = "保留",
+                                onConfirm = { actions.deleteCard(card.id); confirmRemoval = false },
                             )
                         }
                     }
@@ -487,11 +487,29 @@ internal fun GroupPreview(
                 onBack = onClose,
                 sharedKey = sharedKey,
                 trailing = {
-                    TextButton({ managing = true }, Modifier.testTag("manage_group")) { Text("管理") }
+                    Surface(
+                        onClick = { managing = true },
+                        modifier = Modifier.testTag("manage_group"),
+                        shape = CircleShape,
+                        color = DockColors.Surface,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
+                    ) {
+                        Text(
+                            text = "管理",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = DockColors.Text,
+                        )
+                    }
                 },
             ) {
                 ComparePagePreviews(members)
-                TextButton({ assistant = !assistant }) { Text(if (assistant) "全部字段" else "按目标对比") }
+                DockSegmentedToggle(
+                    options = listOf("全部字段", "按目标对比"),
+                    selectedIndex = if (assistant) 1 else 0,
+                    onSelect = { assistant = it == 1 },
+                )
                 if (assistant) {
                     MemberLinks(members) { memberId = it }
                     comparisonState.SaveableStateProvider("assistant") { CompareWithAssistant(members, initiallyExpanded = true) }
@@ -502,25 +520,30 @@ internal fun GroupPreview(
         }
     } else {
         PreviewWindow("管理对比组", { managing = false }) {
-            notice?.let { Text(it, color = DockColors.Error) }
-            DockCardFrame(shape = RoundedCornerShape(18.dp)) {
+            notice?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
+            DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(group.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    TextButton({ name = group.name; renaming = true }) { Text("重命名") }
+                    Text(group.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                    TextButton({ name = group.name; renaming = true }) { Text("重命名", color = DockColors.Mint) }
                 }
             }
-            Text("成员 · ${members.size} 张", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            DockCardFrame(shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+            Text("成员 · ${members.size} 张", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+            DockCardFrame(shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth()) {
                     members.forEachIndexed { index, member ->
-                        if (index > 0) HorizontalDivider(color = DockColors.Outline)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(member.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            KindIcon(member.kind, Modifier.size(34.dp))
+                            Text(member.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = DockColors.Text)
                             TextButton({ actions.removeGroupMember(group.id, member.id) }, Modifier.testTag("ungroup_${member.id}")) {
-                                Text("移出")
+                                Text("移出", color = DockColors.Error)
                             }
                         }
                     }
@@ -533,45 +556,52 @@ internal fun GroupPreview(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            TextButton({ dissolving = true }, Modifier.testTag("dissolve_group")) { Text("解散组", color = DockColors.Error) }
+            OutlinedButton(
+                onClick = { dissolving = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("dissolve_group"),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.8.dp, DockColors.Error.copy(alpha = 0.45f)),
+            ) { Text("解散组", color = DockColors.Error, fontWeight = FontWeight.Medium) }
         }
     }
     if (renaming) {
-        AlertDialog(
+        DockDialog(
             onDismissRequest = { renaming = false },
-            containerColor = DockColors.Surface,
-            title = { Text("重命名对比组") },
-            text = {
-                Column {
-                    OutlinedTextField(name, { name = it }, label = { Text("组名，最多30字") }, singleLine = true)
-                    notice?.let { Text(it, color = DockColors.Error) }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { if (name.trim() == group.name) renaming = false else actions.renameGroup(group.id, name) },
-                    enabled = name.trim().length in 1..30,
-                ) { Text("保存") }
-            },
-            dismissButton = { TextButton({ renaming = false }) { Text("取消") } },
-        )
+            title = "重命名对比组",
+            confirmText = "保存",
+            confirmEnabled = name.trim().length in 1..30,
+            onConfirm = { if (name.trim() == group.name) renaming = false else actions.renameGroup(group.id, name) },
+        ) {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("组名，最多30字") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = DockColors.SurfaceSubtle,
+                    focusedContainerColor = DockColors.Surface,
+                    unfocusedBorderColor = DockColors.Outline,
+                    focusedBorderColor = DockColors.Text,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            notice?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
+        }
     }
     if (dissolving) {
-        AlertDialog(
+        DockDialog(
             onDismissRequest = { dissolving = false },
-            containerColor = DockColors.Surface,
-            title = { Text("解散「${group.name}」？") },
-            text = { Text("全部 ${members.size} 张卡片会保留在空间中。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        dissolving = false
-                        actions.dissolveGroup(group.id)
-                    },
-                    modifier = Modifier.testTag("confirm_dissolve"),
-                ) { Text("确认解散", color = DockColors.Error) }
+            title = "解散「${group.name}」？",
+            message = "全部 ${members.size} 张卡片会保留在空间中。",
+            confirmText = "确认解散",
+            confirmDestructive = true,
+            confirmTag = "confirm_dissolve",
+            dismissText = "保留",
+            onConfirm = {
+                dissolving = false
+                actions.dissolveGroup(group.id)
             },
-            dismissButton = { TextButton({ dissolving = false }) { Text("保留") } },
         )
     }
 }

@@ -1,5 +1,26 @@
 package com.life0423.carddock.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -183,5 +204,133 @@ internal fun SettingsField(
             visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = type),
         )
+    }
+}
+
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
+ * 宿主 Activity 根窗口内的全屏浮层槽位：
+ * 让深色全屏浮层（如框选编辑器）直接挂载在主 Activity 窗口内，避免新建/销毁独立 Dialog 窗口时
+ * 触发 Android 16 / OriginOS 状态栏图标颜色残留（浅色页变白字）与挖孔区跳变。
+ */
+internal class FullScreenOverlayHost {
+    var content by mutableStateOf<(@Composable () -> Unit)?>(null)
+    var darkSystemBars by mutableStateOf<Boolean?>(null)
+}
+
+internal val LocalFullScreenOverlay = staticCompositionLocalOf<FullScreenOverlayHost?> { null }
+
+@Composable
+internal fun InWindowFullScreenOverlay(
+    onDismissRequest: () -> Unit,
+    darkSystemBars: Boolean = DockColors.isDark,
+    content: @Composable () -> Unit,
+) {
+    val host = LocalFullScreenOverlay.current
+    if (host != null) {
+        val currentContent by rememberUpdatedState(content)
+        val currentDismiss by rememberUpdatedState(onDismissRequest)
+        DisposableEffect(host, darkSystemBars) {
+            host.darkSystemBars = darkSystemBars
+            host.content = {
+                BackHandler { currentDismiss() }
+                currentContent()
+            }
+            onDispose {
+                host.darkSystemBars = null
+                host.content = null
+            }
+        }
+    } else {
+        FullScreenDialog(
+            onDismissRequest = onDismissRequest,
+            dismissOnClickOutside = false,
+            darkSystemBars = darkSystemBars,
+            content = content,
+        )
+    }
+}
+
+/**
+ * 真全屏边到边 Dialog 容器：
+ * - 修复 Android 15/16 打孔屏上 Compose 默认 Dialog 避让挖孔区域（窗口从 y=136px 起算）
+ *   同时内部仍叠算 systemBarsPadding 导致底部按钮/说明被裁切出屏幕的问题；
+ * - 使用 DisposableEffect 一次性配置窗口属性与系统栏图标明暗，并在关闭时显式恢复宿主 Activity 系统栏外观。
+ */
+@Composable
+internal fun FullScreenDialog(
+    onDismissRequest: () -> Unit,
+    dismissOnClickOutside: Boolean = false,
+    darkSystemBars: Boolean = DockColors.isDark,
+    content: @Composable () -> Unit,
+) {
+    val appIsDark = DockColors.isDark
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = dismissOnClickOutside,
+        ),
+    ) {
+        val view = LocalView.current
+        val context = LocalContext.current
+        DisposableEffect(view, darkSystemBars, appIsDark) {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            val hostWindow = context.findActivity()?.window
+            if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                )
+                window.setGravity(Gravity.FILL)
+                window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                window.setWindowAnimations(0)
+                window.setDimAmount(0f)
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    }
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                WindowInsetsControllerCompat(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkSystemBars
+                    isAppearanceLightNavigationBars = !darkSystemBars
+                }
+                window.decorView.requestApplyInsets()
+                window.decorView.invalidate()
+            }
+            onDispose {
+                val restoreLight = !appIsDark
+                if (hostWindow != null) {
+                    fun syncHostBars() {
+                        val controller = WindowInsetsControllerCompat(hostWindow, hostWindow.decorView)
+                        if (darkSystemBars != appIsDark) {
+                            controller.isAppearanceLightStatusBars = !restoreLight
+                            controller.isAppearanceLightNavigationBars = !restoreLight
+                        }
+                        controller.isAppearanceLightStatusBars = restoreLight
+                        controller.isAppearanceLightNavigationBars = restoreLight
+                    }
+                    syncHostBars()
+                    hostWindow.decorView.post { syncHostBars() }
+                }
+            }
+        }
+        content()
     }
 }

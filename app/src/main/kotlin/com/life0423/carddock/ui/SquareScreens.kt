@@ -2,8 +2,11 @@ package com.life0423.carddock.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -37,6 +40,8 @@ import com.life0423.carddock.data.SquareEntry
 import com.life0423.carddock.data.SquarePublication
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
+import com.life0423.carddock.ui.theme.DockSelectablePill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -72,11 +77,24 @@ internal fun SquareAccount(client: SquareClient, back: () -> Unit) {
     BackHandler(onBack = back)
     val editingServer = endpoint.trim().trimEnd('/') != identity.endpoint
     val focus = LocalFocusManager.current
-    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
-            Text("账号与服务器", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+    Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().imePadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                onClick = back,
+                modifier = Modifier.size(36.dp),
+                shape = CircleShape,
+                color = DockColors.Surface,
+                border = BorderStroke(0.6.dp, DockColors.Outline),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", Modifier.size(18.dp), tint = DockColors.Text)
+                }
+            }
+            Text("账号与服务器", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
         }
         LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -131,16 +149,38 @@ internal fun SquareAccount(client: SquareClient, back: () -> Unit) {
             if (error != null) item { Text(error, color = DockColors.Error) }
         }
     }
-    if (delete) AlertDialog(onDismissRequest = { delete = false; password = "" },
-        containerColor = DockColors.Surface,
-        title = { Text("永久注销账号？") }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("将删除此账号、已发布模板和关联的云端数据。输入当前密码确认。")
-            OutlinedTextField(password, { password = it }, singleLine = true, label = { Text("当前密码") },
-                shape = RoundedCornerShape(12.dp),
-                visualTransformation = PasswordVisualTransformation())
-        } }, confirmButton = { TextButton({ val confirmed = password; password = ""; delete = false
-            act { client.signOut(confirmed) } }, enabled = password.isNotBlank()) { Text("确认注销", color = DockColors.Error) } },
-        dismissButton = { TextButton({ delete = false; password = "" }) { Text("保留账号") } })
+    if (delete) DockDialog(
+        onDismissRequest = { delete = false; password = "" },
+        title = "永久注销账号？",
+        message = "将删除此账号、已发布模板和关联的云端数据。输入当前密码确认。",
+        confirmText = "确认注销",
+        confirmEnabled = password.isNotBlank(),
+        confirmDestructive = true,
+        dismissText = "保留账号",
+        onDismiss = { delete = false; password = "" },
+        onConfirm = {
+            val confirmed = password
+            password = ""
+            delete = false
+            act { client.signOut(confirmed) }
+        },
+    ) {
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            singleLine = true,
+            label = { Text("当前密码") },
+            shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedContainerColor = DockColors.SurfaceSubtle,
+                focusedContainerColor = DockColors.Surface,
+                unfocusedBorderColor = DockColors.Outline,
+                focusedBorderColor = DockColors.Text,
+            ),
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 @Composable
@@ -165,18 +205,46 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
     val shown = when (page) { 1 -> favorites; 2 -> downloads; else -> entries }
     val browse = { page = 0 }
     val search = { act { entries = client.search(query) } }
-    LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡片模板") }
-                Text("模板广场", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    onClick = back,
+                    modifier = Modifier.size(36.dp),
+                    shape = CircleShape,
+                    color = DockColors.Surface,
+                    border = BorderStroke(0.6.dp, DockColors.Outline),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡片模板", Modifier.size(18.dp), tint = DockColors.Text)
+                    }
+                }
+                Text("模板广场", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold, color = DockColors.Text)
                 if (identity.endpoint.isNotBlank()) {
                     var menu by remember { mutableStateOf(false) }
                     Box {
-                        IconButton({ menu = true }) { Icon(DockIcons.MoreHoriz, "广场操作") }
-                        DropdownMenu(menu, { menu = false }) {
+                        Surface(
+                            onClick = { menu = true },
+                            modifier = Modifier.size(36.dp),
+                            shape = CircleShape,
+                            color = DockColors.Surface,
+                            border = BorderStroke(0.6.dp, DockColors.Outline),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(DockIcons.MoreHoriz, "广场操作", Modifier.size(18.dp), tint = DockColors.Text)
+                            }
+                        }
+                        DropdownMenu(menu, { menu = false }, containerColor = DockColors.Surface) {
                             if (identity.accountId != null) DropdownMenuItem(text = { Text("发布模板") }, enabled = !busy,
                                 onClick = { menu = false; publishing = true })
                             DropdownMenuItem(text = { Text(identity.accountName ?: "账号与服务器") },
@@ -187,21 +255,35 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
             }
         }
         item {
-            TabRow(selectedTabIndex = page, containerColor = Color.Transparent, contentColor = DockColors.Mint) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("广场", "收藏", "已下载").forEachIndexed { index, label ->
-                    Tab(selected = page == index, onClick = { page = index }, text = { Text(label) })
+                    DockSelectablePill(label = label, selected = page == index, onClick = { page = index })
                 }
             }
         }
         if (page == 0 && identity.endpoint.isNotBlank()) item {
             val focus = LocalFocusManager.current
-            OutlinedTextField(query, { query = it.take(80) }, singleLine = true, placeholder = { Text("搜索模板") },
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it.take(80) },
+                singleLine = true,
+                placeholder = { Text("搜索模板", color = DockColors.Muted) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); search() }),
-                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
-                trailingIcon = { IconButton({ focus.clearFocus(); search() }, enabled = !busy) {
-                    Icon(Icons.Rounded.Search, "搜索")
-                } })
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = DockColors.Surface,
+                    focusedContainerColor = DockColors.Surface,
+                    unfocusedBorderColor = DockColors.Outline,
+                    focusedBorderColor = DockColors.Text,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    IconButton({ focus.clearFocus(); search() }, enabled = !busy) {
+                        Icon(Icons.Rounded.Search, "搜索", tint = DockColors.Muted)
+                    }
+                },
+            )
         }
         if (error != null) item { Text(error, color = MaterialTheme.colorScheme.error) }
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -236,18 +318,17 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
             val fields = candidate?.rule?.steps?.filterIsInstance<RuleStep.ReadField>().orEmpty()
             val saved = favorites.any { it.id == entry.id }
             var menu by remember { mutableStateOf(false) }
-            Surface(color = DockColors.Surface, shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, DockColors.Outline), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            DockCardFrame(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         KindIcon(base?.kind)
                         Column(Modifier.weight(1f)) {
-                            Text(entry.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(entry.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
                             Text(source, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
                         }
                         if (identity.accountId != null) Box {
-                            IconButton({ menu = true }, enabled = !busy) { Icon(DockIcons.MoreHoriz, "${entry.title}的更多操作") }
-                            DropdownMenu(menu, { menu = false }) {
+                            IconButton({ menu = true }, enabled = !busy) { Icon(DockIcons.MoreHoriz, "${entry.title}的更多操作", tint = DockColors.Muted) }
+                            DropdownMenu(menu, { menu = false }, containerColor = DockColors.Surface) {
                                 DropdownMenuItem(text = { Text(if (saved) "取消收藏" else "收藏模板") }, onClick = {
                                     menu = false; client.toggleFavorite(entry); favorites = client.favorites()
                                 })
@@ -259,25 +340,25 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
                         }
                     }
                     if (fields.isNotEmpty()) Text(fields.take(3).joinToString(" · ") { it.label } +
-                        if (fields.size > 3) " 等 ${fields.size} 项" else "", style = MaterialTheme.typography.bodyMedium)
+                        if (fields.size > 3) " 等 ${fields.size} 项" else "", style = MaterialTheme.typography.bodySmall, color = DockColors.Text.copy(alpha = 0.85f))
                     if (entry.description.isNotBlank() && entry.description != base?.description) {
-                        Text(entry.description, style = MaterialTheme.typography.bodyMedium)
+                        Text(entry.description, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text("作者 ${entry.author}", style = MaterialTheme.typography.labelMedium)
-                            Text("第 ${entry.version} 版 · ${entry.downloads} 次下载", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+                            Text("作者 ${entry.author}", style = MaterialTheme.typography.labelMedium, color = DockColors.Text)
+                            Text("第 ${entry.version} 版 · ${entry.downloads} 次下载", style = MaterialTheme.typography.labelSmall, color = DockColors.Muted)
                         }
                         if (candidate == null) Text("当前版本不支持此能力", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                        else if (page == 2) FilledTonalButton({ use(candidate) }) { Text("试运行") }
-                        else FilledTonalButton({
+                        else if (page == 2) Button({ use(candidate) }, shape = RoundedCornerShape(10.dp)) { Text("试运行") }
+                        else Button({
                             if (identity.accountId == null) account = true
                             else act {
                                 val latest = client.download(entry)
                                 downloads = client.downloads()
                                 use(latest.template(catalog) ?: error("当前版本不支持此能力"))
                             }
-                        }, enabled = !busy) { Text("下载试用") }
+                        }, enabled = !busy, shape = RoundedCornerShape(10.dp)) { Text("下载试用") }
                     }
                 }
             }
@@ -292,23 +373,33 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
         }
     }
     removing?.let { item ->
-        AlertDialog(onDismissRequest = { removing = null }, title = { Text("下架「${item.title}」？") },
-            text = { Text("下架后，其他人无法再下载，已下载的副本继续保留。") },
-            confirmButton = { TextButton({ removing = null; act { client.unpublish(item); entries = client.search(query) } }) { Text("确认下架") } },
-            dismissButton = { TextButton({ removing = null }) { Text("取消") } })
+        DockDialog(
+            onDismissRequest = { removing = null },
+            title = "下架「${item.title}」？",
+            message = "下架后，其他人无法再下载，已下载的副本继续保留。",
+            confirmText = "确认下架",
+            confirmDestructive = true,
+            onConfirm = { removing = null; act { client.unpublish(item); entries = client.search(query) } },
+        )
     }
 }
 
 @Composable
 private fun MarketEmpty(icon: ImageVector, title: String, actionLabel: String, action: () -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = DockColors.Surface,
-        border = BorderStroke(1.dp, DockColors.Outline)) {
-        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Surface(shape = RoundedCornerShape(14.dp), color = DockColors.Raised) {
-                Icon(icon, null, Modifier.padding(12.dp).size(24.dp), tint = DockColors.Mint)
+    DockCardFrame(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)).background(DockColors.AccentSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, Modifier.size(21.dp), tint = DockColors.Mint)
             }
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Button(action) { Text(actionLabel) }
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+            Button(
+                onClick = action,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text(actionLabel, fontWeight = FontWeight.SemiBold) }
         }
     }
 }
@@ -327,63 +418,75 @@ private fun SquarePublish(cards: List<CardRecord>, catalog: List<TemplateDefinit
     var version by rememberSaveable { mutableStateOf("1") }
     val chosen = candidates.firstOrNull { it.first.id == id }
     var showMappings by rememberSaveable(id) { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onClose,
-        title = { Text(if (chosen == null) "选择要发布的卡片" else "发布预览", fontWeight = FontWeight.Bold) },
-        text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (chosen == null) {
-                    if (candidates.isEmpty()) item { Text("先试运行并保存一张支持公开分享的任务卡。", color = DockColors.Muted) }
-                    items(candidates, key = { it.first.id }) { (card, publication) ->
-                        Surface(onClick = {
-                            id = card.id; title = card.title; description = publication.base.description; version = "1"
-                        }, shape = RoundedCornerShape(12.dp), color = DockColors.Surface, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KindIcon(publication.base.kind)
-                                Column {
-                                    Text(card.title, fontWeight = FontWeight.SemiBold)
-                                    Text(publication.fields.take(3).joinToString(" · ") { it.label }, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            KindIcon(chosen.second.base.kind)
-                            Column(Modifier.weight(1f)) {
-                                Text(chosen.first.title, fontWeight = FontWeight.Bold)
-                            }
-                            TextButton({ id = null }) { Text("更换") }
-                        }
-                    }
-                    item { OutlinedTextField(title, { title = it.take(40) }, label = { Text("公开名称") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth()) }
-                    item { OutlinedTextField(description, { description = it.take(160) }, label = { Text("公开说明") },
-                        maxLines = 4, modifier = Modifier.fillMaxWidth()) }
-                    item { OutlinedTextField(version, { version = it }, singleLine = true, label = { Text("发布版本") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()) }
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("公开字段", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            TextButton({ showMappings = !showMappings }) { Text(if (showMappings) "收起映射" else "字段映射") }
-                        }
-                    }
-                    items(chosen.second.fields) { field ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(field.label, style = MaterialTheme.typography.bodyMedium)
-                                if (showMappings) Text("${field.key} → ${field.output}", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                            }
-                            Text(if (field.required) "必填" else "选填", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    item { Text("运行结果和账号凭据保存在本机。", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted) }
-                }
-            }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        unfocusedContainerColor = DockColors.SurfaceSubtle,
+        focusedContainerColor = DockColors.Surface,
+        unfocusedBorderColor = DockColors.Outline,
+        focusedBorderColor = DockColors.Text,
+    )
+    DockDialog(
+        onDismissRequest = onClose,
+        title = if (chosen == null) "选择要发布的卡片" else "发布预览",
+        confirmText = if (chosen != null) "确认发布" else "关闭",
+        confirmEnabled = chosen == null || (title.isNotBlank() && (version.toIntOrNull() ?: 0) > 0),
+        dismissText = if (chosen != null) "关闭" else null,
+        onConfirm = {
+            if (chosen != null) publish(chosen.first, chosen.second, title.trim(), description.trim(), version.toInt())
+            else onClose()
         },
-        confirmButton = { if (chosen != null) Button({
-            publish(chosen.first, chosen.second, title.trim(), description.trim(), version.toInt())
-        }, enabled = title.isNotBlank() && (version.toIntOrNull() ?: 0) > 0) { Text("确认发布") } },
-        dismissButton = { TextButton(onClose) { Text("关闭") } })
+    ) {
+        LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (chosen == null) {
+                if (candidates.isEmpty()) item { Text("先试运行并保存一张支持公开分享的任务卡。", color = DockColors.Muted, style = MaterialTheme.typography.bodySmall) }
+                items(candidates, key = { it.first.id }) { (card, publication) ->
+                    Surface(
+                        onClick = { id = card.id; title = card.title; description = publication.base.description; version = "1" },
+                        shape = RoundedCornerShape(12.dp),
+                        color = DockColors.SurfaceSubtle,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            KindIcon(publication.base.kind)
+                            Column {
+                                Text(card.title, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                                Text(publication.fields.take(3).joinToString(" · ") { it.label }, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KindIcon(chosen.second.base.kind)
+                        Text(chosen.first.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                        TextButton({ id = null }) { Text("更换", color = DockColors.Mint) }
+                    }
+                }
+                item { OutlinedTextField(title, { title = it.take(40) }, label = { Text("公开名称") },
+                    singleLine = true, shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth()) }
+                item { OutlinedTextField(description, { description = it.take(160) }, label = { Text("公开说明") },
+                    maxLines = 4, shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth()) }
+                item { OutlinedTextField(version, { version = it }, singleLine = true, label = { Text("发布版本") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth()) }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("公开字段", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        TextButton({ showMappings = !showMappings }) { Text(if (showMappings) "收起映射" else "字段映射", color = DockColors.Mint) }
+                    }
+                }
+                items(chosen.second.fields) { field ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(field.label, style = MaterialTheme.typography.bodyMedium)
+                            if (showMappings) Text("${field.key} → ${field.output}", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+                        }
+                        Text(if (field.required) "必填" else "选填", style = MaterialTheme.typography.labelMedium, color = DockColors.Muted)
+                    }
+                }
+                item { Text("运行结果和账号凭据保存在本机。", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted) }
+            }
+        }
+    }
 }

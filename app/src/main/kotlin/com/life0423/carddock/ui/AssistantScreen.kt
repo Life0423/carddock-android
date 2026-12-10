@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -135,10 +136,26 @@ internal fun AssistantScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (onBack != null) IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡片会话") }
-                Text("跨卡整理", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = DockColors.Text)
-                TextButton(onOpenSettings) { Text("模型设置") }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (onBack != null) {
+                    Surface(
+                        onClick = onBack,
+                        modifier = Modifier.size(36.dp),
+                        shape = CircleShape,
+                        color = DockColors.Surface,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡片会话", Modifier.size(18.dp), tint = DockColors.Text)
+                        }
+                    }
+                }
+                Text("跨卡整理", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                TextButton(onOpenSettings) { Text("模型设置", color = DockColors.Mint) }
             }
         }
         item {

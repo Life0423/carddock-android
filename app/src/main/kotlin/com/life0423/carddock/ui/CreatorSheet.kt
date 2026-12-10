@@ -40,9 +40,6 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -95,7 +92,9 @@ import com.life0423.carddock.platform.LunchPreferences
 import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import com.life0423.carddock.platform.MeituanOrderTarget
 import com.life0423.carddock.ui.theme.DockCardFrame
+import com.life0423.carddock.ui.theme.DockCheckCircle
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockSegmentedToggle
 import com.life0423.carddock.ui.theme.DockSheetHeader
 import kotlinx.coroutines.launch
 
@@ -213,34 +212,27 @@ internal fun CreatorSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (logistics != null) {
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        for ((index, label) in listOf("物流组件", "读取明细").withIndex()) {
-                            SegmentedButton(selected = preferWidget == (index == 0),
-                                shape = SegmentedButtonDefaults.itemShape(index, 2),
-                                colors = SegmentedButtonDefaults.colors(activeContainerColor = DockColors.Raised,
-                                    activeContentColor = DockColors.Mint, inactiveContainerColor = DockColors.Surface),
-                                border = BorderStroke(1.dp, DockColors.Outline),
-                                onClick = { preferWidget = index == 0 }) { Text(label) }
-                        }
-                    }
+                    DockSegmentedToggle(
+                        options = listOf("物流组件", "读取明细"),
+                        selectedIndex = if (preferWidget) 0 else 1,
+                        onSelect = { preferWidget = it == 0 },
+                    )
                 }
                 if (preview == null && !widgetMode) {
                     if (meituanSelected) {
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            for (mode in listOf(false, true)) {
-                                SegmentedButton(
-                                    selected = delivery == mode, enabled = !busy,
-                                    shape = SegmentedButtonDefaults.itemShape(if (mode) 1 else 0, 2),
-                                    onClick = {
-                                        if (delivery != mode) {
-                                            delivery = mode
-                                            actions.changePrompt(if (mode) MEITUAN_DELIVERY else MEITUAN_HISTORY)
-                                            if (draft.title == orderType) actions.changeTitle("")
-                                        }
-                                    },
-                                ) { Text(if (mode) "配送进度" else "历史订单") }
-                            }
-                        }
+                        DockSegmentedToggle(
+                            options = listOf("历史订单", "配送进度"),
+                            selectedIndex = if (delivery) 1 else 0,
+                            enabled = !busy,
+                            onSelect = { idx ->
+                                val mode = idx == 1
+                                if (delivery != mode) {
+                                    delivery = mode
+                                    actions.changePrompt(if (mode) MEITUAN_DELIVERY else MEITUAN_HISTORY)
+                                    if (draft.title == orderType) actions.changeTitle("")
+                                }
+                            },
+                        )
                         OutlinedTextField(orderNumber, { value ->
                             orderNumber = value.take(48)
                             if (invalidOrderField == MeituanOrderTarget.Field.ORDER_NUMBER) invalidOrderField = null
@@ -314,17 +306,15 @@ internal fun CreatorSheet(
                                     colors = groupColors)
                             }
                         }
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            for (near in listOf(false, true)) SegmentedButton(
-                                selected = near == nearby, enabled = !busy,
-                                shape = SegmentedButtonDefaults.itemShape(if (near) 1 else 0, 2),
-                                colors = SegmentedButtonDefaults.colors(
-                                    activeContainerColor = DockColors.Raised, activeContentColor = DockColors.Mint,
-                                    inactiveContainerColor = DockColors.Surface, inactiveContentColor = DockColors.Muted),
-                                border = BorderStroke(1.dp, DockColors.Outline),
-                                onClick = { if (near != nearby) editLunch(preferences.copy(nearby = near)) },
-                            ) { Text(if (near) "附近优先" else "价格优先") }
-                        }
+                        DockSegmentedToggle(
+                            options = listOf("价格优先", "附近优先"),
+                            selectedIndex = if (nearby) 1 else 0,
+                            enabled = !busy,
+                            onSelect = { idx ->
+                                val near = idx == 1
+                                if (near != nearby) editLunch(preferences.copy(nearby = near))
+                            },
+                        )
                     } else if (showOptions || draft.template?.id !in setOf("cainiao-empty", "cainiao-summary", "fanqie-finished-unread")) {
                         val promptLabel = when (cover) {
                             TemplateCover.Lunch -> "预算与口味"
@@ -555,29 +545,41 @@ internal fun CreatorSheet(
         Column(Modifier.fillMaxWidth().heightIn(max = screenHeight * .78f).navigationBarsPadding().padding(horizontal = 20.dp)) {
             DockSheetHeader(title = "选择模板", onClose = closePicker, closeLabel = "关闭模板选择")
             Spacer(Modifier.height(10.dp))
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                TemplateChoice("自定义任务", null, null, !meituanSelected && draft.template == null, onClose = closePicker) {
-                    meituanSelected = false
-                    actions.changePrompt("")
-                    if (draft.title == draft.template?.title || draft.title == orderType) actions.changeTitle("")
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
+                    TemplateChoice("自定义任务", null, null, !meituanSelected && draft.template == null, onClose = closePicker) {
+                        meituanSelected = false
+                        actions.changePrompt("")
+                        if (draft.title == draft.template?.title || draft.title == orderType) actions.changeTitle("")
+                    }
                 }
                 val (examples, sources) = templates.partition { it.rule.sourceId.startsWith("demo.") }
                 for ((label, group) in listOf("应用模板" to sources, "演示模板" to examples)) {
                     if (label == "演示模板" && group.isEmpty()) continue
-                    Text(label, Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
-                        style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
-                    if (label == "应用模板") TemplateChoice("美团订单", TemplateCover.Order, null, meituanSelected,
-                        Modifier.testTag("creator_meituan"), closePicker) {
-                        meituanSelected = true
-                        actions.changePrompt(orderType)
-                        if (draft.title == draft.template?.title) actions.changeTitle("")
-                    }
-                    group.forEach { template ->
-                        TemplateChoice(template.title, template.catalogCover, template.kind,
-                            !meituanSelected && draft.template?.id == template.id, onClose = closePicker) {
-                            meituanSelected = false
-                            if (draft.title == draft.template?.title || draft.title == orderType) actions.changeTitle("")
-                            actions.selectTemplate(template)
+                    Text(label, Modifier.padding(start = 4.dp, top = 4.dp),
+                        style = MaterialTheme.typography.labelMedium, color = DockColors.Muted)
+                    DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
+                        Column {
+                            var rowIndex = 0
+                            if (label == "应用模板") {
+                                TemplateChoice("美团订单", TemplateCover.Order, null, meituanSelected,
+                                    Modifier.testTag("creator_meituan"), closePicker) {
+                                    meituanSelected = true
+                                    actions.changePrompt(orderType)
+                                    if (draft.title == draft.template?.title) actions.changeTitle("")
+                                }
+                                rowIndex++
+                            }
+                            group.forEach { template ->
+                                if (rowIndex > 0) HorizontalDivider(Modifier.padding(start = 62.dp, end = 12.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                                TemplateChoice(template.title, template.catalogCover, template.kind,
+                                    !meituanSelected && draft.template?.id == template.id, onClose = closePicker) {
+                                    meituanSelected = false
+                                    if (draft.title == draft.template?.title || draft.title == orderType) actions.changeTitle("")
+                                    actions.selectTemplate(template)
+                                }
+                                rowIndex++
+                            }
                         }
                     }
                 }
@@ -589,25 +591,23 @@ internal fun CreatorSheet(
 @Composable
 private fun TemplateChoice(title: String, cover: TemplateCover?, kind: TemplateKind?, selected: Boolean,
     modifier: Modifier = Modifier, onClose: () -> Unit, onSelect: () -> Unit) {
-    Surface(
-        selected = selected,
-        onClick = { onClose(); if (!selected) onSelect() },
-        modifier = modifier.fillMaxWidth(),
-        color = if (selected) DockColors.SurfaceSubtle else DockColors.Surface,
-        shape = RoundedCornerShape(12.dp),
-        border = if (selected) BorderStroke(0.6.dp, DockColors.OutlineStrong) else null,
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button) { onClose(); if (!selected) onSelect() }
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (cover == null) KindIcon(kind, Modifier.size(38.dp)) else Surface(shape = RoundedCornerShape(10.dp), color = cover.paper) {
-                TemplateIllustration(cover, Modifier.size(38.dp).padding(4.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = DockColors.Text)
-                if (cover != null) Text(cover.source, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-            }
-            if (selected) Icon(Icons.Rounded.CheckCircle, null, Modifier.size(18.dp), tint = DockColors.Text)
+        if (cover == null) KindIcon(kind, Modifier.size(38.dp)) else Surface(shape = RoundedCornerShape(10.dp), color = cover.paper) {
+            TemplateIllustration(cover, Modifier.size(38.dp).padding(5.dp))
         }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = DockColors.Text)
+            if (cover != null) Text(cover.source, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+        }
+        DockCheckCircle(checked = selected)
     }
 }
 

@@ -11,11 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.font.FontWeight
+import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +40,6 @@ import com.life0423.carddock.platform.routes.PageFieldTarget
 import com.life0423.carddock.platform.routes.PageRouteActivity
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import com.life0423.carddock.ui.theme.DockColors
 
 /** 从每个有效读数打开对应快照，归属、时间和值均来自这张卡；缺值没有来源入口。 */
 @Composable
@@ -73,29 +73,37 @@ internal fun ComparisonValue(card: CardRecord, metric: ComparisonMetric, modifie
         CAINIAO_PACKAGE -> Intent(Intent.ACTION_VIEW, Uri.parse("guoguo://go/home_page")).setPackage(CAINIAO_PACKAGE)
         else -> null
     }
-    AlertDialog(onDismissRequest = { showing = false }, title = { Text("核验来源") }, text = {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(card.title, style = MaterialTheme.typography.titleMedium)
-            Text("${metric.label} · $value")
-            Text(snapshot.sourceLabel)
-            Text("核验于 ${formatTimestamp(snapshot.fetchedAt)}", style = MaterialTheme.typography.bodySmall)
-            if (unavailable) Text("设备无法打开来源应用。", color = DockColors.Error)
-        }
-    }, dismissButton = {
-        if (target != null) TextButton({
-            try {
-                context.startActivity(target)
-            } catch (_: ActivityNotFoundException) {
-                unavailable = true
-            } catch (_: SecurityException) {
-                unavailable = true
+    val openLabel = if (target == null) null else when (rule?.sourceId) {
+        PAGE_FIELD_SOURCE -> "打开字段所在页面"
+        MEITUAN_PACKAGE -> if (savedOrder?.route.isNullOrEmpty()) "去美团核对" else "打开原订单"
+        FANQIE_PACKAGE -> "打开番茄免费小说"
+        LUNCH_SOURCE -> "去美团核对"
+        else -> "打开菜鸟首页"
+    }
+    DockDialog(
+        onDismissRequest = { showing = false },
+        title = "核验来源",
+        confirmText = "返回对比",
+        dismissText = openLabel,
+        onDismiss = if (target != null) {
+            {
+                try {
+                    context.startActivity(target)
+                } catch (_: ActivityNotFoundException) {
+                    unavailable = true
+                } catch (_: SecurityException) {
+                    unavailable = true
+                }
             }
-        }) { Text(when (rule?.sourceId) {
-            PAGE_FIELD_SOURCE -> "打开字段所在页面"
-            MEITUAN_PACKAGE -> if (savedOrder?.route.isNullOrEmpty()) "去美团核对" else "打开原订单"
-            FANQIE_PACKAGE -> "打开番茄免费小说"
-            LUNCH_SOURCE -> "去美团核对"
-            else -> "打开菜鸟首页"
-        }) }
-    }, confirmButton = { TextButton({ showing = false }) { Text("返回对比") } })
+        } else null,
+        onConfirm = { showing = false },
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(card.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+            Text("${metric.label} · $value", style = MaterialTheme.typography.bodyMedium, color = DockColors.Text)
+            Text(snapshot.sourceLabel, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+            Text("核验于 ${formatTimestamp(snapshot.fetchedAt)}", style = MaterialTheme.typography.labelSmall, color = DockColors.Muted)
+            if (unavailable) Text("设备无法打开来源应用。", style = MaterialTheme.typography.bodySmall, color = DockColors.Error)
+        }
+    }
 }

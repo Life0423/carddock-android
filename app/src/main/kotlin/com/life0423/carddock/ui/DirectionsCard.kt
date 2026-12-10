@@ -1,5 +1,10 @@
 package com.life0423.carddock.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -9,8 +14,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockSegmentedToggle
+import com.life0423.carddock.ui.theme.DockSheetHeader
 import java.net.URLEncoder
 
 /** 两个服务均使用官方 HTTPS 路线入口，路线与交通状况由用户打开的地图实时计算。 */
@@ -40,6 +48,7 @@ internal fun directionsUrl(amap: Boolean, origin: String, destination: String, v
     }.takeIf { it.length <= 2048 }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DirectionsCard(onDraft: (String, String) -> Unit, onClose: () -> Unit) {
     var amap by rememberSaveable { mutableStateOf(true) }
@@ -52,21 +61,39 @@ internal fun DirectionsCard(onDraft: (String, String) -> Unit, onClose: () -> Un
     val fieldColors = OutlinedTextFieldDefaults.colors(
         unfocusedContainerColor = DockColors.SurfaceSubtle,
         focusedContainerColor = DockColors.Surface,
-        unfocusedBorderColor = Color.Transparent,
+        unfocusedBorderColor = DockColors.Outline,
         focusedBorderColor = DockColors.Text,
         cursorColor = DockColors.Text,
     )
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onClose,
+        modifier = Modifier.statusBarsPadding(),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = DockColors.Surface,
-        shape = RoundedCornerShape(22.dp),
-        title = { Text("规划路线") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(amap, { amap = true }, { Text("高德地图") })
-                    FilterChip(!amap, { amap = false }, { Text("Google 地图") })
-                }
+        contentColor = DockColors.Text,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            DockSheetHeader(title = "规划路线", subtitle = "生成实时导航网页卡", onClose = onClose)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                DockSegmentedToggle(
+                    options = listOf("高德地图", "Google 地图"),
+                    selectedIndex = if (amap) 0 else 1,
+                    onSelect = { amap = it == 0 },
+                )
                 Text(
                     text = if (amap) "输入高德坐标「经度,纬度」，可在后面加逗号和地点名。" else "输入地点名称、地址或经纬度。",
                     style = MaterialTheme.typography.bodySmall,
@@ -76,17 +103,36 @@ internal fun DirectionsCard(onDraft: (String, String) -> Unit, onClose: () -> Un
                     shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(end, { end = it }, label = { Text("终点") }, singleLine = true,
                     shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(walking, { walking = true }, { Text("步行") })
-                    FilterChip(!walking, { walking = false }, { Text("驾车") })
-                }
-                if (!amap || !walking) {
+                DockSegmentedToggle(
+                    options = listOf("步行", "驾车"),
+                    selectedIndex = if (walking) 0 else 1,
+                    onSelect = { walking = it == 0 },
+                )
+                AnimatedVisibility(
+                    visible = !amap || !walking,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
                     OutlinedTextField(via, { via = it }, label = { Text("途经点（可选）") }, singleLine = true,
                         shape = RoundedCornerShape(12.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 }
             }
-        },
-        confirmButton = { TextButton({ url?.let { onDraft(("去 " + end).take(40), it) } }, enabled = url != null) { Text("核对路线并建卡") } },
-        dismissButton = { TextButton(onClose) { Text("取消") } },
-    )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onClose,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("取消", color = DockColors.Text) }
+                Button(
+                    onClick = { url?.let { onDraft(("去 " + end).take(40), it) } },
+                    enabled = url != null,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("核对路线并建卡", fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }
 }

@@ -93,10 +93,11 @@ internal fun rememberSpaceCaptionHeight(
         with(density) {
             val tileWidth = width.roundToPx()
             val inset = 12.dp.roundToPx()
+            val bottomInset = 10.dp.roundToPx()
             val contentWidth = (tileWidth - 2 * inset).coerceAtLeast(0)
-            val minButton = 48.dp.roundToPx()
-            val titleStyle = baseStyle.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
-            val detailStyle = baseStyle.copy(fontSize = 13.sp, lineHeight = 18.sp)
+            val minButton = 32.dp.roundToPx()
+            val titleStyle = baseStyle.copy(fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+            val detailStyle = baseStyle.copy(fontSize = 11.5.sp, lineHeight = 16.sp)
             val formattedTimes = mutableMapOf<Long, String>()
             val formatTime: (Long) -> String = { time -> formattedTimes.getOrPut(time) { formatShortTimestamp(time) } }
             val textSizes = mutableMapOf<TextMeasurement, IntSize>()
@@ -113,16 +114,19 @@ internal fun rememberSpaceCaptionHeight(
                     first.height + second.height else maxOf(first.height, second.height)
 
             val titleLines = if (singleColumn) 1 else 2
-            val titlePadding = 10.dp.roundToPx() + 5.dp.roundToPx()
+            val titlePadding = 9.dp.roundToPx() + 3.dp.roundToPx()
             val tiles = cards.map { card ->
                 val app = card.sourceRoute()?.packageName ?: card.livePackage()
                 val widgetPage = card.page?.widget != null
                 val widget = card.coverUri == null && (widgetPage || app == CAINIAO_PACKAGE) && card.id in boundWidgetCards
                 val fallback = !widgetPage && !nativePreviewAvailable && card.coverUri == null && app != null && !widget
                 val live = if (widgetPage) widget else !widget && !fallback && card.coverUri == null && (app != null || card.page?.url != null)
-                CaptionTile(card.title, live, fallback && app == CAINIAO_PACKAGE && hasLogisticsProvider,
-                    card.spaceCaption(fallback, widget, singleColumn, expanded = false,
-                        splitDate = fontScale >= 1.3f && !singleColumn, formatTime = formatTime))
+                val editorialStage = !widget && !fallback && !live && card.coverUri == null && card.page == null &&
+                    card.snapshot?.fields?.isNotEmpty() == true
+                val raw = card.spaceCaption(fallback, widget, singleColumn, expanded = false,
+                    splitDate = fontScale >= 1.3f && !singleColumn, formatTime = formatTime)
+                val adjusted = if (editorialStage || raw.summary == card.title) raw.copy(summary = null) else raw
+                CaptionTile(card.title, live, fallback && app == CAINIAO_PACKAGE && hasLogisticsProvider, adjusted)
             }
             // 用当前卡片实际出现的独立字形测行高。连写、组合符和表情继续逐条排版。
             fun simpleGlyph(c: Char) = c in ' '..'~' || c in '\u4e00'..'\u9fff' || c == '·'
@@ -136,7 +140,7 @@ internal fun rememberSpaceCaptionHeight(
             }.joinToString("")
             val titleProbe = if (singleColumn) glyphs else "$glyphs\n$glyphs"
             val maxTitle = textSize(titleProbe, titleStyle, titleLines, Constraints.Infinity).height + titlePadding
-            val maxSummary = textSize(glyphs, typography.bodyMedium, 1, Constraints.Infinity).height
+            val maxSummary = textSize(glyphs, typography.bodySmall, 1, Constraints.Infinity).height
             val maxStatus = textSize(glyphs, detailStyle, 1, Constraints.Infinity).height
             // 各个时间的数字可能不同宽。在同一次原生排版中取得每条单行时间的真实宽度。
             val dates = tiles.mapNotNull { it.labels.timestamp }.distinct().filter { '\n' !in it }
@@ -146,29 +150,29 @@ internal fun rememberSpaceCaptionHeight(
             }
             var tallest = 0
             tiles.forEach { (titleText, live, widgetOffer, labels) ->
-                val titleWidth = if (live) tileWidth - inset - 2.dp.roundToPx() - minButton else contentWidth
+                val titleWidth = if (live) tileWidth - inset - 4.dp.roundToPx() - minButton - 12.dp.roundToPx() else contentWidth
                 val minTitle = if (live) minButton else 0
                 val ordinaryTitle = titleText.all(::simpleGlyph)
                 val bodyHeight = if (widgetOffer) {
                     val icon = 16.dp.roundToPx()
                     val leading = icon + 4.dp.roundToPx()
                     val label = textSize("启用物流组件", typography.labelLarge, maxWidth = contentWidth - leading)
-                    val button = IntSize((leading + label.width).coerceAtMost(contentWidth), maxOf(minButton, icon, label.height))
+                    val button = IntSize((leading + label.width).coerceAtMost(contentWidth), maxOf(44.dp.roundToPx(), icon, label.height))
                     flowHeight(textSize(labels.actionNote, typography.bodySmall), button, 8.dp)
                 } else {
                     val status = textSize(labels.status, detailStyle, 1)
                     val dateWidth = dateWidths[labels.timestamp]
                     val timeBound = if (dateWidth != null && dateWidth <= contentWidth) IntSize(dateWidth, maxStatus)
                         else textSize(labels.timestamp, detailStyle)
-                    val upper = maxOf(maxTitle, minTitle) + inset + flowHeight(status, timeBound, 6.dp) +
+                    val upper = maxOf(maxTitle, minTitle) + bottomInset + flowHeight(status, timeBound, 6.dp) +
                         (if (labels.summary == null) 0 else maxSummary)
                     if (upper <= tallest && ordinaryTitle && labels.summary.orEmpty().all(::simpleGlyph)) return@forEach
-                    textSize(labels.summary, typography.bodyMedium, 1).height +
+                    textSize(labels.summary, typography.bodySmall, 1).height +
                         flowHeight(status, textSize(labels.timestamp, detailStyle), 6.dp)
                 }
-                if (bodyHeight + inset + maxOf(maxTitle, minTitle) > tallest || !ordinaryTitle) {
+                if (bodyHeight + bottomInset + maxOf(maxTitle, minTitle) > tallest || !ordinaryTitle) {
                     val title = textSize(titleText, titleStyle, titleLines, titleWidth)
-                    tallest = maxOf(tallest, bodyHeight + inset + maxOf(title.height + titlePadding, minTitle))
+                    tallest = maxOf(tallest, bodyHeight + bottomInset + maxOf(title.height + titlePadding, minTitle))
                 }
             }
             tallest.toDp()

@@ -3,6 +3,7 @@ package com.life0423.carddock.ui
 import android.app.Application
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
@@ -10,8 +11,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -37,8 +42,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.life0423.carddock.core.model.CloudCardKey
@@ -190,109 +197,128 @@ private fun CardDockAppContent(
 
     @Composable
     fun MainTabContent() {
-        pageState.SaveableStateProvider(tab.tag) {
-            when (tab) {
-                DockTab.Space -> when (space) {
-                    SpacePage.Cards -> SpaceScreen(
-                        state = state,
-                        actions = actions,
-                        webHistory = webHistory,
-                        currentSpace = space,
-                        onSelectSpace = { space = it },
-                        onCreatePage = { pageDraft = "" },
-                        onRoute = { title, url -> pageDraftTitle = title; pageDraft = url },
-                        onBrowseTemplates = openTemplateCatalog,
-                        onOpenCard = { groupId = null; cardId = it },
-                        onOpenGroup = { cardId = null; groupId = it },
-                    )
-                    SpacePage.Cloud -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                        SpaceBrandHeaderRow(onSearchClick = null, onCreateClick = null)
-                        DockEditorialSubNav(
-                            items = SpacePage.entries.map { it.title },
-                            selectedIndex = space.ordinal,
-                            onSelect = { space = SpacePage.entries[it] },
-                        )
-                        Box(Modifier.weight(1f)) {
-                            pageState.SaveableStateProvider("cloud") {
-                                CloudSpaceScreen(
-                                    state = state,
-                                    onClose = { space = SpacePage.Cards },
-                                    onCreateGroup = actions.createGroup,
-                                    onUseRule = { template, key, id, category ->
-                                        space = SpacePage.Cards
-                                        actions.openCloudRule(template, key, id, category)
-                                    },
-                                    onUsePage = { remote, key, id, url ->
-                                        space = SpacePage.Cards
-                                        cloudPage = PendingCloudPage(key.scope, key.id, id, remote.category)
-                                        pageDraftTitle = remote.title
-                                        pageDraft = url
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    SpacePage.Tasks, SpacePage.Compare -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                        SpaceBrandHeaderRow(onSearchClick = null, onCreateClick = null)
-                        DockEditorialSubNav(
-                            items = SpacePage.entries.map { it.title },
-                            selectedIndex = space.ordinal,
-                            onSelect = { space = SpacePage.entries[it] },
-                        )
-                        Box(Modifier.weight(1f)) {
-                            pageState.SaveableStateProvider(space.name) {
-                                TaskSpace(
-                                    state = state,
-                                    actions = actions,
-                                    compare = space == SpacePage.Compare,
-                                    back = { space = SpacePage.Cards },
-                                    openCard = { cardId = it },
-                                    openGroup = { groupId = it },
-                                )
-                            }
-                        }
-                    }
-                }
-                DockTab.Assistant -> {
-                    val assistantState = rememberSaveableStateHolder()
-                    when {
-                        assistantModel -> PreviewWindow("模型设置", { assistantModel = false }) {
-                            ModelSettingsScreen(initiallyEditing = true, onClose = { assistantModel = false })
-                        }
-                        groupAssistant -> {
-                            BackHandler { groupAssistant = false }
-                            AssistantScreen(
-                                state.cards,
-                                state.groups,
-                                actions.createGroup,
-                                actions.dissolveGroup,
-                                onOpenSettings = { assistantModel = true },
-                                onBack = { groupAssistant = false },
-                            )
-                        }
-                        else -> assistantState.SaveableStateProvider("conversations") {
-                            CardAssistant(
-                                state.cards,
-                                actions,
-                                chatCard,
-                                browsingChats,
-                                conversations,
-                                chatKeyboardVisible,
-                                onBrowse = { browsingChats = true },
-                                onSelect = { chatCardId = it; browsingChats = false },
-                                onOpenCard = { cardId = it },
-                                onWorkspace = { groupAssistant = true },
-                                onSettings = { assistantModel = true },
+        AnimatedContent(
+            targetState = tab,
+            transitionSpec = {
+                (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 48 }) togetherWith fadeOut(tween(110))
+            },
+            label = "main_tab_transition",
+        ) { currentTab ->
+            pageState.SaveableStateProvider(currentTab.tag) {
+                when (currentTab) {
+                    DockTab.Space -> AnimatedContent(
+                        targetState = space,
+                        transitionSpec = {
+                            val forward = targetState.ordinal >= initialState.ordinal
+                            val dir = if (forward) 1 else -1
+                            (fadeIn(tween(180)) + slideInHorizontally(tween(190)) { dir * it / 16 }) togetherWith
+                                (fadeOut(tween(120)) + slideOutHorizontally(tween(140)) { -dir * it / 24 })
+                        },
+                        label = "space_subpage_transition",
+                    ) { currentSpace ->
+                        when (currentSpace) {
+                            SpacePage.Cards -> SpaceScreen(
+                                state = state,
+                                actions = actions,
+                                webHistory = webHistory,
+                                currentSpace = currentSpace,
+                                onSelectSpace = { space = it },
+                                onCreatePage = { pageDraft = "" },
                                 onBrowseTemplates = openTemplateCatalog,
+                                onOpenCard = { groupId = null; cardId = it },
+                                onOpenGroup = { cardId = null; groupId = it },
                             )
+                            SpacePage.Cloud -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                SpaceCompactTopBar(
+                                    currentSpace = currentSpace,
+                                    onSelectSpace = { space = it },
+                                )
+                                Box(Modifier.weight(1f)) {
+                                    pageState.SaveableStateProvider("cloud") {
+                                        CloudSpaceScreen(
+                                            state = state,
+                                            onClose = { space = SpacePage.Cards },
+                                            onCreateGroup = actions.createGroup,
+                                            onUseRule = { template, key, id, category ->
+                                                space = SpacePage.Cards
+                                                actions.openCloudRule(template, key, id, category)
+                                            },
+                                            onUsePage = { remote, key, id, url ->
+                                                space = SpacePage.Cards
+                                                cloudPage = PendingCloudPage(key.scope, key.id, id, remote.category)
+                                                pageDraftTitle = remote.title
+                                                pageDraft = url
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            SpacePage.Tasks, SpacePage.Compare -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                                pageState.SaveableStateProvider(currentSpace.name) {
+                                    TaskSpace(
+                                        state = state,
+                                        actions = actions,
+                                        compare = currentSpace == SpacePage.Compare,
+                                        back = { space = SpacePage.Cards },
+                                        openCard = { cardId = it },
+                                        openGroup = { groupId = it },
+                                        currentSpace = currentSpace,
+                                        onSelectSpace = { space = it },
+                                    )
+                                }
+                            }
                         }
                     }
+                    DockTab.Assistant -> {
+                        val assistantState = rememberSaveableStateHolder()
+                        when {
+                            assistantModel -> PreviewWindow("模型设置", { assistantModel = false }) {
+                                ModelSettingsScreen(initiallyEditing = true, onClose = { assistantModel = false })
+                            }
+                            groupAssistant -> {
+                                BackHandler { groupAssistant = false }
+                                AssistantScreen(
+                                    state.cards,
+                                    state.groups,
+                                    actions.createGroup,
+                                    actions.dissolveGroup,
+                                    onOpenSettings = { assistantModel = true },
+                                    onBack = { groupAssistant = false },
+                                )
+                            }
+                            else -> assistantState.SaveableStateProvider("conversations") {
+                                CardAssistant(
+                                    state.cards,
+                                    actions,
+                                    chatCard,
+                                    browsingChats,
+                                    conversations,
+                                    chatKeyboardVisible,
+                                    onBrowse = { browsingChats = true },
+                                    onSelect = { chatCardId = it; browsingChats = false },
+                                    onOpenCard = { cardId = it },
+                                    onWorkspace = { groupAssistant = true },
+                                    onSettings = { assistantModel = true },
+                                    onBrowseTemplates = openTemplateCatalog,
+                                )
+                            }
+                        }
+                    }
+                    DockTab.Templates -> TemplatesScreen(
+                        cards = state.cards,
+                        templates = state.templates,
+                        onUseTemplate = actions.openCreator,
+                        onUseOrder = {
+                            orderCreator = true
+                            actions.openCreator(null)
+                        },
+                        onRoute = { title, url ->
+                            pageDraftTitle = title
+                            pageDraft = url
+                        },
+                    )
+                    DockTab.Profile -> ProfileScreen(state.scenario, actions, openAccessibilitySettings)
                 }
-                DockTab.Templates -> TemplatesScreen(state.cards, state.templates, actions.openCreator) {
-                    orderCreator = true
-                    actions.openCreator(null)
-                }
-                DockTab.Profile -> ProfileScreen(state.scenario, actions, openAccessibilitySettings)
             }
         }
     }
@@ -404,15 +430,46 @@ private fun CardDockAppContent(
         }
     }
 
-    CompositionLocalProvider(LocalViewportCrops provides viewportCrops) {
-        if (enableSharedTransitions) {
-            // 真机与模拟器硬件加速环境启用完整 SharedTransitionLayout 共享元素容器转场；
-            // Robolectric 软件离屏截图（Canvas.drawRenderNode 不支持）下跳过 RenderNode 层。
-            SharedTransitionLayout {
-                AppShellScaffold(sharedScope = this)
+    val overlayHost = remember { FullScreenOverlayHost() }
+    var lastOverlay by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
+    if (overlayHost.content != null) lastOverlay = overlayHost.content
+    val hostContext = LocalContext.current
+    val appIsDark = DockColors.isDark
+    val effectiveDarkBars = overlayHost.darkSystemBars ?: appIsDark
+    LaunchedEffect(effectiveDarkBars) {
+        val window = hostContext.findActivity()?.window ?: return@LaunchedEffect
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !effectiveDarkBars
+            isAppearanceLightNavigationBars = !effectiveDarkBars
+        }
+    }
+    CompositionLocalProvider(
+        LocalViewportCrops provides viewportCrops,
+        LocalFullScreenOverlay provides overlayHost,
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            val backgroundSemantics = if (overlayHost.content != null) Modifier.clearAndSetSemantics {} else Modifier
+            Box(Modifier.fillMaxSize().then(backgroundSemantics)) {
+                if (enableSharedTransitions) {
+                    // Robolectric 软件离屏截图不支持 RenderNode，跳过共享元素转场。
+                    SharedTransitionLayout {
+                        AppShellScaffold(sharedScope = this)
+                    }
+                } else {
+                    AppShellScaffold(sharedScope = null)
+                }
             }
-        } else {
-            AppShellScaffold(sharedScope = null)
+            AnimatedVisibility(
+                visible = overlayHost.content != null,
+                // 让浮层的空白区域也接收命中，避免触控落到下层卡片。
+                modifier = Modifier.fillMaxSize().pointerInput(Unit) {},
+                enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.98f, animationSpec = tween(170)),
+                exit = fadeOut(tween(110)),
+            ) {
+                (overlayHost.content ?: lastOverlay)?.let { overlay ->
+                    Box(Modifier.fillMaxSize()) { overlay() }
+                }
+            }
         }
 
         state.draft?.let { draft ->
@@ -455,8 +512,11 @@ private fun CardDockAppContent(
                 save = { title, target ->
                     val source = cloudPage
                     beforeSave = if (source?.localId == null) state.cards.map { it.id } else null
-                    val saved = if (source == null) actions.savePage(title, target) else
+                    val saved = if (source == null) {
+                        actions.savePage(title, target)
+                    } else {
                         actions.saveCloudPage(title, target, CloudCardKey(source.scope, source.remoteId), source.localId, source.category)
+                    }
                     if (!saved) beforeSave = null else if (source?.localId != null) cardId = source.localId
                     saved
                 },

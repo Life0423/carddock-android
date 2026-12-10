@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -64,6 +63,7 @@ import com.life0423.carddock.core.session.PrototypeActions
 import androidx.compose.foundation.layout.statusBarsPadding
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
 
 /**
  * 演示场景从下一次读取开始生效，不追溯已经在延时里的那次。
@@ -163,46 +163,9 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
             }
         }
         item {
-            DockCardFrame(shape = RoundedCornerShape(16.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(role = Role.Button) { showDemo = !showDemo }
-                        .semantics { stateDescription = if (showDemo) "已展开" else "已收起" }
-                        .testTag("demo_settings")
-                        .heightIn(min = 52.dp)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("演示场景", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = DockColors.Text)
-                    if (!showDemo && scenario != DemoScenario.NORMAL) {
-                        Text(scenario.title(), style = MaterialTheme.typography.bodySmall, color = DockColors.Amber)
-                    }
-                    Icon(
-                        Icons.Rounded.KeyboardArrowDown,
-                        null,
-                        Modifier.size(18.dp).rotate(if (showDemo) 180f else 0f),
-                        tint = DockColors.Muted,
-                    )
-                }
-            }
-        }
-        if (showDemo) item {
-            ScenarioSelector(scenario, actions.changeScenario)
-        }
-        if (showDemo) item {
-            OutlinedButton(
-                onClick = { confirmReset = true },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("reset_demo"),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(0.8.dp, DockColors.Error.copy(alpha = 0.45f)),
-            ) { Text("重置本机卡片", color = DockColors.Error, fontWeight = FontWeight.Medium) }
-        }
-        item {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -219,20 +182,53 @@ internal fun ProfileScreen(scenario: DemoScenario, actions: PrototypeActions, op
                 )
             }
         }
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button) { showDemo = !showDemo }
+                    .semantics { stateDescription = if (showDemo) "已展开" else "已收起" }
+                    .testTag("demo_settings")
+                    .heightIn(min = 42.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("演示场景", style = MaterialTheme.typography.labelMedium, color = DockColors.Muted.copy(alpha = 0.72f))
+                if (!showDemo && scenario != DemoScenario.NORMAL) {
+                    Text("·", style = MaterialTheme.typography.labelMedium, color = DockColors.Muted.copy(alpha = 0.6f))
+                    Text(scenario.title(), style = MaterialTheme.typography.labelMedium, color = DockColors.Amber)
+                }
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown,
+                    null,
+                    Modifier.size(15.dp).rotate(if (showDemo) 180f else 0f),
+                    tint = DockColors.Muted.copy(alpha = 0.65f),
+                )
+            }
+        }
+        if (showDemo) item {
+            ScenarioSelector(scenario, actions.changeScenario)
+        }
+        if (showDemo) item {
+            OutlinedButton(
+                onClick = { confirmReset = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("reset_demo"),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.8.dp, DockColors.Error.copy(alpha = 0.45f)),
+            ) { Text("重置本机卡片", color = DockColors.Error, fontWeight = FontWeight.Medium) }
+        }
     }
     if (confirmReset) {
-        AlertDialog(
+        DockDialog(
             onDismissRequest = { confirmReset = false },
-            containerColor = DockColors.Surface, tonalElevation = 0.dp,
-            title = { Text("重置本机卡片？") },
-            text = { Text("你添加的本机卡片和对比组将被移除，只保留初始演示卡片。正在运行的卡片任务也会停止。") },
-            confirmButton = {
-                TextButton(
-                    onClick = { confirmReset = false; actions.resetDemo() },
-                    modifier = Modifier.testTag("confirm_reset"),
-                ) { Text("重置", color = DockColors.Error) }
-            },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("取消") } },
+            title = "重置本机卡片？",
+            message = "你添加的本机卡片和对比组将被移除，只保留初始演示卡片。正在运行的卡片任务也会停止。",
+            confirmText = "重置",
+            confirmDestructive = true,
+            confirmTag = "confirm_reset",
+            onConfirm = { confirmReset = false; actions.resetDemo() },
         )
     }
 }

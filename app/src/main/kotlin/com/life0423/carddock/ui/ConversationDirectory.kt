@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.statusBarsPadding
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
 import com.life0423.carddock.core.model.CardRecord
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -366,33 +367,28 @@ internal fun ConversationDirectory(
         }
     }
     removeGroup?.let { group ->
-        AlertDialog(onDismissRequest = { removeGroup = null }, containerColor = DockColors.Surface,
-            title = { Text("移除“${group}”？", color = DockColors.Text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold) },
-            text = { Text("组内会话将回到未分组。", color = DockColors.Muted) },
-            dismissButton = { TextButton(onClick = { removeGroup = null }) { Text("取消", color = DockColors.Muted) } },
-            confirmButton = { TextButton(onClick = {
+        DockDialog(
+            onDismissRequest = { removeGroup = null },
+            title = "移除“${group}”？",
+            message = "组内会话将回到未分组。",
+            confirmText = "移除",
+            confirmDestructive = true,
+            onConfirm = {
                 save(layout.copy(groups = layout.groups - group, membership = layout.membership.filterValues { it != group }))
                 removeGroup = null
-            }) { Text("移除") } })
+            },
+        )
     }
     editTitle?.let { title ->
         val name = field.trim()
         val duplicate = editCard == null && name != editGroup && name in layout.groups
         val tooLong = editCard != null && name.length > 40
-        AlertDialog(onDismissRequest = { editTitle = null }, containerColor = DockColors.Surface,
-            title = { Text(title, color = DockColors.Text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold) },
-            text = {
-                OutlinedTextField(field, { field = it }, Modifier.fillMaxWidth(), singleLine = true, isError = duplicate || tooLong,
-                    label = { Text(if (editCard == null) "分组名称" else "卡片名称") },
-                    supportingText = when {
-                        tooLong -> ({ Text("卡片名称最多 40 个字符") })
-                        duplicate -> ({ Text("已有同名分组") })
-                        else -> null
-                    },
-                    shape = RoundedCornerShape(12.dp))
-            },
-            dismissButton = { TextButton(onClick = { editTitle = null }) { Text("取消", color = DockColors.Muted) } },
-            confirmButton = { Button(enabled = name.isNotEmpty() && !duplicate && !tooLong, onClick = {
+        DockDialog(
+            onDismissRequest = { editTitle = null },
+            title = title,
+            confirmText = "保存",
+            confirmEnabled = name.isNotEmpty() && !duplicate && !tooLong,
+            onConfirm = {
                 val group = editGroup
                 val cardId = editCard
                 when {
@@ -403,7 +399,29 @@ internal fun ConversationDirectory(
                         membership = moveOnCreate?.let { layout.membership + (it to name) } ?: layout.membership))
                 }
                 editTitle = null
-            }) { Text("保存") } })
+            },
+        ) {
+            OutlinedTextField(
+                value = field,
+                onValueChange = { field = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                isError = duplicate || tooLong,
+                label = { Text(if (editCard == null) "分组名称" else "卡片名称") },
+                supportingText = when {
+                    tooLong -> ({ Text("卡片名称最多 40 个字符") })
+                    duplicate -> ({ Text("已有同名分组") })
+                    else -> null
+                },
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = DockColors.SurfaceSubtle,
+                    focusedContainerColor = DockColors.Surface,
+                    unfocusedBorderColor = DockColors.Outline,
+                    focusedBorderColor = DockColors.Text,
+                ),
+            )
+        }
     }
 }
 

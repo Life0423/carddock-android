@@ -5,12 +5,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.core.view.WindowInsetsControllerCompat
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.FieldValue
@@ -21,6 +25,7 @@ import com.life0423.carddock.core.session.CreationDraft
 import com.life0423.carddock.core.testing.UiFixture
 import com.life0423.carddock.demo.TemplateCatalog
 import com.life0423.carddock.ui.theme.CardDockTheme
+import com.life0423.carddock.ui.theme.DockDialog
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -87,6 +92,11 @@ class RedesignScreenshotAuditTest {
                 title = "Files · 下载",
                 page = PageTarget(null, 1_765_098_000_000L, controlActivity = "com.google.android.documentsui/.files.FilesActivity"),
             ),
+            CardRecord(
+                id = "web-tomato",
+                title = "番茄免费小说",
+                page = PageTarget("https://fanqienovel.com", 1_765_097_500_000L),
+            ),
         ),
         groups = emptyList(),
     )
@@ -112,7 +122,7 @@ class RedesignScreenshotAuditTest {
             }
         }
         compose.onNodeWithTag("live_crop_editor").assertIsDisplayed()
-        compose.onNodeWithText("拖动四角框选首页展示区 · 点击卡片随时看全页").assertIsDisplayed()
+        compose.onNodeWithText("拖动四角框选展示区 · 点卡片看全页").assertIsDisplayed()
         compose.captureScreen("redesign_10_crop_editor")
         compose.onNodeWithText("恢复全图").performClick()
         assertNull(applied)
@@ -126,14 +136,29 @@ class RedesignScreenshotAuditTest {
         compose.captureScreen("redesign_01_space_light")
 
         compose.onNodeWithTag("open_creator").performClick()
+        compose.onNodeWithTag("create_page").assertIsDisplayed()
         compose.onNodeWithTag("create_card").assertIsDisplayed()
+        compose.onNodeWithTag("create_group").assertIsDisplayed()
+        compose.onNodeWithText("规划路线").assertDoesNotExist()
         compose.captureScreen("redesign_07_create_sheet")
+
+        // 打开升级后的「创建对比组」弹窗（真实图标 + 圆形选择框）并截图验收
+        compose.onNodeWithTag("create_group").performClick()
+        compose.onNodeWithTag("select_hero-parcel").performClick()
+        compose.onNodeWithTag("select_lunch-meal").performClick()
+        compose.captureScreen("redesign_12_group_editor")
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
+        // 切到「流程」子页签截图验收
+        compose.onNodeWithText("流程").performClick()
+        compose.captureScreen("redesign_13_space_tasks")
+        compose.onNodeWithText("卡片").performClick()
 
         compose.onNodeWithTag("tab_assistant").performClick()
         compose.captureScreen("redesign_04_assistant")
 
         compose.onNodeWithTag("tab_templates").performClick()
+        compose.onNodeWithTag("use_template_directions").assertIsDisplayed()
         compose.captureScreen("redesign_05_templates")
 
         compose.onNodeWithTag("tab_profile").performClick()
@@ -211,10 +236,96 @@ class RedesignScreenshotAuditTest {
     }
 
     @Test
+    fun applyingOrResettingCropRestoresLightStatusBarsInLightTheme() {
+        val webCard = CardRecord(
+            id = "web-fanqie",
+            title = "Fanqie-QA",
+            page = PageTarget("https://fanqienovel.com/", 1_765_100_000_000L),
+        )
+        val state = UiFixture.state(TemplateCatalog.templates).copy(cards = listOf(webCard), groups = emptyList())
+        compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf()), darkThemeOverride = false) }
+        compose.onNodeWithTag("preview_web-fanqie").performClick()
+        compose.onNodeWithTag("details_web-fanqie").performClick()
+
+        fun lightStatusBars(): Boolean = WindowInsetsControllerCompat(
+            compose.activity.window,
+            compose.activity.window.decorView,
+        ).isAppearanceLightStatusBars
+
+        // 打开深色框选编辑器：同窗口内切为白字状态栏
+        compose.onNodeWithTag("crop_viewport_web-fanqie").performClick()
+        compose.onNodeWithTag("live_crop_editor").assertIsDisplayed()
+        compose.onNodeWithTag("crop_viewport_web-fanqie").assertDoesNotExist()
+        compose.onNodeWithText("框选实时显示区").performTouchInput {
+            swipe(center, center + Offset(0f, 420f))
+        }
+        compose.onNodeWithTag("live_crop_editor").assertIsDisplayed()
+        assertFalse(lightStatusBars())
+
+        // 选宽卡 2:1 并应用 -> 返回浅色详情页，必须恢复深色状态栏图标
+        compose.onNodeWithText("宽卡 2:1").performClick()
+        compose.onNodeWithTag("crop_apply").performClick()
+        compose.onNodeWithText("已自定义").assertIsDisplayed()
+        assertTrue(lightStatusBars())
+
+        // 再次选方卡 1:1 并应用 -> 仍须保持深色状态栏图标
+        compose.onNodeWithTag("crop_viewport_web-fanqie").performClick()
+        compose.onNodeWithTag("live_crop_editor").assertIsDisplayed()
+        assertFalse(lightStatusBars())
+        compose.onNodeWithText("方卡 1:1").performClick()
+        compose.onNodeWithTag("crop_apply").performClick()
+        compose.onNodeWithText("已自定义").assertIsDisplayed()
+        assertTrue(lightStatusBars())
+
+        // 恢复全图 -> 返回详情页显示「全图」且深色状态栏图标正常
+        compose.onNodeWithTag("crop_viewport_web-fanqie").performClick()
+        compose.onNodeWithTag("live_crop_editor").assertIsDisplayed()
+        assertFalse(lightStatusBars())
+        compose.onNodeWithText("恢复全图").performClick()
+        compose.onNodeWithText("全图").assertIsDisplayed()
+        assertTrue(lightStatusBars())
+    }
+
+    @Test
     fun captureRedesignedDarkSpaceScreen() {
         val state = showcaseState()
         compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf()), darkThemeOverride = true) }
         assertNotNull(compose.onNodeWithTag("preview_hero-parcel"))
         compose.captureScreen("redesign_02_space_dark")
+    }
+
+    @Test
+    fun captureUnifiedDockDialogAndDirectionsBottomSheet() {
+        compose.setContent {
+            CardDockTheme(darkTheme = false) {
+                Box(Modifier.fillMaxSize().background(Color(0xFFF2F4F7))) {
+                    DockDialog(
+                        onDismissRequest = {},
+                        title = "移除卡片",
+                        message = "移除后，这张卡片会从当前空间及所属对比组中清除，此操作不可撤销。",
+                        confirmText = "确认移除",
+                        onConfirm = {},
+                        confirmDestructive = true,
+                        dismissText = "取消",
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("确认移除").assertIsDisplayed()
+        compose.captureScreen("redesign_14_dock_dialog")
+    }
+
+    @Test
+    fun captureDirectionsBottomSheet() {
+        compose.setContent {
+            CardDockTheme(darkTheme = false) {
+                Box(Modifier.fillMaxSize().background(Color(0xFFF2F4F7))) {
+                    DirectionsCard(onDraft = { _, _ -> }, onClose = {})
+                }
+            }
+        }
+        compose.onNodeWithText("规划路线").assertIsDisplayed()
+        compose.onNodeWithText("高德地图").assertIsDisplayed()
+        compose.captureScreen("redesign_15_directions_sheet")
     }
 }

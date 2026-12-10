@@ -14,14 +14,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredHeight
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -29,6 +28,13 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowInsetsControllerCompat
+import com.life0423.carddock.ui.theme.DockColors
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,11 +50,13 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.serialization.Serializable
@@ -56,6 +64,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * 卡片实时视口归一化裁切框（坐标均在 [0f, 1f] 区间内）。
@@ -160,46 +169,50 @@ internal fun CroppedWebViewport(
     BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.TopStart) {
         val cardW = maxWidth
         val cardH = maxHeight
-        // 以最小 360dp 手机视口宽度进行等比微缩，避免双列半宽卡片将真实网页压扁成窄条乱换行
+        // 以最小 360dp 手机视口排版，显式 Constraints.fixed + place(0, 0) 锚定左上角，
+        // 避免 Compose requiredWidth 自动居中把网页内容推出左侧可视区。
         val virtualW = maxOf(cardW, 360.dp)
         val fullH = virtualW / ViewportCrop.REFERENCE_ASPECT
         val density = LocalDensity.current
-        val cardWPx = with(density) { cardW.toPx() }.coerceAtLeast(1f)
-        val cardHPx = with(density) { cardH.toPx() }.coerceAtLeast(1f)
-        val virtualWPx = with(density) { virtualW.toPx() }.coerceAtLeast(1f)
-        val fullHPx = with(density) { fullH.toPx() }.coerceAtLeast(1f)
-        val baseScale = cardWPx / virtualWPx
+        val cardWPx = with(density) { cardW.toPx() }.roundToInt().coerceAtLeast(1)
+        val cardHPx = with(density) { cardH.toPx() }.roundToInt().coerceAtLeast(1)
+        val virtualWPx = with(density) { virtualW.toPx() }.roundToInt().coerceAtLeast(1)
+        val fullHPx = with(density) { fullH.toPx() }.roundToInt().coerceAtLeast(1)
+        val baseScale = cardWPx.toFloat() / virtualWPx.toFloat()
 
+        val scale: Float
+        val tx: Float
+        val ty: Float
         if (crop == null) {
-            content(
-                Modifier
-                    .requiredWidth(virtualW)
-                    .requiredHeight(fullH)
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = baseScale
-                        scaleY = baseScale
-                    },
-            )
+            scale = baseScale
+            tx = 0f
+            ty = 0f
         } else {
-            val scale = (baseScale / crop.width).coerceIn(baseScale, baseScale * 2.2f)
+            scale = (baseScale / crop.width).coerceIn(baseScale, baseScale * 2.2f)
             val centerX = (crop.left + crop.right) * 0.5f
             val centerY = (crop.top + crop.bottom) * 0.5f
-            val tx = cardWPx * 0.5f - centerX * virtualWPx * scale
-            val ty = cardHPx * 0.5f - centerY * fullHPx * scale
-            content(
-                Modifier
-                    .requiredWidth(virtualW)
-                    .requiredHeight(fullH)
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = tx.coerceIn((cardWPx - virtualWPx * scale).coerceAtMost(0f), 0f)
-                        translationY = ty.coerceIn((cardHPx - fullHPx * scale).coerceAtMost(0f), 0f)
-                    },
-            )
+            val rawTx = cardWPx * 0.5f - centerX * virtualWPx * scale
+            val rawTy = cardHPx * 0.5f - centerY * fullHPx * scale
+            tx = rawTx.coerceIn((cardWPx - virtualWPx * scale).coerceAtMost(0f), 0f)
+            ty = rawTy.coerceIn((cardHPx - fullHPx * scale).coerceAtMost(0f), 0f)
         }
+
+        content(
+            Modifier
+                .layout { measurable, _ ->
+                    val placeable = measurable.measure(Constraints.fixed(virtualWPx, fullHPx))
+                    layout(cardWPx, cardHPx) {
+                        placeable.place(0, 0)
+                    }
+                }
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = tx
+                    translationY = ty
+                },
+        )
     }
 }
 
@@ -237,6 +250,30 @@ internal fun LiveCropEditorOverlay(
     var crop by remember(initialCrop) { mutableStateOf(initialCrop ?: ViewportCrop.WIDE_2_1) }
     var activePreset by remember(initialCrop) { mutableStateOf(if (initialCrop == null) 0 else -1) }
     val density = LocalDensity.current
+    val view = LocalView.current
+    val context = LocalContext.current
+    val appIsDark = DockColors.isDark
+
+    // 深色取景画布启用白色系统栏图标；退出（应用/恢复全图/取消/返回）时在同一宿主窗口内确定性恢复主题图标对比度。
+    DisposableEffect(view, appIsDark) {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: context.findActivity()?.window
+        if (window != null) {
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
+        }
+        onDispose {
+            val hostWindow = context.findActivity()?.window ?: window
+            if (hostWindow != null) {
+                val restoreLight = !appIsDark
+                WindowInsetsControllerCompat(hostWindow, hostWindow.decorView).apply {
+                    isAppearanceLightStatusBars = restoreLight
+                    isAppearanceLightNavigationBars = restoreLight
+                }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -413,20 +450,29 @@ internal fun LiveCropEditorOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val haptics = LocalHapticFeedback.current
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CropPresetPill("自由框选", activePreset == 0) { activePreset = 0 }
+                CropPresetPill("自由框选", activePreset == 0) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    activePreset = 0
+                }
                 CropPresetPill("宽卡 2:1", activePreset == 1) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     activePreset = 1
                     crop = ViewportCrop.WIDE_2_1
                 }
                 CropPresetPill("方卡 1:1", activePreset == 2) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     activePreset = 2
                     crop = ViewportCrop.SQUARE_1_1
                 }
-                CropPresetPill("恢复全图", false) { onApply(null) }
+                CropPresetPill("恢复全图", false) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onApply(null)
+                }
             }
             Text(
-                text = "拖动四角框选首页展示区 · 点击卡片随时看全页",
+                text = "拖动四角框选展示区 · 点卡片看全页",
                 color = Color.White.copy(alpha = 0.60f),
                 fontSize = 12.sp,
                 lineHeight = 16.sp,

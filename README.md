@@ -8,7 +8,7 @@
 
 | 在哪里 | 已有实现和证据 | 下一步 |
 | --- | --- | --- |
-| 主线 `main` · v0.1.3-prototype | 更新空间、助手、模板、我的四页，加入通栏置顶和分组建卡入口，统一浅色与深色样式。[发布与下载](https://github.com/Life0423/carddock-android/releases/tag/v0.1.3-prototype) | Android 16 上继续复核网页预览按钮和框选提示。 |
+| 主线 `main` · v0.1.4-prototype | 更新空间导航、建卡与对比组面板，将出行路线放到模板页，统一操作台与确认弹窗。[发布与下载](https://github.com/Life0423/carddock-android/releases/tag/v0.1.4-prototype) | vivo Android 16 两处网页预览不再复现旧擦白，起始合成帧偶有淡入叠影。 |
 | 协作分支 `dev` · beta.37 · `8d914ab` | 该分支把 Mika 0.1.38 和手机配对向导编进同一个 APK。后台执行使用用户启用的手机助手；人工接管会把来源任务移回主屏。当前主线普通包尚未合入这套配对和执行流程。[构建依赖](https://github.com/Life0423/carddock-android/blob/8d914abd773745fdc3ed91187160e5856e1fe749/app/build.gradle.kts#L81) · [人工接管](https://github.com/Life0423/carddock-android/blob/8d914abd773745fdc3ed91187160e5856e1fe749/experiments/mika-android/app/src/main/java/com/wangzan101/mika/takeover/Takeover.kt#L92-L95) | 通用窗口的验收需记录启用条件，并在卡坞保持前台时实际点按来源页面，回到原应用核对同一结果。 |
 | 应用操作卡 · 普通与调试两种方式 | 在「空间 → 建卡 → 保存页面 → 应用操作卡」选择已安装应用。普通版可在分屏面板点选来源控件；Android 14+ 的调试版接通 ADB 助手后，可从同一张卡进入真实应用触控窗口。[操作和实测](docs/verification.md#应用操作卡) | 用目标手机和常用 App 核验窗口、键盘和安全页面的兼容性。 |
 | 普通 APK · 应用组件封面 | 从「建卡 → 保存页面 → 应用组件」选择本机应用提供的桌面组件，保存后可在卡面操作或放大。Android 14 模拟器上，番茄的「一键追更，更方便」能显示最近阅读区域，点击标题会打开番茄。 | 用有阅读记录的账号核对封面书目及更新时机。组件可用的操作由来源应用提供。[测试清单](docs/TEST_CHECKLIST.md) |

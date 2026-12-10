@@ -1,9 +1,13 @@
 package com.life0423.carddock.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import com.life0423.carddock.ui.theme.DockCardFrame
+import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,7 +27,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.life0423.carddock.core.model.CardRecord
-import com.life0423.carddock.ui.theme.DockColors
 
 /** 会话资料沿用列表中的角色，仅展示当前会话能够执行的操作。 */
 @Composable
@@ -33,46 +36,75 @@ internal fun AssistantProfile(
 ) {
     var name by rememberSaveable(card?.id) { mutableStateOf<String?>(null) }
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().background(DockColors.Background)
+    Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding()
         .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(modifier = Modifier.align(Alignment.Start), shape = CircleShape,
-            color = DockColors.Surface, shadowElevation = 1.dp) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回对话") }
+        Surface(
+            onClick = onBack,
+            modifier = Modifier.align(Alignment.Start).size(36.dp),
+            shape = CircleShape,
+            color = DockColors.Surface,
+            border = BorderStroke(0.6.dp, DockColors.Outline),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回对话", Modifier.size(18.dp), tint = DockColors.Text)
+            }
         }
         Spacer(Modifier.height(22.dp))
-        BotAvatar(card?.id ?: "carddock:main", Modifier.size(108.dp), active = true)
+        BotAvatar(card?.id ?: "carddock:main", Modifier.size(92.dp), active = true)
         Spacer(Modifier.height(14.dp))
-        Text(card?.title ?: "主对话", fontSize = 24.sp, lineHeight = 31.sp,
+        Text(card?.title ?: "主对话", fontSize = 22.sp, lineHeight = 28.sp,
             color = DockColors.Text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         if (card != null) {
-            Spacer(Modifier.height(6.dp))
-            FilledTonalButton(onClick = { name = card.title }, shape = CircleShape,
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = DockColors.Outline.copy(alpha = .55f),
-                    contentColor = DockColors.Text)) { Text("编辑名称", fontSize = 15.sp) }
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                onClick = { name = card.title },
+                shape = CircleShape,
+                color = DockColors.Surface,
+                border = BorderStroke(0.6.dp, DockColors.OutlineStrong),
+            ) {
+                Text("编辑名称", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = DockColors.Text)
+            }
         }
-        Spacer(Modifier.height(26.dp))
-        Surface(shape = RoundedCornerShape(19.dp), color = DockColors.Surface) {
+        Spacer(Modifier.height(24.dp))
+        DockCardFrame(shape = RoundedCornerShape(16.dp)) {
             Column {
                 ProfileAction(if (card == null) DockIcons.Layers else DockIcons.Folder,
                     if (card == null) "跨卡整理" else "卡片详情", onOpen)
-                HorizontalDivider(Modifier.padding(start = 54.dp), color = DockColors.Outline.copy(alpha = .55f))
+                HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
                 ProfileAction(Icons.Rounded.Settings, "模型设置", onSettings)
             }
         }
     }
     name?.let { value ->
         val trimmed = value.trim()
-        AlertDialog(onDismissRequest = { name = null }, containerColor = DockColors.Surface,
-            title = { Text("重命名卡片") },
-            text = { OutlinedTextField(value, { name = it }, label = { Text("卡片名称") },
-                singleLine = true, isError = trimmed.length > 40,
-                supportingText = if (trimmed.length > 40) ({ Text("卡片名称最多 40 个字符") }) else null) },
-            dismissButton = { TextButton({ name = null }) { Text("取消") } },
-            confirmButton = { Button(onClick = {
+        DockDialog(
+            onDismissRequest = { name = null },
+            title = "重命名卡片",
+            confirmText = "保存",
+            confirmEnabled = trimmed.length in 1..40,
+            onConfirm = {
                 card?.let { onRename(it.id, trimmed) }
                 name = null
-            }, enabled = trimmed.length in 1..40) { Text("保存") } })
+            },
+        ) {
+            OutlinedTextField(
+                value = value,
+                onValueChange = { name = it },
+                label = { Text("卡片名称") },
+                singleLine = true,
+                isError = trimmed.length > 40,
+                supportingText = if (trimmed.length > 40) ({ Text("卡片名称最多 40 个字符") }) else null,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = DockColors.SurfaceSubtle,
+                    focusedContainerColor = DockColors.Surface,
+                    unfocusedBorderColor = DockColors.Outline,
+                    focusedBorderColor = DockColors.Text,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 

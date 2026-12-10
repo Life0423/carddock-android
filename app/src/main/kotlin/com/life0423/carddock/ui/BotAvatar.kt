@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.life0423.carddock.ui.theme.DockColors
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -77,6 +78,10 @@ internal fun BotAvatar(id: String, modifier: Modifier = Modifier, active: Boolea
         }
     }
 
+    val isDark = DockColors.isDark
+    val cardWell = if (isDark) Color(0xFF232834) else Color(0xFFEEF1F6)
+    val cardInk = if (isDark) Color(0xFFD1D5DB) else Color(0xFF374151)
+
     Canvas(modifier.size(46.dp)) {
         val side = size.minDimension
         val pulse = if (phase != null) sin(2 * PI * phase.value).toFloat() else 0f
@@ -116,43 +121,38 @@ internal fun BotAvatar(id: String, modifier: Modifier = Modifier, active: Boolea
                 )
                 drawPath(spark, color = Color.White)
             } else {
-                val base = cardAccents[slot % cardAccents.size]
                 drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(base, base.copy(alpha = 0.78f)),
-                        start = Offset(10f, 10f),
-                        end = Offset(90f, 90f),
-                    ),
+                    color = cardWell,
                     topLeft = Offset(8f, 8f),
                     size = Size(84f, 84f),
                     cornerRadius = CornerRadius(24f, 24f),
                 )
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.22f),
+                    color = cardInk.copy(alpha = 0.14f),
                     topLeft = Offset(9f, 9f),
                     size = Size(82f, 82f),
                     cornerRadius = CornerRadius(23f, 23f),
                     style = Stroke(width = 1.5f),
                 )
-                // 极简双层卡匣徽记
+                // 克制统一的中性双层卡徽记（淘汰霓虹彩虹方块）
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.45f),
+                    color = cardInk.copy(alpha = 0.35f),
                     topLeft = Offset(28f, 27f),
                     size = Size(44f, 32f),
                     cornerRadius = CornerRadius(8f, 8f),
-                    style = Stroke(width = 3.2f, join = StrokeJoin.Round),
+                    style = Stroke(width = 3.0f, join = StrokeJoin.Round),
                 )
                 drawRoundRect(
-                    color = Color.White,
+                    color = cardInk,
                     topLeft = Offset(28f, 42f),
                     size = Size(44f, 30f),
                     cornerRadius = CornerRadius(8f, 8f),
                 )
                 drawLine(
-                    color = base,
+                    color = cardWell,
                     start = Offset(38f, 57f),
                     end = Offset(62f, 57f),
-                    strokeWidth = 3.5f,
+                    strokeWidth = 3.2f,
                     cap = StrokeCap.Round,
                 )
             }

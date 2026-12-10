@@ -21,20 +21,31 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -198,8 +209,101 @@ fun DockSwitch(
             modifier = Modifier
                 .offset(x = thumbOffset)
                 .size(22.dp)
+                .shadow(1.5.dp, CircleShape, ambientColor = Color(0x28000000), spotColor = Color(0x24000000))
                 .clip(CircleShape)
                 .background(Color.White),
+        )
+    }
+}
+
+/** 精致动画圆形选择框（22dp），替代笨重方正的默认 Material Checkbox。 */
+@Composable
+fun DockCheckCircle(
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (checked) DockColors.Text else Color.Transparent,
+        animationSpec = DockMotion.ColorTween,
+        label = "dock_check_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) DockColors.Text else DockColors.OutlineStrong,
+        animationSpec = DockMotion.ColorTween,
+        label = "dock_check_border",
+    )
+    val checkScale by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = DockMotion.PressSpring,
+        label = "dock_check_scale",
+    )
+    Surface(
+        modifier = modifier.size(22.dp),
+        shape = CircleShape,
+        color = bg,
+        border = BorderStroke(1.5.dp, borderColor),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (checkScale > 0.02f) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = DockColors.Background,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .graphicsLayer {
+                            scaleX = checkScale
+                            scaleY = checkScale
+                            alpha = checkScale.coerceIn(0f, 1f)
+                        },
+                )
+            }
+        }
+    }
+}
+
+/** 统一的可选分段/筛选胶囊（带色值平滑过渡与微缩触感反馈）。 */
+@Composable
+fun DockSelectablePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) DockColors.Text else DockColors.Surface,
+        animationSpec = DockMotion.ColorTween,
+        label = "dock_pill_bg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) DockColors.OnAccent else DockColors.Muted,
+        animationSpec = DockMotion.ColorTween,
+        label = "dock_pill_fg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (selected) Color.Transparent else DockColors.Outline,
+        animationSpec = DockMotion.ColorTween,
+        label = "dock_pill_border",
+    )
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = modifier.dockPressable(interaction, pressedScale = 0.96f),
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
+        contentColor = fg,
+        border = BorderStroke(0.6.dp, border),
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            maxLines = 1,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
     }
 }
@@ -367,12 +471,23 @@ fun DockFloatingBottomBar(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val haptics = LocalHapticFeedback.current
                 items.forEachIndexed { index, item ->
                     val active = index == selectedIndex
                     val tint by animateColorAsState(
                         targetValue = if (active) DockColors.Text else DockColors.Muted.copy(alpha = 0.72f),
                         animationSpec = DockMotion.ColorTween,
                         label = "dock_tab_tint",
+                    )
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (active) 1.08f else 1f,
+                        animationSpec = DockMotion.PressSpring,
+                        label = "dock_tab_icon_scale",
+                    )
+                    val pillWidth by animateDpAsState(
+                        targetValue = if (active) 42.dp else 0.dp,
+                        animationSpec = DockMotion.SwitchSpring,
+                        label = "dock_tab_pill_width",
                     )
                     val interaction = remember { MutableInteractionSource() }
                     Column(
@@ -385,19 +500,41 @@ fun DockFloatingBottomBar(
                                 interactionSource = interaction,
                                 indication = null,
                                 role = Role.Tab,
-                                onClick = { onSelect(index) },
+                                onClick = {
+                                    if (!active) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelect(index)
+                                },
                             )
                             .semantics { selected = active }
                             .testTag("tab_${item.tag}"),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = null,
-                            tint = tint,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Box(
+                            modifier = Modifier.height(26.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (pillWidth > 1.dp) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(pillWidth)
+                                        .height(26.dp)
+                                        .clip(CircleShape)
+                                        .background(DockColors.Text.copy(alpha = if (DockColors.isDark) 0.12f else 0.06f)),
+                                )
+                            }
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    },
+                            )
+                        }
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = item.label,
@@ -419,3 +556,193 @@ data class DockNavItem(
     val tag: String,
     val icon: ImageVector,
 )
+
+/**
+ * 统一的现代极简弹窗容器：取代原生 Material 3 毛坯 AlertDialog，
+ * 具备清晰字阶、克制发丝边框、等宽双操作按钮（柔和灰次操作 + 深墨主操作 / 警示红破坏操作）。
+ */
+@Composable
+fun DockDialog(
+    onDismissRequest: () -> Unit,
+    title: String? = null,
+    message: String? = null,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    confirmEnabled: Boolean = true,
+    confirmDestructive: Boolean = false,
+    confirmTag: String? = null,
+    dismissText: String? = "取消",
+    onDismiss: (() -> Unit)? = onDismissRequest,
+    content: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 16.dp)
+                .widthIn(max = 380.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = DockColors.Surface,
+            contentColor = DockColors.Text,
+            border = BorderStroke(0.6.dp, DockColors.OutlineStrong),
+            shadowElevation = if (DockColors.isDark) 0.dp else 10.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (!title.isNullOrBlank()) {
+                    Text(
+                        text = title,
+                        fontSize = 18.sp,
+                        lineHeight = 24.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DockColors.Text,
+                    )
+                }
+                if (!message.isNullOrBlank()) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DockColors.Muted,
+                    )
+                }
+                content?.invoke(this)
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (dismissText != null && onDismiss != null) {
+                        val cancelInteraction = remember { MutableInteractionSource() }
+                        Surface(
+                            onClick = onDismiss,
+                            interactionSource = cancelInteraction,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .dockPressable(cancelInteraction, pressedScale = 0.97f),
+                            shape = RoundedCornerShape(12.dp),
+                            color = DockColors.SurfaceSubtle,
+                            contentColor = DockColors.Text,
+                            border = BorderStroke(0.6.dp, DockColors.Outline),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Text(dismissText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 1)
+                            }
+                        }
+                    }
+                    val confirmInteraction = remember { MutableInteractionSource() }
+                    val confirmBg = when {
+                        !confirmEnabled -> DockColors.Raised
+                        confirmDestructive -> DockColors.Error
+                        else -> DockColors.Text
+                    }
+                    val confirmFg = when {
+                        !confirmEnabled -> DockColors.Muted
+                        confirmDestructive -> Color.White
+                        else -> DockColors.OnAccent
+                    }
+                    Button(
+                        onClick = onConfirm,
+                        enabled = confirmEnabled,
+                        interactionSource = confirmInteraction,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .dockPressable(confirmInteraction, pressedScale = 0.97f)
+                            .then(if (confirmTag != null) Modifier.testTag(confirmTag) else Modifier),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = confirmBg,
+                            contentColor = confirmFg,
+                            disabledContainerColor = DockColors.Raised,
+                            disabledContentColor = DockColors.Muted,
+                        ),
+                    ) {
+                        Text(confirmText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 精致现代分段切换器（柔和轨道 + 浮起选中胶囊 + 顺滑过渡），取代笨重的默认 Material SegmentedButton。
+ */
+@Composable
+fun DockSegmentedToggle(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val haptics = LocalHapticFeedback.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = DockColors.SurfaceSubtle,
+        border = BorderStroke(0.6.dp, DockColors.Outline),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            options.forEachIndexed { index, label ->
+                val active = index == selectedIndex
+                val bg by animateColorAsState(
+                    targetValue = if (active) DockColors.Surface else Color.Transparent,
+                    animationSpec = DockMotion.ColorTween,
+                    label = "seg_bg",
+                )
+                val fg by animateColorAsState(
+                    targetValue = if (active) DockColors.Text else DockColors.Muted,
+                    animationSpec = DockMotion.ColorTween,
+                    label = "seg_fg",
+                )
+                val border by animateColorAsState(
+                    targetValue = if (active) DockColors.Outline else Color.Transparent,
+                    animationSpec = DockMotion.ColorTween,
+                    label = "seg_border",
+                )
+                val interaction = remember { MutableInteractionSource() }
+                Surface(
+                    selected = active,
+                    onClick = {
+                        if (!active) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(index)
+                    },
+                    enabled = enabled,
+                    interactionSource = interaction,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .dockPressable(interaction, pressedScale = 0.98f),
+                    shape = RoundedCornerShape(9.dp),
+                    color = bg,
+                    contentColor = fg,
+                    border = BorderStroke(0.5.dp, border),
+                    shadowElevation = if (active && !DockColors.isDark) 1.dp else 0.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

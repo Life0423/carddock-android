@@ -37,9 +37,12 @@ import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.model.TemplateKind
 import com.life0423.carddock.data.SkillFile
 import com.life0423.carddock.platform.MEITUAN_PACKAGE
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.statusBarsPadding
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockSelectablePill
+import com.life0423.carddock.ui.theme.dockPressable
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -52,11 +55,13 @@ internal fun TemplatesScreen(
     templates: List<TemplateDefinition>,
     onUseTemplate: (TemplateDefinition) -> Unit,
     onUseOrder: () -> Unit,
+    onRoute: ((String, String) -> Unit)? = null,
 ) {
     val square = (LocalContext.current.applicationContext as? com.life0423.carddock.CardDockApplication)?.container?.square
     var showSquare by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf("全部") }
     var files by rememberSaveable { mutableStateOf(false) }
+    var directions by rememberSaveable { mutableStateOf(false) }
     val catalogScroll = rememberLazyGridState()
     val filesScroll = rememberLazyGridState()
     if (showSquare && square != null) {
@@ -141,7 +146,8 @@ internal fun TemplatesScreen(
         ) {
             for (label in listOf("全部", "应用模板", "演示模板")) {
                 val active = label == filter
-                Surface(
+                DockSelectablePill(
+                    label = label,
                     selected = active,
                     onClick = {
                         if (!active) {
@@ -149,19 +155,7 @@ internal fun TemplatesScreen(
                             catalogScroll.requestScrollToItem(0)
                         }
                     },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (active) DockColors.Text else DockColors.Surface,
-                    contentColor = if (active) DockColors.OnAccent else DockColors.Muted,
-                    border = if (active) null else BorderStroke(0.6.dp, DockColors.Outline),
-                ) {
-                    Text(
-                        label,
-                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        maxLines = 1,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    )
-                }
+                )
             }
         }
         // 两列扣除边距和内距后，标题应能单行容纳六个汉字。
@@ -178,20 +172,41 @@ internal fun TemplatesScreen(
             if (!files) {
                 if (filter != "演示模板" || examples.isEmpty()) {
                     items(deviceTemplates, key = { it.id }) { template ->
-                        TemplateEntry(template.title, template.catalogCover, null, singleColumn, "use_template_${template.id}") { onUseTemplate(template) }
+                        Box(Modifier.animateItem()) {
+                            TemplateEntry(template.title, template.catalogCover, template.kind, singleColumn, "use_template_${template.id}") { onUseTemplate(template) }
+                        }
                     }
                     item(key = "order_setup") {
-                        TemplateEntry(TemplateCover.Order.title, TemplateCover.Order, null, singleColumn, "use_template_meituan", onUseOrder)
+                        Box(Modifier.animateItem()) {
+                            TemplateEntry(TemplateCover.Order.title, TemplateCover.Order, TemplateKind.DELIVERY, singleColumn, "use_template_meituan", onUse = onUseOrder)
+                        }
+                    }
+                    if (onRoute != null) {
+                        item(key = "directions_setup") {
+                            Box(Modifier.animateItem()) {
+                                TemplateEntry(
+                                    title = "出行路线",
+                                    cover = null,
+                                    kind = TemplateKind.TRAVEL,
+                                    singleColumn = singleColumn,
+                                    tag = "use_template_directions",
+                                    sourceOverride = "地图导航",
+                                    onUse = { directions = true },
+                                )
+                            }
+                        }
                     }
                 }
                 if (filter != "应用模板") items(examples, key = { it.id }) { template ->
-                    val photo = when (template.kind) {
-                        TemplateKind.EXPRESS -> R.drawable.demo_parcels
-                        TemplateKind.DELIVERY -> R.drawable.demo_meal
-                        TemplateKind.TRAVEL -> R.drawable.demo_canal
-                        else -> null
+                    Box(Modifier.animateItem()) {
+                        TemplateEntry(
+                            title = template.title,
+                            cover = template.catalogCover,
+                            kind = template.kind,
+                            singleColumn = singleColumn,
+                            tag = "use_template_${template.id}",
+                        ) { onUseTemplate(template) }
                     }
-                    TemplateEntry(template.title, template.catalogCover, photo, singleColumn, "use_template_${template.id}") { onUseTemplate(template) }
                 }
             } else {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -232,84 +247,98 @@ internal fun TemplatesScreen(
             }
         }
     }
+    if (directions && onRoute != null) {
+        DirectionsCard(
+            onDraft = { title, url ->
+                directions = false
+                onRoute(title, url)
+            },
+            onClose = { directions = false },
+        )
+    }
 }
 
 @Composable
-internal fun TemplateEntry(title: String, cover: TemplateCover?, photo: Int?, singleColumn: Boolean, tag: String, onUse: () -> Unit) {
+internal fun TemplateEntry(
+    title: String,
+    cover: TemplateCover?,
+    kind: TemplateKind? = null,
+    singleColumn: Boolean,
+    tag: String,
+    sourceOverride: String? = null,
+    onUse: () -> Unit,
+) {
+    val source = sourceOverride ?: cover?.source ?: "演示"
+    val interaction = remember { MutableInteractionSource() }
     DockCardFrame(
-        modifier = Modifier.fillMaxWidth().testTag(tag),
-        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .dockPressable(interaction, pressedScale = 0.97f)
+            .testTag(tag),
+        shape = RoundedCornerShape(14.dp),
     ) {
         Surface(
             onClick = onUse,
+            interactionSource = interaction,
             color = DockColors.Surface,
             contentColor = DockColors.Text,
         ) {
             if (singleColumn) {
                 Row(
-                    Modifier.fillMaxWidth().padding(14.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val thumb = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))
-                    if (cover != null) TemplateIllustration(cover, thumb.background(cover.paper).padding(4.dp))
-                    else if (photo != null) Image(painterResource(photo), null, thumb, contentScale = ContentScale.Crop)
+                    if (cover != null) {
+                        Box(
+                            Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(cover.paper),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TemplateIllustration(cover, Modifier.size(26.dp))
+                        }
+                    } else {
+                        KindIcon(kind, Modifier.size(40.dp))
+                    }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
-                        val source = cover?.source ?: if (photo != null) "演示" else null
-                        if (source != null) Text(source, style = MaterialTheme.typography.labelMedium, color = DockColors.Muted)
+                        Text(source, style = MaterialTheme.typography.labelMedium, color = DockColors.Muted)
                     }
                 }
-            } else Column {
-                if (cover != null) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 6.dp, top = 6.dp, end = 6.dp)
-                            .height(78.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(cover.paper),
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            cover.source,
-                            Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 8.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cover.ink,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        TemplateIllustration(cover, Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 2.dp).size(58.dp))
-                    }
-                } else if (photo != null) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 6.dp, top = 6.dp, end = 6.dp)
-                            .height(78.dp)
-                            .clip(RoundedCornerShape(12.dp)),
-                    ) {
-                        Image(painterResource(photo), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        Surface(
-                            modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-                            shape = CircleShape,
-                            color = Color(0x99111827),
-                            contentColor = Color.White,
-                        ) {
-                            Text(
-                                text = "演示",
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                            )
+                        if (cover != null) {
+                            Box(
+                                Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(cover.paper),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TemplateIllustration(cover, Modifier.size(24.dp))
+                            }
+                        } else {
+                            KindIcon(kind, Modifier.size(38.dp))
                         }
+                        Text(
+                            text = source,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DockColors.Muted,
+                            fontWeight = FontWeight.Medium,
+                        )
                     }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DockColors.Text,
+                        maxLines = 1,
+                    )
                 }
-                Text(
-                    title,
-                    Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = DockColors.Text,
-                )
             }
         }
     }

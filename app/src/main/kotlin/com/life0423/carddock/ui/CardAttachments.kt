@@ -7,6 +7,7 @@ import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.foundation.Image
@@ -16,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -26,6 +28,7 @@ import com.life0423.carddock.core.model.CardAttachment
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.session.PrototypeActions
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -63,12 +66,20 @@ internal fun CardAttachments(card: CardRecord, actions: PrototypeActions) {
             }
         }
     }
-    if (card.attachments.isNotEmpty()) Text("关联资料", style = MaterialTheme.typography.titleMedium)
+    if (card.attachments.isNotEmpty()) {
+        Text("关联资料", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = DockColors.Muted)
+    }
     card.attachments.forEach { file ->
-        TextButton({ current = file.uri }, Modifier.testTag("attachment_file")) { Text(file.name) }
+        ProfileSettingRow(
+            icon = DockIcons.Folder,
+            title = file.name,
+            subtitle = file.mime.substringBefore('/'),
+            tag = "attachment_file",
+            onClick = { current = file.uri },
+        )
     }
     ProfileSettingRow(Icons.Rounded.Add, "关联文件或截图", null, "attach_document", { pick.launch(arrayOf("*/*")) })
-    message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    message?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
     val file = card.attachments.firstOrNull { it.uri == current } ?: return
     val image = file.mime.startsWith("image/")
     var attempted by remember(file.uri) { mutableStateOf(false) }
@@ -95,24 +106,32 @@ internal fun CardAttachments(card: CardRecord, actions: PrototypeActions) {
             failed = text == null
         }
     }
-    AlertDialog(onDismissRequest = { current = null }, containerColor = DockColors.Surface, title = { Text(file.name) }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    DockDialog(
+        onDismissRequest = { current = null },
+        title = file.name,
+        confirmText = "收起",
+        dismissText = null,
+        onConfirm = { current = null },
+    ) {
+        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("本机文件 · " + file.mime, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
             Text(file.modifiedAt?.let { "文件修改于 " + formatTimestamp(it) } ?: "关联于 " + formatTimestamp(file.addedAt),
                 style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-            if (image && bitmap != null) Image(bitmap, "静态图片", Modifier.fillMaxWidth().heightIn(max = 320.dp), contentScale = ContentScale.Fit)
-            if (isText && text != null) Text(text.orEmpty())
-            if (failed || attempted) Text("文件无法打开，请确认原文件仍可读取。", color = DockColors.Error)
-            TextButton({
-                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(file.uri), file.mime)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                try { context.startActivity(intent) } catch (_: ActivityNotFoundException) { attempted = true }
-                catch (_: SecurityException) { attempted = true }
-            }) { Text("用其他应用打开") }
-            if (bitmap != null) TextButton({ actions.setCover(card.id, file.uri); current = null }) { Text("用作封面") }
+            if (image && bitmap != null) Image(bitmap, "静态图片", Modifier.fillMaxWidth().heightIn(max = 280.dp), contentScale = ContentScale.Fit)
+            if (isText && text != null) Text(text.orEmpty(), style = MaterialTheme.typography.bodySmall)
+            if (failed || attempted) Text("文件无法打开，请确认原文件仍可读取。", color = DockColors.Error, style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton({
+                    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(file.uri), file.mime)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    try { context.startActivity(intent) } catch (_: ActivityNotFoundException) { attempted = true }
+                    catch (_: SecurityException) { attempted = true }
+                }) { Text("用其他应用打开", color = DockColors.Mint) }
+                if (bitmap != null) TextButton({ actions.setCover(card.id, file.uri); current = null }) { Text("用作封面", color = DockColors.Text) }
+            }
             TextButton({ actions.removeAttachment(card.id, file.uri); current = null }) { Text("解除关联", color = DockColors.Error) }
         }
-    }, confirmButton = { TextButton({ current = null }) { Text("收起") } })
+    }
 }
 
 /** 分类由用户命名，空值表示未分类。 */
@@ -124,9 +143,12 @@ internal fun CardCategorySetting(card: CardRecord, actions: PrototypeActions) {
         name = card.category.orEmpty()
         editing = true
     })
-    if (editing) AlertDialog(onDismissRequest = { editing = false }, containerColor = DockColors.Surface,
-        title = { Text("卡片分类") },
-        text = { SettingsField("分类名称", name, { name = it.take(30) }, "detail_category_name", KeyboardType.Text, true) },
-        confirmButton = { TextButton({ actions.setCategory(card.id, name); editing = false }) { Text("保存") } },
-        dismissButton = { TextButton({ editing = false }) { Text("取消") } })
+    if (editing) DockDialog(
+        onDismissRequest = { editing = false },
+        title = "卡片分类",
+        confirmText = "保存",
+        onConfirm = { actions.setCategory(card.id, name); editing = false },
+    ) {
+        SettingsField("分类名称", name, { name = it.take(30) }, "detail_category_name", KeyboardType.Text, true)
+    }
 }

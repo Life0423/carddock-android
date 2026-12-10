@@ -8,5 +8,5 @@
         <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/carddock_window</item>
         <item name="android:colorAccent">#7396FF</item>
     </style>
-    <color name="carddock_window">#0B0B0D</color>
+    <color name="carddock_window">#0B0D12</color>
 </resources>

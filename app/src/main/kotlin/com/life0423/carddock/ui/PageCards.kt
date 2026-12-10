@@ -16,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
@@ -31,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -46,8 +49,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.core.graphics.drawable.toBitmap
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.PageRoute
 import com.life0423.carddock.core.model.WidgetPage
@@ -63,7 +65,9 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.ui.theme.DockCardFrame
+import com.life0423.carddock.ui.theme.DockCheckCircle
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
 import com.life0423.carddock.ui.theme.DockSheetHeader
 import java.io.IOException
 import java.net.URI
@@ -158,7 +162,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
     val routeTitle = appTitle ?: route?.let { (it.windowTitle?.takeIf { name -> name.isNotBlank() && name != it.appName } ?: it.targetLabel).take(40) }.orEmpty()
     val web = source == PageSource.Web
     val review = if (web) confirmed || visited != null else source == PageSource.App && route != null
-    ModalBottomSheet(
+    if (!previewing) ModalBottomSheet(
         onDismissRequest = { if (!saving) onClose() },
         modifier = Modifier.statusBarsPadding(),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -209,7 +213,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                         ProfileSettingRow(
                             icon = Icons.Rounded.Share,
                             title = "网页链接",
-                            subtitle = "实时预览并支持框选焦点区",
+                            subtitle = "支持预览与框选",
                             tag = "page_web",
                             onClick = { source = PageSource.Web },
                             enabled = !saving,
@@ -233,7 +237,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                             ProfileSettingRow(
                                 icon = DockIcons.AutoAwesomeMosaic,
                                 title = "原生应用窗口",
-                                subtitle = "在卡坞内打开开放首页的应用",
+                                subtitle = "打开开放首页的应用",
                                 tag = "page_native",
                                 onClick = {
                                     message = null
@@ -246,7 +250,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                         ProfileSettingRow(
                             icon = DockIcons.Layers,
                             title = "应用页面",
-                            subtitle = "记录应用内到达路径以便直达",
+                            subtitle = "记录应用内页面路径",
                             tag = "page_demonstrate",
                             onClick = {
                                 if (route == null) demonstrate.launch(Intent(context, PageRouteActivity::class.java))
@@ -259,7 +263,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                             ProfileSettingRow(
                                 icon = DockIcons.AutoAwesomeMosaic,
                                 title = "应用组件",
-                                subtitle = "将系统桌面小组件接入空间",
+                                subtitle = "添加系统桌面小组件",
                                 tag = "page_widget",
                                 onClick = {
                                     message = null
@@ -353,7 +357,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Checkbox(confirmed, onCheckedChange = null, enabled = !saving)
+                                DockCheckCircle(checked = confirmed)
                                 Text("我已看到要保存的页面", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             }
                         }
@@ -447,12 +451,28 @@ private fun ActivityPagePicker(control: Boolean, save: suspend (String, PageTarg
             .padding(bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if ((control || verified) && component != null) {
+        val picked = component
+        if ((control || verified) && picked != null) {
+            val selectedTarget = remember(picked) { ComponentName.unflattenFromString(picked) }
+            val selectedIcon = rememberActivityIcon(selectedTarget)
             DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    if (control) {
-                        Text("保存后，轻点空间里的卡面即可直接操作。", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(11.dp)).background(DockColors.Surface),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        selectedIcon?.let { Image(it, null, Modifier.size(38.dp).clip(RoundedCornerShape(9.dp))) }
+                            ?: Icon(DockIcons.Layers, null, Modifier.size(21.dp), tint = DockColors.Text)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                        if (control) {
+                            Text("保存后，轻点空间里的卡面即可直接操作", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+                        }
                     }
                 }
             }
@@ -487,20 +507,44 @@ private fun ActivityPagePicker(control: Boolean, save: suspend (String, PageTarg
                 DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
                     Column {
                         choices.forEachIndexed { index, (target, label) ->
-                            if (index > 0) HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
-                            ProfileSettingRow(
-                                icon = DockIcons.Layers,
-                                title = label,
-                                subtitle = null,
-                                tag = (if (control) "control_" else "native_") + target.flattenToString(),
-                                onClick = {
-                                    component = target.flattenToString()
-                                    title = label
-                                    error = null
-                                    if (!control) open.launch(CardActivityHost.openIntent(context, target, label))
-                                },
-                                actionLabel = if (control) "选择应用" else "在卡坞内打开",
-                            )
+                            if (index > 0) HorizontalDivider(Modifier.padding(start = 60.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                            val appIcon = rememberActivityIcon(target)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = if (control) "选择应用" else "在卡坞内打开",
+                                    ) {
+                                        component = target.flattenToString()
+                                        title = label
+                                        error = null
+                                        if (!control) open.launch(CardActivityHost.openIntent(context, target, label))
+                                    }
+                                    .testTag((if (control) "control_" else "native_") + target.flattenToString())
+                                    .heightIn(min = 56.dp)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(DockColors.Surface),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    appIcon?.let { Image(it, null, Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))) }
+                                        ?: Icon(DockIcons.Layers, null, Modifier.size(18.dp), tint = DockColors.Text)
+                                }
+                                Text(
+                                    text = label,
+                                    modifier = Modifier.weight(1f),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = DockColors.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(17.dp), tint = DockColors.Muted)
+                            }
                         }
                     }
                 }
@@ -530,21 +574,23 @@ internal fun PageCardContent(cardId: String, page: PageTarget, cardTitle: String
         val target = ComponentName.unflattenFromString(component) ?: return
         val split = { context.startActivity(AppControlActivity.intent(context, target, cardTitle)) }
         val connected = nativePreviewUnavailableReason() == null
+        val appIcon = rememberActivityIcon(target)
         DockCardFrame(shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(11.dp))
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(DockColors.SurfaceSubtle),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(DockIcons.Layers, null, Modifier.size(20.dp), tint = DockColors.Text)
+                        appIcon?.let { Image(it, null, Modifier.size(36.dp).clip(RoundedCornerShape(9.dp))) }
+                            ?: Icon(DockIcons.Layers, null, Modifier.size(20.dp), tint = DockColors.Text)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(cardTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
@@ -553,10 +599,10 @@ internal fun PageCardContent(cardId: String, page: PageTarget, cardTitle: String
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(if (connected) DockColors.Mint else DockColors.OutlineStrong),
+                                    .background(if (connected) DockColors.Success else DockColors.OutlineStrong),
                             )
                             Text(
-                                text = if (connected) "已连接调试助手 · 支持卡内触控" else "当前为分屏模式",
+                                text = if (connected) "支持卡内触控" else "分屏模式",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DockColors.Muted,
                             )
@@ -661,19 +707,18 @@ internal fun PageCardContent(cardId: String, page: PageTarget, cardTitle: String
     val nativeReady = nativePreviewUnavailableReason() == null
 
     DockCardFrame(shape = RoundedCornerShape(18.dp)) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            // 网页卡内置克制微缩预览画框，带细描边与柔和底缘渐隐
+        Column(Modifier.fillMaxWidth()) {
+            // 网页卡顶部 0dp 全出血实时画框（去内框套娃），底缘柔和过渡到信息区
             if (url != null && route == null) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(180.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(DockColors.SurfaceSubtle)
-                        .border(0.6.dp, DockColors.OutlineStrong, RoundedCornerShape(12.dp)),
+                        .height(186.dp)
+                        .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                        .background(DockColors.SurfaceSubtle),
                 ) {
                     CroppedWebViewport(crop = null, modifier = Modifier.fillMaxSize()) { webMod ->
-                        WebLiveCover(url, webMod, scrollPage = false)
+                        WebLiveCover(url, webMod, scrollPage = false, topAlignedLoading = true)
                     }
                     Box(
                         modifier = Modifier
@@ -683,7 +728,9 @@ internal fun PageCardContent(cardId: String, page: PageTarget, cardTitle: String
                             .background(Brush.verticalGradient(listOf(Color.Transparent, DockColors.Surface.copy(alpha = 0.85f)))),
                     )
                 }
+                HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline.copy(alpha = 0.7f))
             }
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = hostText,
@@ -792,14 +839,35 @@ internal fun PageCardContent(cardId: String, page: PageTarget, cardTitle: String
                 }
             }
             if (unavailable) Text("设备无法打开该链接。", color = DockColors.Error, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
 
+@Composable
+internal fun rememberActivityIcon(target: ComponentName?): ImageBitmap? {
+    val context = LocalContext.current
+    var icon by remember(target) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(target) {
+        if (target == null) {
+            icon = null
+            return@LaunchedEffect
+        }
+        icon = withContext(Dispatchers.IO) {
+            try {
+                context.packageManager.getActivityIcon(target).toBitmap(112, 112).asImageBitmap()
+            } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                null
+            }
+        }
+    }
+    return icon
+}
+
 /**
- * 内置网页预览全屏对话框：
- * - 强制 `decorFitsSystemWindows = false` + `systemBarsPadding()`，彻底消除 Android 16 边到边模式下底部按钮被系统导航栏裁切的问题；
- * - 顶部精简域名栏，底部固定操作条与网页之间使用细线清晰分隔。
+ * 内置网页预览全屏浮层：
+ * - 优先通过 InWindowFullScreenOverlay 直接挂载在宿主 Activity 根窗口内，彻底消除独立 Dialog
+ *   建窗入场动画与挖孔区跳变导致的 0.4s 顶栏短暂留白；独立预览或单测回退至无动画 FullScreenDialog。
  */
 @Composable
 internal fun WebPageDialog(title: String, url: String, onUsePage: ((String) -> Unit)? = null,
@@ -807,62 +875,74 @@ internal fun WebPageDialog(title: String, url: String, onUsePage: ((String) -> U
     var invalidSelection by remember(url) { mutableStateOf(false) }
     var browser by remember(url) { mutableStateOf<WebView?>(null) }
     var loadedUrl by remember(url) { mutableStateOf<String?>(null) }
-    Dialog(
+    InWindowFullScreenOverlay(
         onDismissRequest = {
             val view = browser
             if (view != null && view.canGoBack()) view.goBack() else onClose()
         },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnClickOutside = false,
-        ),
+        darkSystemBars = DockColors.isDark,
     ) {
         Surface(Modifier.fillMaxSize(), color = DockColors.Surface) {
             Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        color = DockColors.SurfaceSubtle,
+                // 在 Box 中先放 WebLiveCover 再放顶栏 + zIndex(2f)，确保顶栏在渲染树中位于 AndroidView(WebView)
+                // 之后绘制（与底栏一致），物理杜绝 Android 16 上 WebView 初始化首帧短暂白底遮挡顶栏。
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    WebLiveCover(
+                        url = url,
+                        modifier = Modifier.fillMaxSize().padding(top = 56.dp),
+                        onVisiblePage = { view ->
+                            if (view != null) browser = view
+                            loadedUrl = view?.url
+                            invalidSelection = false
+                        },
+                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .zIndex(2f)
+                            .background(DockColors.Surface),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(55.5.dp)
+                                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(if (loadedUrl != null) DockColors.Mint else DockColors.OutlineStrong),
-                            )
-                            Text(
-                                text = loadedUrl?.let { Uri.parse(it).host } ?: title,
+                            Surface(
                                 modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = DockColors.Text,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                                shape = RoundedCornerShape(10.dp),
+                                color = DockColors.SurfaceSubtle,
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (loadedUrl != null) DockColors.Mint else DockColors.OutlineStrong),
+                                    )
+                                    Text(
+                                        text = loadedUrl?.let { Uri.parse(it).host } ?: title,
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = DockColors.Text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            TextButton(onClose) { Text("关闭", color = DockColors.Text, fontWeight = FontWeight.Medium) }
                         }
+                        HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
                     }
-                    TextButton(onClose) { Text("关闭", color = DockColors.Text, fontWeight = FontWeight.Medium) }
                 }
-                HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
-                WebLiveCover(url, Modifier.fillMaxWidth().weight(1f), onVisiblePage = { view ->
-                    if (view != null) browser = view
-                    loadedUrl = view?.url
-                    invalidSelection = false
-                })
                 if (invalidSelection) {
                     Text(
                         text = "此地址无法保存，请选择 HTTPS 网页",
@@ -1022,21 +1102,32 @@ internal fun ComparePagePreviews(members: List<CardRecord>) {
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
     ) { Text("双应用对照", color = DockColors.Text) }
-    if (selecting) AlertDialog(
+    if (selecting) DockDialog(
         onDismissRequest = { selecting = false },
-        containerColor = DockColors.Surface,
-        title = { Text("选择两张页面卡") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+        title = "选择两张页面卡",
+        confirmText = "打开对照",
+        confirmEnabled = picked.size == 2,
+        onConfirm = { launch(picked.map { id -> pages.first { it.id == id } }) },
+    ) {
+        Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             pages.forEach { card ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(card.id in picked, { select ->
-                        picked = if (select) picked + card.id else picked - card.id
-                    }, enabled = card.id in picked || picked.size < 2)
-                    Text(card.title)
+                val checked = card.id in picked
+                val selectable = checked || picked.size < 2
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = selectable) {
+                            picked = if (checked) picked - card.id else picked + card.id
+                        }
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    DockCheckCircle(checked = checked)
+                    Text(card.title, style = MaterialTheme.typography.bodyMedium, color = if (selectable) DockColors.Text else DockColors.Muted)
                 }
             }
-        } },
-        confirmButton = { TextButton({ launch(picked.map { id -> pages.first { it.id == id } }) }, enabled = picked.size == 2) { Text("打开对照") } },
-        dismissButton = { TextButton({ selecting = false }) { Text("取消") } },
-    )
+        }
+    }
 }

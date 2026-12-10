@@ -50,6 +50,7 @@ import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.session.PrototypeActions
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
 
 @Composable
 private fun CardReplyLinks(message: CardMessage, cards: Map<String, CardRecord>, filter: String, modifier: Modifier, open: (String) -> Unit) {
@@ -344,7 +345,7 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                         }
                     }
                 }
-                HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline.copy(alpha = 0.65f))
+                HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline.copy(alpha = 0.45f))
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (messages.isEmpty() || matches?.isEmpty() == true) {
@@ -367,7 +368,7 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                                 val summary = field?.let { "${it.label} · ${it.value}" } ?: card?.page?.route?.windowTitle
                                 if (card == null) {
                                     Text(
-                                        text = "查找卡片、跨卡对比或直接提问",
+                                        text = "查卡片、做对比，或直接问我",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = DockColors.Muted,
                                     )
@@ -552,19 +553,21 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                 if (readError != null) hasModel = false
             }
             hasModel?.let { configured ->
-                AlertDialog(onDismissRequest = { confirm = false }, containerColor = DockColors.Surface,
-                    title = { Text(if (configured) "使用已配置的模型？" else "配置模型") },
-                    text = { Text(when {
+                DockDialog(
+                    onDismissRequest = { confirm = false },
+                    title = if (configured) "使用已配置的模型？" else "配置模型",
+                    message = when {
                         readError != null -> readError.orEmpty()
                         !configured -> "配置模型后即可发送。你的问题已保留在草稿中。"
                         card == null -> "将发送空间中的卡名、你的问题和主对话最近的模型聊天记录。"
                         else -> "将发送卡名、你的问题和这张卡最近的模型对话。卡片读数仅在本机查看。"
-                    }) },
-                    confirmButton = { TextButton({
+                    },
+                    confirmText = if (configured) "发送给模型" else "前往设置",
+                    onConfirm = {
                         confirm = false
                         if (configured) { allowModel = true; send(draft) } else onSettings()
-                    }) { Text(if (configured) "发送给模型" else "前往设置") } },
-                    dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
+                    },
+                )
             }
         }
     }

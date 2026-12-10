@@ -10,13 +10,18 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import com.life0423.carddock.ui.theme.DockCardFrame
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -60,30 +65,66 @@ class PageRouteActivity : ComponentActivity() {
             return
         }
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         @Suppress("DEPRECATION") // API 26–29 也需要随输入法收缩可滚动区域。
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val route = intent.getStringExtra(ROUTE)?.let { Json.decodeFromString<PageRoute>(it) }
         setContent {
             CardDockTheme {
-                Surface(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(DockColors.Background)) {
                     Column(Modifier.safeDrawingPadding().padding(horizontal = 16.dp)) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(::finish) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡坞") }
-                            Text(route?.appName ?: "选择来源应用", style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.SemiBold)
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Surface(
+                                onClick = ::finish,
+                                modifier = Modifier.size(36.dp),
+                                shape = CircleShape,
+                                color = DockColors.Surface,
+                                border = BorderStroke(0.6.dp, DockColors.Outline),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡坞", Modifier.size(18.dp), tint = DockColors.Text)
+                                }
+                            }
+                            Text(
+                                text = route?.appName ?: "选择来源应用",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = DockColors.Text,
+                            )
                         }
-                        if (note.isNotBlank()) Text(note, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
+                        if (note.isNotBlank()) Text(note, Modifier.padding(bottom = 10.dp), color = DockColors.Error, style = MaterialTheme.typography.bodySmall)
                         if (!available) {
-                            Text("在无障碍设置中开启「卡坞 · 页面导航」，再返回选择应用。",
-                                Modifier.padding(horizontal = 12.dp, vertical = 16.dp), style = MaterialTheme.typography.bodyLarge)
-                            Button({ startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                                Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("打开无障碍设置") }
+                            DockCardFrame(shape = RoundedCornerShape(16.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Text(
+                                        text = "在无障碍设置中开启「卡坞 · 页面导航」，再返回选择应用。",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = DockColors.Text,
+                                    )
+                                    Button(
+                                        onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) { Text("打开无障碍设置", fontWeight = FontWeight.SemiBold) }
+                                }
+                            }
                         } else if (route != null) {
-                            Button({ launchSource(route.packageName, route.appName, route) },
-                                Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("打开并核对「${route.targetLabel}」") }
+                            DockCardFrame(shape = RoundedCornerShape(16.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(route.targetLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                                    Button(
+                                        onClick = { launchSource(route.packageName, route.appName, route) },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) { Text("打开并核对「${route.targetLabel}」", fontWeight = FontWeight.SemiBold) }
+                                }
+                            }
                         } else {
                             val apps = remember {
                                 @Suppress("DEPRECATION")
@@ -95,32 +136,55 @@ class PageRouteActivity : ComponentActivity() {
                             var query by rememberSaveable { mutableStateOf("") }
                             val term = query.trim()
                             val matches = remember(apps, term) { apps.filter { it.second.contains(term, ignoreCase = true) } }
-                            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                                .semantics { contentDescription = "搜索应用名称" }, singleLine = true,
-                                shape = RoundedCornerShape(16.dp), placeholder = { Text("搜索应用名称") },
-                                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).semantics { contentDescription = "搜索应用名称" },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                placeholder = { Text("搜索应用名称", color = DockColors.Muted) },
+                                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = DockColors.Muted) },
                                 trailingIcon = if (query.isEmpty()) null else {
-                                    { IconButton({ query = "" }) { Icon(Icons.Rounded.Close, "清空搜索") } }
+                                    { IconButton({ query = "" }) { Icon(Icons.Rounded.Close, "清空搜索", tint = DockColors.Muted) } }
                                 },
-                                colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = DockColors.Outline,
-                                    unfocusedContainerColor = DockColors.Background))
-                            if (term.isNotEmpty() && matches.isEmpty()) Text("没有找到匹配的应用",
-                                Modifier.padding(horizontal = 12.dp, vertical = 16.dp), color = DockColors.Muted)
-                            LazyColumn(Modifier.weight(1f), state = key(term) { rememberLazyListState() },
-                                contentPadding = PaddingValues(bottom = 16.dp)) {
-                                items(matches, key = { it.first.activityInfo.packageName }) { (app, label) ->
-                                    val icon = remember(app) { app.loadIcon(packageManager).toBitmap(120, 120).asImageBitmap() }
-                                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
-                                        launchSource(app.activityInfo.packageName, label, null)
-                                    }.heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                        Image(icon, null, Modifier.size(40.dp))
-                                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
-                                            Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    unfocusedBorderColor = DockColors.Outline,
+                                    focusedBorderColor = DockColors.Text,
+                                    unfocusedContainerColor = DockColors.Surface,
+                                    focusedContainerColor = DockColors.Surface,
+                                ),
+                            )
+                            if (term.isNotEmpty() && matches.isEmpty()) {
+                                DockCardFrame(shape = RoundedCornerShape(16.dp)) {
+                                    Text("没有找到匹配的应用", Modifier.padding(16.dp), color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            } else {
+                                DockCardFrame(shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)) {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize(),
+                                        state = key(term) { rememberLazyListState() },
+                                        contentPadding = PaddingValues(vertical = 4.dp),
+                                    ) {
+                                        itemsIndexed(matches, key = { _, it -> it.first.activityInfo.packageName }) { idx, (app, label) ->
+                                            if (idx > 0) HorizontalDivider(Modifier.padding(start = 66.dp, end = 14.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                                            val icon = remember(app) { app.loadIcon(packageManager).toBitmap(120, 120).asImageBitmap() }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable(role = Role.Button) { launchSource(app.activityInfo.packageName, label, null) }
+                                                    .heightIn(min = 58.dp)
+                                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                Image(icon, null, Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)))
+                                                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = DockColors.Text)
+                                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = DockColors.Muted)
+                                            }
+                                        }
                                     }
                                 }
+                                Spacer(Modifier.height(12.dp))
                             }
                         }
                     }

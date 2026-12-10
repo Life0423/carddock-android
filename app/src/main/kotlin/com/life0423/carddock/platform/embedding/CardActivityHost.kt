@@ -9,20 +9,29 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,6 +49,8 @@ import androidx.window.embedding.SplitPairFilter
 import androidx.window.embedding.SplitPairRule
 import androidx.window.embedding.SplitRule
 import com.life0423.carddock.ui.theme.CardDockTheme
+import com.life0423.carddock.ui.theme.DockCardFrame
+import com.life0423.carddock.ui.theme.DockColors
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -57,6 +68,10 @@ class CardActivityHost : ComponentActivity() {
     @Suppress("DEPRECATION") // finishActivity(requestCode) lets us close a launch the system failed to embed.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
         val target = intent.getStringExtra(TARGET)?.let(ComponentName::unflattenFromString)
         val widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         val title = intent.getStringExtra(TITLE).orEmpty()
@@ -64,13 +79,38 @@ class CardActivityHost : ComponentActivity() {
         verified = savedInstanceState?.getBoolean("verified") == true
         setContent {
             CardDockTheme {
-                Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.safeDrawingPadding()) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡坞") }
-                            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.fillMaxSize().background(DockColors.Background)) {
+                    Column(Modifier.safeDrawingPadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Surface(
+                                onClick = ::finish,
+                                modifier = Modifier.size(36.dp),
+                                shape = CircleShape,
+                                color = DockColors.Surface,
+                                border = BorderStroke(0.6.dp, DockColors.Outline),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡坞", Modifier.size(18.dp), tint = DockColors.Text)
+                                }
+                            }
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = DockColors.Text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        failure?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) }
+                        failure?.let {
+                            DockCardFrame(shape = RoundedCornerShape(16.dp)) {
+                                Text(it, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
+                            }
+                        }
                     }
                 }
             }
