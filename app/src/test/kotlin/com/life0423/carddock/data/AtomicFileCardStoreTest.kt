@@ -38,7 +38,7 @@ import org.robolectric.annotation.Config
  * 两把锁互不相让，读回校验会偶发失败。入口冒烟仍用真实 Application。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(application = Application::class)
 class AtomicFileCardStoreTest {
     private lateinit var context: Context
     private lateinit var baseFile: File

@@ -13,7 +13,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(application = Application::class)
 class PageFieldTest {
     @Suppress("DEPRECATION")
     @Test fun selectedUniqueFieldReadsItsNewValueAndKeepsTheSampleOutOfTheRule() {

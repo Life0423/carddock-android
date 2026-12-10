@@ -19,7 +19,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(application = Application::class)
 class SquareClientTest {
     @Test fun customFieldsRoundTripBySourceAndKeepOrderAliasesAndRequiredFields() {
         val base = cainiaoSummaryTemplate

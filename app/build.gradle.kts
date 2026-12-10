@@ -65,6 +65,14 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+
+    // 共享 Android 用例使用与本次构建清单兼容的 SDK，基础构建继续在 API 28 上验证。
+    sourceSets.getByName("test").resources.srcDir(if (phoneEnabled) "src/testSdk35/resources" else "src/testSdk28/resources")
+
+    // 基础版主入口测试使用基础 Application，Debug 与 Release 共享同一组用例。
+    listOf("testDebug", "testRelease").forEach { variant ->
+        sourceSets.getByName(variant).java.srcDir("src/testBasic/kotlin")
+    }
 }
 
 kotlin {

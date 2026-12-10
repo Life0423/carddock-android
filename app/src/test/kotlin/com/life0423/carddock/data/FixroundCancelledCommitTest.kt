@@ -38,7 +38,7 @@ import org.robolectric.annotation.Config
  * 用普通 Application，避免测试进程拉起真实 CardDockApplication。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(application = Application::class)
 class FixroundCancelledCommitTest {
     /** 只在 finishWrite 成功后让下一次 baseFileHas 无法确认，并取消正在保存的任务。 */
     private class Hook(base: File) : CollectionFile(base) {

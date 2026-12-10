@@ -48,7 +48,7 @@ import org.robolectric.annotation.Config
  * 用普通 Application，避免真实 CardDockApplication 在同一文件上并发写。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class)
+@Config(application = Application::class)
 class AtomicFailureTest {
     private lateinit var context: Context
     private lateinit var base: File
