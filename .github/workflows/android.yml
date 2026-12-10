@@ -62,4 +62,5 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
       - name: Test and build the integrated phone variant
-        run: ./gradlew -PcarddockPhone=true -PcarddockPhoneSuffix=.merged :app:testPhoneUnitTest :app:assemblePhone --stacktrace
+        # Package the bundled runtime without concurrent large Android build workers.
+        run: ./gradlew --no-parallel --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' -PcarddockPhone=true -PcarddockPhoneSuffix=.merged :app:testPhoneUnitTest :app:assemblePhone --stacktrace
