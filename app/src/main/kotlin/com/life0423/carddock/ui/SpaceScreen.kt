@@ -3,6 +3,11 @@ package com.life0423.carddock.ui
 import android.appwidget.AppWidgetProviderInfo
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -269,7 +274,10 @@ internal fun SpaceScreen(
         )
         SpaceCategories(
             scope = "cards",
-            items = state.cards.associate { it.id to it.title },
+            items = state.cards.associate { card ->
+                val label = if (card.phoneRoute && card.title == card.phoneDefaultTitle) card.reviewedPhoneTitle else card.title
+                card.id to label
+            },
             assignments = state.cards.mapNotNull { card -> card.category?.let { card.id to it } }.toMap(),
             onAssign = actions.setCategory,
             inlineHeader = { manageButton ->
@@ -281,7 +289,11 @@ internal fun SpaceScreen(
                 )
             },
         ) { visibleIds ->
-            if (hasCards && search != null) {
+            AnimatedVisibility(
+                visible = hasCards && search != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
                 val focus = remember { FocusRequester() }
                 BackHandler { search = null }
                 OutlinedTextField(
@@ -289,17 +301,28 @@ internal fun SpaceScreen(
                     onValueChange = { search = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 6.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
                         .focusRequester(focus)
                         .testTag("space_search"),
                     placeholder = { Text("搜索卡片、组或结果", color = DockColors.Muted) },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, null, tint = DockColors.Muted, modifier = Modifier.size(18.dp))
+                    },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { search = "" }) {
+                                Icon(Icons.Rounded.Close, "清空搜索", tint = DockColors.Muted, modifier = Modifier.size(17.dp))
+                            }
+                        }
+                    } else null,
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         unfocusedContainerColor = DockColors.Surface,
                         focusedContainerColor = DockColors.Surface,
                         unfocusedBorderColor = DockColors.Outline,
                         focusedBorderColor = DockColors.Text,
+                        cursorColor = DockColors.Text,
                     ),
                 )
                 LaunchedEffect(Unit) { focus.requestFocus() }
@@ -1010,13 +1033,36 @@ private fun SpaceCard(
                                 )
                             }
                             if (reviewedWebTile) Column(
-                                Modifier.align(Alignment.BottomStart).fillMaxWidth().background(DockColors.SurfaceSubtle)
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.Transparent,
+                                                DockColors.SurfaceSubtle.copy(alpha = 0.92f),
+                                                DockColors.SurfaceSubtle,
+                                            ),
+                                        ),
+                                    )
+                                    .padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Text(pageTitle?.takeIf(String::isNotBlank) ?: pageHost ?: card.resultSource(),
-                                    style = MaterialTheme.typography.labelLarge, color = DockColors.Text,
-                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("网页预览", style = MaterialTheme.typography.labelSmall, color = DockColors.Muted)
+                                Text(
+                                    text = pageTitle?.takeIf(String::isNotBlank) ?: pageHost ?: card.resultSource(),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = DockColors.Text,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(DockIcons.Globe, null, tint = DockColors.Muted, modifier = Modifier.size(11.dp))
+                                    Text("网页预览", style = MaterialTheme.typography.labelSmall, color = DockColors.Muted)
+                                }
                             } else Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -1466,7 +1512,7 @@ private fun CreateCardActionSheet(
                     CreateActionRow(
                         title = "保存页面",
                         subtitle = "停靠网页、应用操作卡或桌面组件",
-                        icon = DockIcons.Layers,
+                        icon = DockIcons.Globe,
                         tint = DockColors.Mint,
                         tintBg = DockColors.AccentSoft,
                         modifier = Modifier.testTag("create_page"),
@@ -1487,7 +1533,7 @@ private fun CreateCardActionSheet(
                         CreateActionRow(
                             title = "个人路线",
                             subtitle = "从已验证的路线创建并运行",
-                            icon = DockIcons.Layers,
+                            icon = DockIcons.Route,
                             tint = DockColors.Text,
                             tintBg = DockColors.Raised,
                             modifier = Modifier.testTag("create_personal_route"),
@@ -1673,8 +1719,13 @@ internal fun GroupEditor(
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                DockSheetHeader(
+                    title = "对比预览",
+                    onBack = { comparing = false },
+                    backLabel = "返回选卡",
+                    onClose = onClose,
+                )
                 ComparePagePreviews(cards.filter { it.id in selected })
-                TextButton({ comparing = false }) { Text("返回选卡") }
                 comparisonState.SaveableStateProvider("selection") {
                     CompareWithAssistant(cards.filter { it.id in selected }, initiallyExpanded = true)
                 }
@@ -1731,8 +1782,32 @@ internal fun GroupEditor(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        KindIcon(card.kind)
-                                        Text(card.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                        val displayTitle = if (card.phoneRoute && card.title == card.phoneDefaultTitle) {
+                                            card.reviewedPhoneTitle
+                                        } else card.title
+                                        val tileIcon = when {
+                                            card.page?.controlActivity != null -> DockIcons.SplitScreen
+                                            card.page?.url != null -> DockIcons.Globe
+                                            card.phoneRoute -> DockIcons.Route
+                                            else -> card.kind.icon()
+                                        }
+                                        val tileAccent = if (card.phoneRoute) DockColors.Accent else card.kind.accent()
+                                        Surface(
+                                            modifier = Modifier.size(36.dp),
+                                            color = tileAccent.copy(alpha = if (DockColors.isDark) 0.18f else 0.11f),
+                                            shape = RoundedCornerShape(10.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(tileIcon, null, tint = tileAccent, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        Text(
+                                            text = displayTitle,
+                                            modifier = Modifier.weight(1f),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                         Checkbox(checked, onCheckedChange = null)
                                     }
                                 }

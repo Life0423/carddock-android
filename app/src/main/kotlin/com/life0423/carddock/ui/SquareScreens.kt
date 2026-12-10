@@ -37,6 +37,12 @@ import com.life0423.carddock.data.SquareEntry
 import com.life0423.carddock.data.SquarePublication
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockEmptyCard
+import com.life0423.carddock.ui.theme.DockSubPageTopBar
+import androidx.compose.material3.TabRowDefaults.SecondaryIndicator
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -71,12 +77,13 @@ internal fun SquareAccount(client: SquareClient, back: () -> Unit) {
     BackHandler(onBack = back)
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
-            Text("账号与服务器", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        }
-        LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 24.dp),
+        DockSubPageTopBar(
+            title = "账号与服务器",
+            onBack = back,
+            backLabel = "返回",
+            applyStatusBarPadding = false,
+        )
+        LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
                 DockCardFrame(shape = RoundedCornerShape(18.dp)) {
@@ -142,40 +149,86 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
     val shown = when (page) { 1 -> favorites; 2 -> downloads; else -> entries }
     val browse = { page = 0 }
     val search = { act { entries = client.search(query) } }
-    LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡片模板") }
-                Text("模板广场", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold)
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        DockSubPageTopBar(
+            title = "模板广场",
+            onBack = back,
+            backLabel = "返回卡片模板",
+            applyStatusBarPadding = false,
+            trailing = {
                 var menu by remember { mutableStateOf(false) }
                 Box {
-                    IconButton({ menu = true }) { Icon(DockIcons.MoreHoriz, "广场操作") }
-                    DropdownMenu(menu, { menu = false }) {
+                    Surface(
+                        onClick = { menu = true },
+                        shape = CircleShape,
+                        color = DockColors.Surface,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(DockIcons.MoreHoriz, "广场操作", tint = DockColors.Text, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                    DropdownMenu(menu, { menu = false }, containerColor = DockColors.Surface) {
                         if (identity.accountId != null) DropdownMenuItem(text = { Text("发布模板") }, enabled = !busy,
                             onClick = { menu = false; publishing = true })
                         DropdownMenuItem(text = { Text(identity.accountName ?: "账号与服务器") },
                             onClick = { menu = false; account = true })
                     }
                 }
-            }
-        }
-        item {
-            TabRow(selectedTabIndex = page, containerColor = Color.Transparent, contentColor = DockColors.Mint) {
-                listOf("广场", "收藏", "已下载").forEachIndexed { index, label ->
-                    Tab(selected = page == index, onClick = { page = index }, text = { Text(label) })
+            },
+        )
+        TabRow(
+            selectedTabIndex = page,
+            containerColor = Color.Transparent,
+            contentColor = DockColors.Text,
+            indicator = { tabPositions ->
+                if (page < tabPositions.size) {
+                    SecondaryIndicator(
+                        modifier = Modifier.tabIndicatorOffset(tabPositions[page]),
+                        height = 2.5.dp,
+                        color = DockColors.Text,
+                    )
                 }
+            },
+            divider = { HorizontalDivider(thickness = 0.6.dp, color = DockColors.Outline) },
+        ) {
+            listOf("广场", "收藏", "已下载").forEachIndexed { index, label ->
+                Tab(
+                    selected = page == index,
+                    onClick = { page = index },
+                    selectedContentColor = DockColors.Text,
+                    unselectedContentColor = DockColors.Muted,
+                    text = {
+                        Text(
+                            text = label,
+                            fontWeight = if (page == index) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    },
+                )
             }
         }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         if (page == 0) item {
             val focus = LocalFocusManager.current
-            OutlinedTextField(query, { query = it.take(80) }, singleLine = true, placeholder = { Text("搜索模板") },
+            OutlinedTextField(query, { query = it.take(80) }, singleLine = true, placeholder = { Text("搜索模板", color = DockColors.Muted) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); search() }),
-                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = DockColors.Surface,
+                    focusedContainerColor = DockColors.Surface,
+                    unfocusedBorderColor = DockColors.Outline,
+                    focusedBorderColor = DockColors.Text,
+                    cursorColor = DockColors.Text,
+                ),
                 trailingIcon = { IconButton({ focus.clearFocus(); search() }, enabled = !busy) {
-                    Icon(Icons.Rounded.Search, "搜索")
+                    Icon(Icons.Rounded.Search, "搜索", tint = DockColors.Muted)
                 } })
         }
         if (error != null) item { Text(error, color = MaterialTheme.colorScheme.error) }
@@ -183,13 +236,13 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
         if (!busy && shown.isEmpty() && error == null) {
             item {
                 when (page) {
-                    1 -> MarketEmpty(DockIcons.Layers, "尚未收藏模板",
+                    1 -> MarketEmpty(DockIcons.Bookmark, "尚未收藏模板",
                         "浏览广场", browse)
-                    2 -> MarketEmpty(DockIcons.Folder, "尚未下载模板",
+                    2 -> MarketEmpty(DockIcons.Download, "尚未下载模板",
                         "浏览广场", browse)
                     else -> if (query.isNotBlank()) MarketEmpty(Icons.Rounded.Search, "没有匹配的模板",
                         "清除搜索") { query = ""; act { entries = client.search("") } }
-                    else MarketEmpty(DockIcons.Layers, "还没有公开模板",
+                    else MarketEmpty(DockIcons.Storefront, "还没有公开模板",
                         if (identity.accountId == null) "登录后发布" else "发布模板") {
                         if (identity.accountId == null) account = true else publishing = true
                     }
@@ -254,6 +307,7 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
                 }
             }
         }
+        }
     }
     if (publishing) SquarePublish(cards, catalog, onClose = { publishing = false }) { card, publication, title, description, version ->
         publishing = false
@@ -264,25 +318,22 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
         }
     }
     removing?.let { item ->
-        AlertDialog(onDismissRequest = { removing = null }, title = { Text("下架「${item.title}」？") },
+        AlertDialog(onDismissRequest = { removing = null }, containerColor = DockColors.Surface,
+            title = { Text("下架「${item.title}」？") },
             text = { Text("下架后，其他人无法再下载，已下载的副本继续保留。") },
-            confirmButton = { TextButton({ removing = null; act { client.unpublish(item); entries = client.search(query) } }) { Text("确认下架") } },
+            confirmButton = { TextButton({ removing = null; act { client.unpublish(item); entries = client.search(query) } }) { Text("确认下架", color = DockColors.Error) } },
             dismissButton = { TextButton({ removing = null }) { Text("取消") } })
     }
 }
 
 @Composable
 private fun MarketEmpty(icon: ImageVector, title: String, actionLabel: String, action: () -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = DockColors.Surface,
-        border = BorderStroke(1.dp, DockColors.Outline)) {
-        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Surface(shape = RoundedCornerShape(14.dp), color = DockColors.Raised) {
-                Icon(icon, null, Modifier.padding(12.dp).size(24.dp), tint = DockColors.Mint)
-            }
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Button(action) { Text(actionLabel) }
-        }
-    }
+    DockEmptyCard(
+        icon = icon,
+        title = title,
+        actionLabel = actionLabel,
+        onAction = action,
+    )
 }
 
 @Composable
@@ -300,6 +351,7 @@ private fun SquarePublish(cards: List<CardRecord>, catalog: List<TemplateDefinit
     val chosen = candidates.firstOrNull { it.first.id == id }
     var showMappings by rememberSaveable(id) { mutableStateOf(false) }
     AlertDialog(onDismissRequest = onClose,
+        containerColor = DockColors.Surface,
         title = { Text(if (chosen == null) "选择要发布的卡片" else "发布预览", fontWeight = FontWeight.Bold) },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {

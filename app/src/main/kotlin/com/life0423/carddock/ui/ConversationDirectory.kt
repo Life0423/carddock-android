@@ -276,7 +276,8 @@ internal fun ConversationDirectory(
                         BotAvatar(card.id, Modifier.size((width * .145f).dp), active = active)
                         Column(Modifier.weight(1f).padding(start = 14.dp, top = 9.dp, bottom = 9.dp)) {
                             Box(Modifier.heightIn(min = titleHeight), contentAlignment = Alignment.CenterStart) {
-                                Text(card.title, color = DockColors.Text, fontSize = (width * .046f).sp, lineHeight = titleLine,
+                                val displayTitle = if (card.phoneRoute && card.title == card.phoneDefaultTitle) card.reviewedPhoneTitle else card.title
+                                Text(displayTitle, color = DockColors.Text, fontSize = (width * .046f).sp, lineHeight = titleLine,
                                     fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (hasSecondLine) Box(Modifier.padding(top = 3.dp).heightIn(min = previewHeight), contentAlignment = Alignment.CenterStart) {

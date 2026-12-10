@@ -29,12 +29,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -295,6 +299,7 @@ fun DockEditorialSubNav(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 42.dp)
             .padding(start = 20.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -419,3 +424,119 @@ data class DockNavItem(
     val tag: String,
     val icon: ImageVector,
 )
+
+/**
+ * 统一的二级子页顶栏：内置 statusBarsPadding 防止与状态栏重叠，统一圆形轻底返回按钮与标题字阶。
+ */
+@Composable
+fun DockSubPageTopBar(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    backLabel: String = "返回",
+    subtitle: String? = null,
+    applyStatusBarPadding: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (applyStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            onClick = onBack,
+            shape = CircleShape,
+            color = DockColors.Surface,
+            border = BorderStroke(0.6.dp, DockColors.Outline),
+            modifier = Modifier.size(38.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = backLabel,
+                    tint = DockColors.Text,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = DockColors.Text,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DockColors.Muted,
+                    maxLines = 1,
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+/**
+ * 统一的轻量空状态卡片：自解释图标 + 精炼主标题 + 清晰主操作按钮，避免大段解释文案。
+ */
+@Composable
+fun DockEmptyCard(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier,
+    accentColor: Color = DockColors.Accent,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    DockCardFrame(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = accentColor.copy(alpha = if (DockColors.isDark) 0.18f else 0.10f),
+                modifier = Modifier.size(46.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = DockColors.Text,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (actionLabel != null && onAction != null) {
+                Button(
+                    onClick = onAction,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DockColors.Text,
+                        contentColor = DockColors.Surface,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(actionLabel, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}

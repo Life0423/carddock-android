@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.LiveBreathDot
 import com.wangzan101.mika.core.remote.RemoteTaskService
 import com.wangzan101.mika.task.DockRoute
 import com.wangzan101.mika.task.DockRoute.Phase
@@ -41,17 +42,40 @@ internal fun ReviewedRoutePage(
 ) {
     Surface(color = DockColors.Background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                TextButton(close, contentPadding = PaddingValues(end = 8.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(19.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(backLabel)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    onClick = close,
+                    shape = CircleShape,
+                    color = DockColors.Surface,
+                    border = BorderStroke(0.6.dp, DockColors.Outline),
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, backLabel, Modifier.size(18.dp), tint = DockColors.Text)
+                    }
                 }
+                Text(backLabel, style = MaterialTheme.typography.titleMedium, color = DockColors.Text, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.weight(1f))
-                Text("Mika", style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+                Surface(
+                    shape = CircleShape,
+                    color = DockColors.Surface,
+                    border = BorderStroke(0.6.dp, DockColors.Outline),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        LiveBreathDot(color = DockColors.Success, size = 6.dp)
+                        Text("Mika", style = MaterialTheme.typography.labelMedium, color = DockColors.Text, fontWeight = FontWeight.Medium)
+                    }
+                }
             }
-            HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = DockColors.Outline)
+            HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 16.dp),
@@ -130,7 +154,20 @@ internal fun ReviewedNewTrial(goal: String, change: (String) -> Unit, close: () 
             placeholder = { Text("输入要查找的内容") },
             colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = DockColors.Surface,
                 focusedContainerColor = DockColors.Surface))
-        Text("例：打开系统时钟，列出当前标签。", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+        val sampleGoal = "打开系统时钟，列出当前标签。"
+        Surface(
+            onClick = { if (goal.isBlank()) change(sampleGoal) },
+            shape = RoundedCornerShape(10.dp),
+            color = DockColors.SurfaceSubtle,
+            border = BorderStroke(0.6.dp, DockColors.Outline),
+        ) {
+            Text(
+                text = "例：$sampleGoal",
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = DockColors.Muted,
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ReviewedSecondary("保存需求草稿", save, Modifier.weight(1f), enabled = ready)
             ReviewedPrimary("让 Mika 试查", start, Modifier.weight(1f), enabled = ready)

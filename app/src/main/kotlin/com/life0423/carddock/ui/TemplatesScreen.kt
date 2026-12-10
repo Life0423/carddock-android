@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
@@ -40,6 +41,8 @@ import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import androidx.compose.foundation.layout.statusBarsPadding
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockEmptyCard
+import com.life0423.carddock.ui.theme.DockSubPageTopBar
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -100,45 +103,44 @@ internal fun TemplatesScreen(
     }
     val personalRoutes = !files && filter == "个人路线" && PhoneTools.available
     Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = if (files) 8.dp else 18.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (files) IconButton({ files = false }) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回卡片模板", tint = DockColors.Text)
-            }
-            Text(
-                text = if (files) "规则文件" else "模板",
-                modifier = Modifier.weight(1f).then(if (personalRoutes) Modifier.alignByBaseline() else Modifier),
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = DockColors.Text,
+        if (files) {
+            DockSubPageTopBar(
+                title = "规则文件",
+                onBack = { files = false },
+                backLabel = "返回卡片模板",
+                applyStatusBarPadding = false,
             )
-            if (personalRoutes) {
-                val actions = buildList<Pair<String, () -> Unit>> {
-                    add("新建试查" to { PhoneTools.trial(context) })
-                    add("规则文件" to { files = true })
-                    if (square != null) add("模板广场" to { showSquare = true })
-                }
-                for ((label, open) in actions) {
-                    TextButton(open, Modifier.alignByBaseline().then(when (label) {
-                        "新建试查" -> Modifier.testTag("new_route_trial")
-                        "模板广场" -> Modifier.testTag("open_market")
-                        else -> Modifier
-                    }), contentPadding = PaddingValues(horizontal = 5.dp)) {
-                        Text(label, color = DockColors.Text, style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1)
+        } else {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "模板",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = DockColors.Text,
+                )
+                if (PhoneTools.available) {
+                    TextButton(
+                        onClick = {
+                            if (!personalRoutes) filter = "个人路线"
+                            PhoneTools.trial(context)
+                        },
+                        modifier = Modifier.testTag("new_route_trial"),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
+                        Text("新建试查", color = DockColors.Text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
-            } else if (!files) {
-                if (PhoneTools.available) TextButton({
-                    filter = "个人路线"
-                    PhoneTools.trial(context)
-                }, Modifier.testTag("new_route_trial"), contentPadding = PaddingValues(horizontal = 6.dp)) {
-                    Text("新建试查", color = DockColors.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                TextButton(
+                    onClick = { files = true },
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                ) {
+                    Text("规则文件", color = DockColors.Muted, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
-                TextButton({ files = true }) { Text("规则文件", color = DockColors.Muted, style = MaterialTheme.typography.labelLarge) }
                 if (square != null) {
                     Surface(
                         onClick = { showSquare = true },
@@ -147,13 +149,20 @@ internal fun TemplatesScreen(
                         color = DockColors.Surface,
                         border = BorderStroke(0.7.dp, DockColors.OutlineStrong),
                     ) {
-                        Text(
-                            text = "模板广场",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = DockColors.Text,
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(DockIcons.Storefront, null, tint = DockColors.Text, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = "模板广场",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = DockColors.Text,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -236,13 +245,26 @@ internal fun TemplatesScreen(
                     ) { Text("导入规则文件", color = DockColors.Text, fontWeight = FontWeight.Medium) }
                 }
                 message?.let { item(span = { GridItemSpan(maxLineSpan) }) { Text(it) } }
-                if (cards.none { it.rule != null }) item(span = { GridItemSpan(maxLineSpan) }) { Text("还没有可导出的卡片", color = DockColors.Muted) }
+                if (cards.none { it.rule != null }) item(span = { GridItemSpan(maxLineSpan) }) {
+                    DockEmptyCard(
+                        icon = DockIcons.FileCode,
+                        title = "还没有可导出的卡片",
+                    )
+                }
                 items(cards.filter { it.rule != null }, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { card ->
                     val rule = requireNotNull(card.rule)
                     DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(DockIcons.Folder, null, tint = DockColors.Text, modifier = Modifier.size(20.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = DockColors.AccentSoft,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(DockIcons.FileCode, null, tint = DockColors.Accent, modifier = Modifier.size(18.dp))
+                                }
+                            }
                             Column(Modifier.weight(1f)) {
                                 Text(card.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text("JSON · 规则 v${rule.schemaVersion}", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
@@ -317,10 +339,17 @@ internal fun TemplateEntry(title: String, cover: TemplateCover?, photo: Int?, si
                             .clip(RoundedCornerShape(12.dp)),
                     ) {
                         Image(painterResource(photo), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(36.dp)
+                                .align(Alignment.TopCenter)
+                                .background(Brush.verticalGradient(listOf(Color(0x7A0B0D12), Color.Transparent))),
+                        )
                         Surface(
                             modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
                             shape = CircleShape,
-                            color = Color(0x99111827),
+                            color = Color(0xB8111827),
                             contentColor = Color.White,
                         ) {
                             Text(

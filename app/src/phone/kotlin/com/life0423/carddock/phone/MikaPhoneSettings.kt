@@ -42,9 +42,7 @@ internal fun MikaPhoneSettings(close: () -> Unit) {
     }
     CardDockTheme {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
-                TextButton(close) { Text("返回卡坞") }
-                Text("手机助手", Modifier.padding(horizontal = 18.dp), style = MaterialTheme.typography.headlineSmall)
+            Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 MikaTheme {
                     PhoneSetupScreen(status, repair = false, onFix = { fix ->
                         val intents = when (fix) {

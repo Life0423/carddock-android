@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -391,7 +392,7 @@ internal fun CardDetail(
                         tint = DockColors.Muted,
                     )
                 }
-                if (showRule) {
+                AnimatedVisibility(visible = showRule) {
                     Column(
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -645,13 +646,26 @@ private fun ComparisonFields(members: List<CardRecord>, onOpen: (String) -> Unit
     metrics.forEach { metric ->
         DockCardFrame(shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(metric.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(metric.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
                 members.chunked(2).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { card ->
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(card.title, color = DockColors.Muted, style = MaterialTheme.typography.labelMedium)
-                                ComparisonValue(card, metric, Modifier.fillMaxWidth())
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp),
+                                color = DockColors.SurfaceSubtle,
+                                border = BorderStroke(0.5.dp, DockColors.Outline),
+                            ) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = if (card.phoneRoute && card.title == card.phoneDefaultTitle) card.reviewedPhoneTitle else card.title,
+                                        color = DockColors.Muted,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    ComparisonValue(card, metric, Modifier.fillMaxWidth())
+                                }
                             }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))

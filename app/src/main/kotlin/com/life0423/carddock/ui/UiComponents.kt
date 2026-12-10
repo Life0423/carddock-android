@@ -30,6 +30,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -45,8 +50,9 @@ internal fun TemplateKind?.icon(): ImageVector = when (this) {
     TemplateKind.EXPRESS -> DockIcons.Inventory2
     TemplateKind.DELIVERY -> DockIcons.LocalShipping
     TemplateKind.TRAVEL -> DockIcons.Train
-    TemplateKind.READING, TemplateKind.PAGE -> DockIcons.Layers
-    null -> DockIcons.Folder
+    TemplateKind.READING -> DockIcons.Bookmark
+    TemplateKind.PAGE -> DockIcons.Globe
+    null -> DockIcons.Route
 }
 
 @Composable
@@ -152,6 +158,8 @@ internal fun SettingsField(
     enabled: Boolean,
     hint: String? = null,
 ) {
+    val isPassword = type == KeyboardType.Password
+    var revealPassword by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = label,
@@ -171,6 +179,17 @@ internal fun SettingsField(
             shape = RoundedCornerShape(12.dp),
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = DockColors.Text),
             placeholder = hint?.let { { Text(it, color = DockColors.Muted.copy(alpha = 0.72f)) } },
+            trailingIcon = if (isPassword && value.isNotEmpty()) {
+                {
+                    TextButton(onClick = { revealPassword = !revealPassword }, enabled = enabled) {
+                        Text(
+                            text = if (revealPassword) "隐藏" else "显示",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DockColors.Muted,
+                        )
+                    }
+                }
+            } else null,
             colors = OutlinedTextFieldDefaults.colors(
                 unfocusedContainerColor = DockColors.SurfaceSubtle,
                 focusedContainerColor = DockColors.Surface,
@@ -180,7 +199,7 @@ internal fun SettingsField(
                 disabledBorderColor = DockColors.Outline,
                 cursorColor = DockColors.Text,
             ),
-            visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
+            visualTransformation = if (isPassword && !revealPassword) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = type),
         )
     }

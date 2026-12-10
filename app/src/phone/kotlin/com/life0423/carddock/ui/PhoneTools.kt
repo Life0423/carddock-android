@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.phone.PhoneSettingsActivity
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockEmptyCard
 import com.life0423.carddock.ui.theme.DockSheetHeader
 import com.wangzan101.mika.task.DockRoute
 import com.wangzan101.mika.task.DockRoutes
@@ -40,7 +41,9 @@ internal object PhoneTools {
         val rows = rememberedRoutes().filterNot { it.isCard }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (rows.isEmpty()) item { Text("还没有个人路线", color = DockColors.Muted) }
+            if (rows.isEmpty()) item {
+                DockEmptyCard(icon = DockIcons.Route, title = "还没有个人路线")
+            }
             items(rows, key = { it.id }) { RouteTicket(it) }
         }
     }
@@ -66,9 +69,11 @@ internal object PhoneTools {
                 DockSheetHeader(title = "个人路线", onClose = { if (!saving) dismiss() })
                 error?.let { Text(it, color = DockColors.Error, modifier = Modifier.padding(vertical = 8.dp)) }
                 LazyColumn(contentPadding = PaddingValues(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (templates.isEmpty()) item { Text("还没有已验证的个人路线", color = DockColors.Muted) }
+                    if (templates.isEmpty()) item {
+                        DockEmptyCard(icon = DockIcons.Route, title = "还没有已验证的个人路线")
+                    }
                     items(templates, key = { it.id }) { route ->
-                        TemplateListCard(route.demand(), route.catalogSummary(), {
+                        TemplateListCard(reviewedRouteTitle(route.demand()), route.catalogSummary(), {
                             if (!saving) {
                                 error = null
                                 selectedId = route.id
@@ -115,8 +120,17 @@ internal fun TemplateListCard(title: String, summary: String, onOpen: () -> Unit
     Surface(onClick = onOpen, modifier = modifier.fillMaxWidth(), color = DockColors.Surface,
         contentColor = DockColors.Text, shape = RoundedCornerShape(16.dp),
         border = androidx.compose.foundation.BorderStroke(.7.dp, DockColors.Outline)) {
-        Row(Modifier.heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.heightIn(min = 66.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Surface(
+                modifier = Modifier.size(38.dp),
+                shape = RoundedCornerShape(11.dp),
+                color = DockColors.AccentSoft,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(DockIcons.Route, null, tint = DockColors.Accent, modifier = Modifier.size(19.dp))
+                }
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)

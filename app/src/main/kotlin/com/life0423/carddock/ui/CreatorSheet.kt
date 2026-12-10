@@ -639,8 +639,8 @@ private fun CreatorHeader(
         Box(Modifier.weight(1f)) {
             val trigger = if (selectorLabel == null) Modifier else Modifier.testTag("creator_templates")
                 .clickable(enabled = enabled, role = Role.Button, onClickLabel = selectorLabel, onClick = onSelect)
-            Column(trigger.heightIn(min = 44.dp), verticalArrangement = Arrangement.Center) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(trigger.heightIn(min = 44.dp), verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = title,
                         modifier = Modifier.weight(1f, fill = false),
@@ -650,11 +650,27 @@ private fun CreatorHeader(
                         fontWeight = FontWeight.SemiBold,
                         color = DockColors.Text,
                     )
-                    if (selectorLabel != null) Icon(Icons.Rounded.ArrowDropDown, null,
-                        tint = DockColors.Muted, modifier = Modifier.size(20.dp))
+                    if (selectorLabel != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = DockColors.AccentSoft,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = selectorLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DockColors.Accent,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Icon(Icons.Rounded.ArrowDropDown, null, tint = DockColors.Accent, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
                 }
-                val detail = subtitle ?: selectorLabel
-                if (detail != null) Text(detail, color = DockColors.Muted, style = MaterialTheme.typography.bodySmall)
+                if (subtitle != null) Text(subtitle, color = DockColors.Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
         Surface(

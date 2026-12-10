@@ -29,6 +29,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockEmptyCard
+import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateKind
 import com.life0423.carddock.core.session.PrototypeActions
 import com.life0423.carddock.core.session.PrototypeState
@@ -132,13 +134,20 @@ internal fun TaskSpace(state: PrototypeState, actions: PrototypeActions, compare
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (compare) {
-                    Button(
-                        onClick = { creating = true },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) { Text("选择卡片对比", fontWeight = FontWeight.SemiBold) }
                     val visibleGroups = state.groups.filter { visible == null || it.id in visible }
-                    if (visibleGroups.isNotEmpty()) {
+                    if (visibleGroups.isEmpty()) {
+                        DockEmptyCard(
+                            icon = DockIcons.AutoAwesomeMosaic,
+                            title = "并排对比多张卡片",
+                            actionLabel = "选择卡片对比",
+                            onAction = { creating = true },
+                        )
+                    } else {
+                        Button(
+                            onClick = { creating = true },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("选择卡片对比", fontWeight = FontWeight.SemiBold) }
                         DockCardFrame(shape = RoundedCornerShape(18.dp)) {
                             Column {
                                 visibleGroups.forEachIndexed { index, group ->
@@ -169,17 +178,12 @@ internal fun TaskSpace(state: PrototypeState, actions: PrototypeActions, compare
                         }
                     }
                     if (eligible.size < 2) {
-                        DockCardFrame(shape = RoundedCornerShape(18.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("组合流程需要至少两张任务卡。", color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
-                                Button(
-                                    onClick = { actions.openCreator(null) },
-                                    enabled = active == null,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                ) { Text("创建任务卡", fontWeight = FontWeight.SemiBold) }
-                            }
-                        }
+                        DockEmptyCard(
+                            icon = DockIcons.Workflow,
+                            title = "组合流程需要至少两张任务卡",
+                            actionLabel = "创建任务卡",
+                            onAction = { if (active == null) actions.openCreator(null) },
+                        )
                     } else if (!hasFlows) {
                         Text("按顺序核验多张卡。选择第一步", style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
                         DockCardFrame(shape = RoundedCornerShape(18.dp)) {
@@ -207,8 +211,14 @@ internal fun TaskSpace(state: PrototypeState, actions: PrototypeActions, compare
                                     }
                                     flow.steps.forEachIndexed { index, id ->
                                         val card = byId[id]
-                                        WorkflowStepRow(card?.title ?: "此卡已移除", card?.kind, index + 1,
-                                            enabled = card != null && active == null) { openCard(id) }
+                                        if (index > 0) HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                                        WorkflowStepRow(
+                                            title = card?.title ?: "此卡已移除",
+                                            kind = card?.kind,
+                                            number = index + 1,
+                                            phase = card?.latestPhase(),
+                                            enabled = card != null && active == null,
+                                        ) { openCard(id) }
                                     }
                                     val pending = flow.next
                                     val status = if (pending != null && (flow.message.isBlank() || active == flow.id)) {
@@ -250,24 +260,49 @@ internal fun TaskSpace(state: PrototypeState, actions: PrototypeActions, compare
         dismissButton = { TextButton({ removing = null }) { Text("取消") } }) }
 }
 
-/** 同一行用于挑选卡片和打开流程成员。已选卡以执行序号反馈先后顺序。 */
+/** 同一行用于挑选卡片和打开流程成员。已选卡以紧凑序号节点反馈先后顺序，执行态可附带单步状态徽章。 */
 @Composable
-private fun WorkflowStepRow(title: String, kind: TemplateKind?, number: Int?, choice: Boolean = false,
-    enabled: Boolean = true, onClick: () -> Unit) {
+private fun WorkflowStepRow(
+    title: String,
+    kind: TemplateKind?,
+    number: Int?,
+    choice: Boolean = false,
+    phase: RunPhase? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val action = if (choice) {
         Modifier.toggleable(value = number != null, enabled = enabled, role = Role.Checkbox) { onClick() }
             .semantics { if (number != null) stateDescription = "已选，第 ${number} 步" }
     } else Modifier.clickable(enabled = enabled, onClick = onClick)
-    Row(Modifier.fillMaxWidth().then(action)
-        .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (number == null) KindIcon(kind) else Surface(shape = CircleShape, color = DockColors.Raised) {
-            Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-                Text(number.toString(), color = DockColors.Mint, fontWeight = FontWeight.SemiBold)
+    Row(
+        Modifier.fillMaxWidth().then(action)
+            .heightIn(min = 52.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (number == null) KindIcon(kind) else Surface(
+            shape = CircleShape,
+            color = if (phase == RunPhase.FAILED) DockColors.ErrorSoft else DockColors.AccentSoft,
+        ) {
+            Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = number.toString(),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (phase == RunPhase.FAILED) DockColors.Error else DockColors.Accent,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
-            color = if (enabled) DockColors.Text else DockColors.Muted)
+        Text(
+            text = title,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (enabled) DockColors.Text else DockColors.Muted,
+        )
+        if (!choice && phase != null && phase != RunPhase.IDLE) {
+            StatusBadge(phase)
+        }
         val icon = if (!choice) Icons.AutoMirrored.Rounded.KeyboardArrowRight
             else if (number == null) Icons.Rounded.Add else Icons.Rounded.Close
         Icon(icon, null, Modifier.size(18.dp), tint = DockColors.Muted)

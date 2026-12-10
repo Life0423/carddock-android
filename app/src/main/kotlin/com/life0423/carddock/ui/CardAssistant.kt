@@ -383,7 +383,7 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                                 if (card == null && draft.isEmpty() && !keyboardVisible) {
                                     Spacer(Modifier.height(6.dp))
                                     val label = if (cards.isEmpty()) "从模板建卡" else "空间概览"
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Surface(
                                             onClick = { if (cards.isEmpty()) onBrowseTemplates() else send(label) },
                                             shape = RoundedCornerShape(12.dp),
@@ -391,12 +391,12 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                                             border = BorderStroke(0.7.dp, DockColors.OutlineStrong),
                                         ) {
                                             Row(
-                                                modifier = Modifier.heightIn(min = 40.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                                                modifier = Modifier.heightIn(min = 42.dp).padding(horizontal = 14.dp, vertical = 8.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
+                                                Icon(DockIcons.Layers, null, Modifier.size(16.dp), tint = DockColors.Accent)
                                                 Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = DockColors.Text)
-                                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp), tint = DockColors.Muted)
                                             }
                                         }
                                         if (cards.isNotEmpty()) {
@@ -404,13 +404,15 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                                                 onClick = { send("列出卡片") },
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = DockColors.Surface,
-                                                border = BorderStroke(0.7.dp, DockColors.Outline),
+                                                border = BorderStroke(0.7.dp, DockColors.OutlineStrong),
                                             ) {
-                                                Box(
-                                                    modifier = Modifier.heightIn(min = 40.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-                                                    contentAlignment = Alignment.Center,
+                                                Row(
+                                                    modifier = Modifier.heightIn(min = 42.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
-                                                    Text("列出卡片", style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+                                                    Icon(DockIcons.AutoAwesomeMosaic, null, Modifier.size(16.dp), tint = DockColors.Text)
+                                                    Text("列出卡片", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = DockColors.Text)
                                                 }
                                             }
                                         }

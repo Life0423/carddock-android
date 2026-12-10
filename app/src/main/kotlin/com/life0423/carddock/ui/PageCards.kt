@@ -24,8 +24,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,6 +51,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.life0423.carddock.core.model.CardRecord
@@ -67,6 +70,7 @@ import kotlinx.serialization.json.Json
 import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockEmptyCard
 import com.life0423.carddock.ui.theme.DockSheetHeader
 import java.io.IOException
 import java.net.URI
@@ -210,7 +214,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                 DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
                     Column {
                         ProfileSettingRow(
-                            icon = Icons.Rounded.Share,
+                            icon = DockIcons.Globe,
                             title = "网页链接",
                             subtitle = "实时预览并支持框选焦点区",
                             tag = "page_web",
@@ -220,7 +224,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                         if (Build.VERSION.SDK_INT >= 32) {
                             HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
                             ProfileSettingRow(
-                                icon = DockIcons.Layers,
+                                icon = DockIcons.SplitScreen,
                                 title = "应用操作卡",
                                 subtitle = if (nativePreviewUnavailableReason() == null) "卡内触控" else "分屏操作",
                                 tag = "page_control",
@@ -234,7 +238,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                         if (Build.VERSION.SDK_INT >= 33) {
                             HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
                             ProfileSettingRow(
-                                icon = DockIcons.AutoAwesomeMosaic,
+                                icon = DockIcons.AppWindow,
                                 title = "原生应用窗口",
                                 subtitle = "在卡坞内打开开放首页的应用",
                                 tag = "page_native",
@@ -247,7 +251,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                         }
                         HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
                         ProfileSettingRow(
-                            icon = DockIcons.Layers,
+                            icon = DockIcons.Route,
                             title = "应用页面",
                             subtitle = "记录应用内到达路径以便直达",
                             tag = "page_demonstrate",
@@ -260,7 +264,7 @@ internal fun PageCreator(initialUrl: String, save: suspend (String, PageTarget) 
                         if (pickWidget != null) {
                             HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
                             ProfileSettingRow(
-                                icon = DockIcons.AutoAwesomeMosaic,
+                                icon = DockIcons.Widgets,
                                 title = "应用组件",
                                 subtitle = "将系统桌面小组件接入空间",
                                 tag = "page_widget",
@@ -480,30 +484,78 @@ private fun ActivityPagePicker(control: Boolean, save: suspend (String, PageTarg
             if (choices == null) {
                 Text("正在查找可用的应用…", Modifier.padding(vertical = 12.dp), color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
             } else if (choices.isEmpty()) {
-                Text(
-                    text = if (control) "没有找到可选择的应用。" else "已安装的应用中，没有向卡坞开放原生首页的应用。",
-                    modifier = Modifier.padding(vertical = 12.dp),
-                    color = DockColors.Muted,
-                    style = MaterialTheme.typography.bodyMedium,
+                DockEmptyCard(
+                    icon = if (control) DockIcons.SplitScreen else DockIcons.AppWindow,
+                    title = if (control) "没有找到可选择的应用。" else "已安装的应用中，没有向卡坞开放原生首页的应用。",
                 )
             } else {
                 DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
                     Column {
                         choices.forEachIndexed { index, (target, label) ->
-                            if (index > 0) HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
-                            ProfileSettingRow(
-                                icon = DockIcons.Layers,
-                                title = label,
-                                subtitle = null,
-                                tag = (if (control) "control_" else "native_") + target.flattenToString(),
-                                onClick = {
-                                    component = target.flattenToString()
-                                    title = label
-                                    error = null
-                                    if (!control) open.launch(CardActivityHost.openIntent(context, target, label))
-                                },
-                                actionLabel = if (control) "选择应用" else "在卡坞内打开",
-                            )
+                            if (index > 0) HorizontalDivider(Modifier.padding(start = 62.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                            var appIcon by remember(target) { mutableStateOf<ImageBitmap?>(null) }
+                            LaunchedEffect(target) {
+                                appIcon = withContext(Dispatchers.IO) {
+                                    try {
+                                        context.packageManager.getActivityIcon(target).toBitmap(96, 96).asImageBitmap()
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag((if (control) "control_" else "native_") + target.flattenToString())
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = if (control) "选择应用" else "在卡坞内打开",
+                                    ) {
+                                        component = target.flattenToString()
+                                        title = label
+                                        error = null
+                                        if (!control) open.launch(CardActivityHost.openIntent(context, target, label))
+                                    }
+                                    .heightIn(min = 58.dp)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(36.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = DockColors.Surface,
+                                    border = BorderStroke(0.6.dp, DockColors.Outline),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        val bmp = appIcon
+                                        if (bmp != null) {
+                                            Image(bmp, null, Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)))
+                                        } else {
+                                            Icon(
+                                                imageVector = if (control) DockIcons.SplitScreen else DockIcons.AppWindow,
+                                                contentDescription = null,
+                                                tint = DockColors.Text,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = label,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = DockColors.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = DockColors.Muted.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -540,14 +592,30 @@ internal fun PageCardContent(cardId: String, page: PageTarget, cardTitle: String
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(DockColors.SurfaceSubtle),
-                        contentAlignment = Alignment.Center,
+                    var appIcon by remember(target) { mutableStateOf<ImageBitmap?>(null) }
+                    LaunchedEffect(target) {
+                        appIcon = withContext(Dispatchers.IO) {
+                            try {
+                                context.packageManager.getActivityIcon(target).toBitmap(96, 96).asImageBitmap()
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.size(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = DockColors.SurfaceSubtle,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
                     ) {
-                        Icon(DockIcons.Layers, null, Modifier.size(20.dp), tint = DockColors.Text)
+                        Box(contentAlignment = Alignment.Center) {
+                            val bmp = appIcon
+                            if (bmp != null) {
+                                Image(bmp, null, Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)))
+                            } else {
+                                Icon(DockIcons.SplitScreen, null, Modifier.size(20.dp), tint = DockColors.Text)
+                            }
+                        }
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(cardTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)

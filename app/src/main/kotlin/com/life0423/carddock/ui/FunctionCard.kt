@@ -119,9 +119,21 @@ internal fun FunctionCard(
                     WidgetCover(widgets, widgetId, widget)
                 }
             }
-            card.run?.message?.takeIf { it.isNotBlank() && phase != RunPhase.SUCCEEDED }?.let {
-                Text(it, style = MaterialTheme.typography.bodyMedium,
-                    color = if (phase == RunPhase.FAILED) DockColors.Error else DockColors.Amber)
+            card.run?.message?.takeIf { it.isNotBlank() && phase != RunPhase.SUCCEEDED }?.let { msg ->
+                val isErr = phase == RunPhase.FAILED
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isErr) DockColors.ErrorSoft else DockColors.AmberSoft,
+                    border = BorderStroke(0.6.dp, (if (isErr) DockColors.Error else DockColors.Amber).copy(alpha = 0.25f)),
+                ) {
+                    Text(
+                        text = msg,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isErr) DockColors.Error else DockColors.Amber,
+                    )
+                }
             }
             if (phase.isBusy()) {
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = DockColors.Mint, trackColor = DockColors.Raised)

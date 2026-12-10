@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockEmptyCard
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -74,17 +75,12 @@ internal fun CloudSpaceScreen(
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (identity.accountId == null) {
-                DockCardFrame(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(DockIcons.Layers, null, tint = DockColors.Accent, modifier = Modifier.size(28.dp))
-                        Text("登录后同步卡片、邀请协作者", style = MaterialTheme.typography.titleMedium)
-                        Button(
-                            onClick = { account = true },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text("前往账号设置") }
-                    }
-                }
+                DockEmptyCard(
+                    icon = DockIcons.CloudSync,
+                    title = "登录后同步卡片、邀请协作者",
+                    actionLabel = "前往账号设置",
+                    onAction = { account = true },
+                )
             } else if (space == null) {
                 Text("当前账号 · ${identity.accountName}")
                 SpaceCategories("cloud-list|${identity.endpoint}|${identity.accountId}", spaces.associate { it.id to it.name }) { visible ->

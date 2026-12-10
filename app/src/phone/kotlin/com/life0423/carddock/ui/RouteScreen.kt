@@ -227,7 +227,7 @@ internal fun DockRoute.catalogSummary(): String {
 @Composable private fun RouteRemoval(row: DockRoute, dismiss: () -> Unit, confirm: () -> Unit) {
     val type = if (row.isTemplate) "模板" else if (row.isCard) "卡片" else "草稿"
     val item = if (row.phase == Phase.Draft && !row.saved) "「${reviewedRouteTitle(row.demand())}」草稿" else type
-    AlertDialog(dismiss, title = { Text(if (row.busy) "停止任务并删除$type？" else "删除$item？") },
+    AlertDialog(dismiss, containerColor = DockColors.Surface, title = { Text(if (row.busy) "停止任务并删除$type？" else "删除$item？") },
         text = { Text(if (row.isTemplate) "删除后，已创建的卡片仍可使用。" else
             (if (row.busy) "当前任务将停止。" else "") + "将移除这份${type}及其已存结果。") },
         confirmButton = { TextButton(confirm) { Text(if (row.busy) "停止并删除" else "删除") } },
@@ -319,7 +319,7 @@ internal fun DockRoute.catalogSummary(): String {
                 .onSuccess { close() }.onFailure { issue = it.localizedMessage.orEmpty() }
         }
     }
-    if (editingGoal && row != null) AlertDialog({ editingGoal = false }, title = { Text("修改查询需求") },
+    if (editingGoal && row != null) AlertDialog({ editingGoal = false }, containerColor = DockColors.Surface, title = { Text("修改查询需求") },
         text = { OutlinedTextField(updatedGoal, { updatedGoal = it }, label = { Text("查询需求") }, minLines = 3) },
         confirmButton = { TextButton({
             id = store.saveGoal(updatedGoal, row)
@@ -328,7 +328,7 @@ internal fun DockRoute.catalogSummary(): String {
         dismissButton = { TextButton({ editingGoal = false }) { Text("取消") } })
     if (adopting && row != null) {
         val template = rows.find { it.id == row.templateId }
-        if (template != null) AlertDialog({ adopting = false }, title = { Text("采用 v${template.version}？") },
+        if (template != null) AlertDialog({ adopting = false }, containerColor = DockColors.Surface, title = { Text("采用 v${template.version}？") },
             text = { Text("新查询目标：${template.demand()}。采用后将使用模板默认参数，并清除这张卡原目标的核验结果。") },
             confirmButton = { TextButton({ store.adopt(row.id); adopting = false }) { Text("采用新版") } },
             dismissButton = { TextButton({ adopting = false }) { Text("取消") } })
@@ -430,7 +430,7 @@ internal fun DockRoute.catalogSummary(): String {
                             .onFailure { issue = it.localizedMessage.orEmpty() }
                     }, enabled = direction.isNotBlank()) { Text("补充并重新试查") }
                 }
-                TextButton(editDemand) { Text("编辑需求草稿") }
+                ReviewedSecondary("编辑需求草稿", editDemand, editIcon = true)
                 if (reviewingScope && (row.route != null || task?.state is TaskState.Succeeded)) TextButton({
                     routeActions.launch {
                         runCatching { withContext(Dispatchers.IO) { store.recoverCandidate(row.id) } }
@@ -561,7 +561,7 @@ internal fun DockRoute.catalogSummary(): String {
                         TextButton({ runCatching { store.continueExploration(row.id, direction.trim()); continuing = false }.onFailure { issue = it.localizedMessage.orEmpty() } }, enabled = direction.isNotBlank()) { Text("补充并重新试查") }
                     }
                 }
-                if (!row.busy) TextButton({ updatedGoal = row.demand(); editingGoal = true }) { Text("编辑需求草稿") }
+                if (!row.busy) ReviewedSecondary("编辑需求草稿", { updatedGoal = row.demand(); editingGoal = true }, editIcon = true)
                 if (!row.saved && row.phase in setOf(Phase.Failed, Phase.Scope) &&
                     (row.route != null || task?.state is TaskState.Succeeded))
                     OutlinedButton({ routeActions.launch {
@@ -633,7 +633,7 @@ internal fun DockRoute.catalogSummary(): String {
     confirmLabel: String = if (edit) "保存" else "开始查询", submit: (List<String>, Boolean) -> Unit) {
     var values by rememberSaveable(row.id) { mutableStateOf(ArrayList(row.slots)) }
     var ask by remember(row) { mutableStateOf(row.askEachTime) }
-    AlertDialog(close, title = { Text(if (edit) "编辑卡片参数" else if (confirmLabel == "创建并运行") "从模板创建卡片" else "本次查询参数") }, text = {
+    AlertDialog(close, containerColor = DockColors.Surface, title = { Text(if (edit) "编辑卡片参数" else if (confirmLabel == "创建并运行") "从模板创建卡片" else "本次查询参数") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(row.demand(values))
             if (values.isEmpty()) Text("这条路线使用固定查询参数。", color = DockColors.Muted)
