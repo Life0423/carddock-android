@@ -20,8 +20,28 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
-internal data class CardMessage(val text: String, val mine: Boolean, val time: Long, val modelTurn: Boolean = false,
-    val cardLinks: Map<String, String> = emptyMap())
+internal data class CardStatusField(val label: String, val value: String)
+
+@Serializable
+internal data class CardStatusSnapshot(
+    val cardId: String,
+    val source: String,
+    val fetchedAt: Long? = null,
+    val statusLabel: String = "已更新",
+    val primaryLabel: String,
+    val primaryValue: String,
+    val details: List<CardStatusField> = emptyList(),
+)
+
+@Serializable
+internal data class CardMessage(
+    val text: String,
+    val mine: Boolean,
+    val time: Long,
+    val modelTurn: Boolean = false,
+    val cardLinks: Map<String, String> = emptyMap(),
+    val cardSnapshot: CardStatusSnapshot? = null,
+)
 
 @Serializable
 internal data class TaskCreationThread(
@@ -117,9 +137,16 @@ internal class AssistantConversations(
         mainPrefs.edit().putStringSet("unread", unread).apply()
     }
 
-    fun append(id: String?, text: String, mine: Boolean, modelTurn: Boolean = false, cardLinks: Map<String, String> = emptyMap()) {
+    fun append(
+        id: String?,
+        text: String,
+        mine: Boolean,
+        modelTurn: Boolean = false,
+        cardLinks: Map<String, String> = emptyMap(),
+        cardSnapshot: CardStatusSnapshot? = null,
+    ) {
         if (id != null && id !in cardIds) return
-        val updated = messages(id) + CardMessage(text, mine, System.currentTimeMillis(), modelTurn, cardLinks)
+        val updated = messages(id) + CardMessage(text, mine, System.currentTimeMillis(), modelTurn, cardLinks, cardSnapshot)
         history[id] = updated
         val prefs = if (id == null) mainPrefs else cardPrefs
         prefs.edit().putString(id ?: "history", Json.encodeToString(updated)).apply()

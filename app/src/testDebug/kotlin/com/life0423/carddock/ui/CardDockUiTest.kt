@@ -180,8 +180,9 @@ class CardDockUiTest {
         })
         compose.setContent { CreatorSheet(draft.value, listOf(template), actions) }
 
-        compose.onNodeWithText("选好菜单后点「读取此页」").assertIsDisplayed()
+        compose.onNodeWithText("选好菜单后点「读取此页」").assertDoesNotExist()
         compose.onNodeWithText("去美团选菜单").performClick()
+        compose.onNodeWithText("选好菜单后点「读取此页」").assertIsDisplayed()
         compose.onNodeWithText("等你选择菜单").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithText("打开美团").assertDoesNotExist()
         compose.onNodeWithText("正在读取页面").assertDoesNotExist()
@@ -196,7 +197,7 @@ class CardDockUiTest {
             assertEquals(2, attempts)
             draft.value = draft.value.copy(phase = RunPhase.NEEDS_USER, message = "请开启页面读取", requiresPageReading = true)
         }
-        compose.onNodeWithText("打开无障碍设置").assertIsDisplayed()
+        compose.onNodeWithText("开启页面读取").assertIsDisplayed()
         compose.onNodeWithText("去美团选菜单").assertDoesNotExist()
     }
 
@@ -213,6 +214,9 @@ class CardDockUiTest {
         compose.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("accessibility_settings"))
         compose.captureScreen("06-native-settings")
         compose.onNodeWithTag("accessibility_settings").performClick()
+        assertTrue(!settingsOpened)
+        compose.onNodeWithText("卡坞 · 页面读取").assertIsDisplayed()
+        compose.onNodeWithText("前往无障碍设置").performClick()
         assertTrue(settingsOpened)
     }
 
@@ -223,34 +227,41 @@ class CardDockUiTest {
         var chosen = ""
         compose.setContent { TemplatesScreen(emptyList(), templates, { chosen = it.id }, { orderOpened = true }) }
 
-        compose.onNodeWithText("应用模板").performClick()
-        compose.onNodeWithText("美团外卖订单").performClick()
+        compose.onNodeWithText("外卖订单").performClick()
         assertTrue(orderOpened)
         compose.onNodeWithText("待取快递").assertDoesNotExist()
-        compose.onNodeWithText("演示模板").performClick()
+        compose.onNodeWithContentDescription("模板操作").performClick()
         compose.onNodeWithText("规则文件").performClick()
         compose.onNodeWithContentDescription("返回卡片模板").performClick()
-        compose.onNodeWithText("美团外卖订单").assertDoesNotExist()
+        compose.onNodeWithText("外卖订单").assertIsDisplayed()
+        compose.onNodeWithContentDescription("模板操作").performClick()
+        compose.onNodeWithText("演示模板").performClick()
+        compose.onNodeWithText("外卖订单").assertDoesNotExist()
         compose.onNodeWithText("待取快递").performClick()
         assertEquals(templates.first { it.title == "待取快递" }.id, chosen)
+
+        compose.onNodeWithContentDescription("返回卡片模板").performClick()
+        compose.onNodeWithContentDescription("搜索模板").performClick()
+        compose.onNodeWithTag("template_search").performTextInput("菜鸟")
+        compose.onNodeWithTag("use_template_cainiao-empty").assertIsDisplayed()
+        compose.onNodeWithTag("use_template_meituan").assertDoesNotExist()
     }
 
     @Test
-    fun allTemplatesFromEmptySpaceOpensTheFullCatalogWhileTabSwitchRestoresFiles() {
+    fun filesHideTabsAndEmptySpaceReopensApplicationCatalog() {
         val state = UiFixture.state(TemplateCatalog.templates).copy(cards = emptyList(), groups = emptyList())
         compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf())) }
 
         compose.onNodeWithTag("tab_templates").performClick()
-        compose.onNodeWithText("演示模板").performClick()
+        compose.onNodeWithContentDescription("模板操作").performClick()
         compose.onNodeWithText("规则文件").performClick()
-        compose.onNodeWithTag("tab_space").performClick()
-        compose.onNodeWithTag("tab_templates").performClick()
-        compose.onNodeWithContentDescription("返回卡片模板").assertIsDisplayed()
+        compose.onNodeWithTag("tab_space").assertDoesNotExist()
+        compose.onNodeWithContentDescription("返回卡片模板").performClick()
 
         compose.onNodeWithTag("tab_space").performClick()
         compose.onNodeWithTag("browse_templates").performClick()
         compose.onNodeWithTag("tab_templates").assertIsSelected()
-        compose.onNodeWithText("全部").assertIsSelected()
+        compose.onNodeWithText("自定义建卡").assertIsDisplayed()
         compose.onNodeWithContentDescription("返回卡片模板").assertDoesNotExist()
     }
 
@@ -271,17 +282,17 @@ class CardDockUiTest {
         compose.onNodeWithContentDescription("卡片会话").performClick()
         compose.onNodeWithTag("tab_assistant").assertIsSelected()
         compose.onNodeWithTag("tab_templates").performClick().assertIsSelected()
-        compose.onNodeWithText("规则文件").assertIsDisplayed()
+        compose.onNodeWithContentDescription("模板操作").assertIsDisplayed()
         compose.captureScreen("02-templates")
 
         compose.onNodeWithTag("tab_profile").performClick().assertIsSelected()
         compose.captureScreen("04-profile")
-        compose.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("demo_settings"))
+        compose.onNodeWithTag("profile_advanced").performClick()
         compose.onNodeWithTag("demo_settings").performClick()
-        compose.onNodeWithTag("profile_list")
+        compose.onNodeWithTag("profile_about_list")
             .performScrollToNode(hasTestTag("scenario_READ_FAILURE"))
         compose.onNodeWithTag("scenario_READ_FAILURE").performClick()
-        compose.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("reset_demo"))
+        compose.onNodeWithTag("profile_about_list").performScrollToNode(hasTestTag("reset_demo"))
         compose.onNodeWithText("重置本机卡片").performClick()
         compose.onNodeWithText("重置本机卡片？").assertIsDisplayed()
         compose.onNodeWithText("取消").performClick()
@@ -294,15 +305,17 @@ class CardDockUiTest {
     }
 
     @Test
-    fun collapsedDemoSettingsOnlyShowAnActiveScenarioOverride() {
+    fun collapsedDemoSettingsShowCurrentScenarioInAdvancedSettings() {
         val scenario = mutableStateOf(DemoScenario.NORMAL)
         val actions = UiFixture.actions(mutableListOf()).copy(changeScenario = { scenario.value = it })
         compose.setContent { ProfileScreen(scenario.value, actions) }
 
+        compose.onNodeWithTag("demo_settings").assertDoesNotExist()
+        compose.onNodeWithTag("profile_advanced").performClick()
         val settings = compose.onNodeWithTag("demo_settings")
-        val profile = compose.onNodeWithTag("profile_list")
+        val profile = compose.onNodeWithTag("profile_about_list")
         settings.assertIsDisplayed()
-        compose.onNodeWithText("正常获取").assertDoesNotExist()
+        compose.onNodeWithText("正常获取").assertIsDisplayed()
         settings.performClick()
         for (title in listOf("正常获取", "需要接管", "读取失败", "对象不匹配")) {
             compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
@@ -317,7 +330,7 @@ class CardDockUiTest {
         compose.onNodeWithText("正常获取").performScrollTo().performClick().assertIsSelected()
         profile.performScrollToNode(hasTestTag("demo_settings"))
         settings.performClick()
-        compose.onNodeWithText("正常获取").assertDoesNotExist()
+        compose.onNodeWithText("正常获取").assertIsDisplayed()
         compose.onNodeWithText("读取失败").assertDoesNotExist()
     }
 
@@ -373,7 +386,7 @@ class CardDockUiTest {
         val state = UiFixture.state(TemplateCatalog.templates).copy(draft = draft)
         compose.setContent { CardDockApp(state, UiFixture.actions(events)) }
         compose.onNodeWithTag("creator_templates").performClick()
-        compose.onNodeWithText("自定义任务").performClick()
+        compose.onNodeWithTag("creator_custom").performClick()
         compose.onNodeWithTag("creator_trial").assertIsEnabled()
         assertEquals(emptyList<String>(), events)
     }

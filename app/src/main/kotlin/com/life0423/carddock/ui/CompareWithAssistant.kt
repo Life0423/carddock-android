@@ -66,9 +66,9 @@ internal fun CompareWithAssistant(members: List<CardRecord>, initiallyExpanded: 
     DockCardFrame(shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("按任务对比", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                Text("助手对比", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
                 TextButton({ expanded = !expanded }, Modifier.testTag("compare_with_assistant")) {
-                    Text(if (expanded) "收起" else "选择指标", color = DockColors.Mint)
+                    Text(if (expanded) "收起" else "展开", color = DockColors.Accent)
                 }
             }
             AnimatedVisibility(
@@ -154,7 +154,7 @@ internal fun CompareWithAssistant(members: List<CardRecord>, initiallyExpanded: 
                                         Text(card.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
                                         val snapshot = card.snapshot
                                         if (snapshot != null) Text(
-                                            "${snapshot.sourceLabel} · ${formatTimestamp(snapshot.fetchedAt)}",
+                                            "${card.resultSource()} · ${formatTimestamp(snapshot.fetchedAt)}",
                                             style = MaterialTheme.typography.labelSmall, color = DockColors.Muted,
                                         )
                                         visible.forEachIndexed { idx, metric ->

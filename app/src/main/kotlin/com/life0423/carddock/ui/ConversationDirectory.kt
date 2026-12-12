@@ -96,6 +96,7 @@ internal fun ConversationDirectory(
     cards: List<CardRecord>, selected: String?, previews: Map<String, String>, recentTimes: Map<String, Long>,
     unread: Set<String>, onRead: (String, Boolean) -> Unit, onSelect: (String) -> Unit,
     onRename: (String, String) -> Unit, onMain: () -> Unit, onWorkspace: () -> Unit, onSettings: () -> Unit,
+    onCreationHistory: (() -> Unit)? = null,
     historyFor: (String) -> List<CardMessage> = { emptyList() },
     onHistoryMatch: (String, Int) -> Unit = { id, _ -> onSelect(id) },
 ) {
@@ -143,12 +144,13 @@ internal fun ConversationDirectory(
     LaunchedEffect(unreadCount == 0) { if (unreadCount == 0) unreadFilter = false }
     val filtering = onlyUnread || filter.isNotEmpty()
     val candidates = cards.filter { (it.id in layout.hidden) == hiddenView && (!onlyUnread || it.id in unread) }
-    val matches by remember(filter, candidates, previews, historyFor) {
+    val matches by remember(filter, candidates, previews, recentTimes, historyFor) {
         derivedStateOf {
             if (filter.isEmpty()) emptyMap() else buildMap<String, DirectoryMatch> {
                 for (card in candidates) {
                     val preview = previews[card.id].orEmpty()
-                    val excerpt = preview.matchingExcerpt(filter)
+                    val verifiedLabel = recentTimes[card.id]?.let(::formatShortTimestamp).orEmpty()
+                    val excerpt = preview.matchingExcerpt(filter) ?: verifiedLabel.matchingExcerpt(filter)
                     if (excerpt != null || card.reviewedPhoneTitle.contains(filter, ignoreCase = true) || card.title.contains(filter, ignoreCase = true)) {
                         put(card.id, DirectoryMatch(excerpt ?: preview))
                         continue
@@ -198,9 +200,10 @@ internal fun ConversationDirectory(
                         Box {
                             IconButton(onClick = { headerMenu = true }) { Icon(DockIcons.MoreHoriz, "会话选项", tint = DockColors.Text) }
                             DirectoryMenu(headerMenu, { headerMenu = false }) {
+                                if (onCreationHistory != null) {
+                                    MenuAction("建卡记录", DockIcons.Conversation) { headerMenu = false; onCreationHistory() }
+                                }
                                 MenuAction("已隐藏的会话", hiddenIcon) { headerMenu = false; hiddenView = true }
-                                MenuAction("跨卡工作台", DockIcons.Layers, Modifier.testTag("assistant_workspace")) { headerMenu = false; onWorkspace() }
-                                MenuAction("模型设置", Icons.Rounded.Settings) { headerMenu = false; onSettings() }
                             }
                         }
                     }
@@ -287,17 +290,31 @@ internal fun ConversationDirectory(
                         }
                         Box {
                             val time = recentTimes[card.id]
-                            Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = ::openMenu)
-                                .semantics { contentDescription = "管理${card.title}" }.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .padding(horizontal = 8.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
-                                Box(Modifier.heightIn(min = titleHeight), contentAlignment = Alignment.CenterEnd) {
-                                    if (time == null) Icon(DockIcons.MoreHoriz, null, Modifier.size(20.dp), tint = DockColors.Muted)
-                                    else Text(android.text.format.DateFormat.format(if (android.text.format.DateUtils.isToday(time)) "HH:mm" else "M月d日", time).toString(),
-                                        fontSize = 12.sp, color = DockColors.Muted, maxLines = 1)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.padding(start = 6.dp),
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = time?.let(::formatShortTimestamp) ?: "未核验",
+                                        fontSize = 12.sp,
+                                        color = DockColors.Muted,
+                                        maxLines = 1,
+                                    )
+                                    if (isUnread) Box(
+                                        Modifier.size(7.dp).clip(CircleShape).background(DockColors.Mint)
+                                            .semantics { contentDescription = "未读" },
+                                    )
                                 }
-                                if (hasSecondLine) Box(Modifier.padding(top = 3.dp).heightIn(min = previewHeight), contentAlignment = Alignment.CenterEnd) {
-                                    if (isUnread) Box(Modifier.size(7.dp).clip(CircleShape).background(DockColors.Mint)
-                                        .semantics { contentDescription = "未读" })
+                                IconButton(
+                                    onClick = ::openMenu,
+                                    modifier = Modifier.size(36.dp).semantics { contentDescription = "管理${card.title}" },
+                                ) {
+                                    Icon(DockIcons.MoreHoriz, null, Modifier.size(18.dp), tint = DockColors.Muted)
                                 }
                             }
                             DirectoryMenu(menu, { menu = false }) {

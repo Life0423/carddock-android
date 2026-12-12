@@ -6,12 +6,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -174,44 +179,81 @@ private fun TaskDetail(target: TaskNotice, from: String?, close: (DockRoute?) ->
     }
 
     Surface(Modifier.fillMaxSize(), color = DockColors.Background) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 18.dp)) {
-            TextButton(back) { Text(from ?: route?.detailBackLabel ?: if (loading) "返回" else "返回自由操作") }
-            HorizontalDivider(color = DockColors.Outline)
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 16.dp),
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+            val backLabel = from ?: route?.detailBackLabel ?: if (loading) "返回" else "返回自由操作"
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = back)
+                        .padding(end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = DockColors.Surface,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, backLabel, Modifier.size(18.dp), tint = DockColors.Text)
+                        }
+                    }
+                    Text("执行过程", style = MaterialTheme.typography.headlineSmall, color = DockColors.Text, fontWeight = FontWeight.Medium)
+                }
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 18.dp), contentPadding = PaddingValues(vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item { Text("执行过程", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
                 if (current == null) item { Text(if (loading) "正在读取任务…" else "没有找到这次运行的记录。") }
                 else {
-                    item {
-                        var showGoal by rememberSaveable { mutableStateOf(false) }
-                        TextButton({ showGoal = !showGoal }) { Text(if (showGoal) "收起任务需求" else "查看任务需求") }
-                        if (showGoal) Text(current.title, style = MaterialTheme.typography.titleMedium)
-                    }
                     val currentRoute = route?.takeIf { it.busy && it.taskId == current.receipt?.id }
                     item { TaskStateCard(current, routes, currentRoute) { issue = it } }
+                    item {
+                        var showGoal by rememberSaveable { mutableStateOf(false) }
+                        TextButton({ showGoal = !showGoal }) { Text(if (showGoal) "收起需求" else "查询内容") }
+                        if (showGoal) Text(current.title, style = MaterialTheme.typography.titleMedium)
+                    }
                     val trace = timeline as? TimelineUi.Ready
                     if (trace != null) {
-                        item { Text("关键步骤", style = MaterialTheme.typography.titleMedium) }
-                        if (trace.steps.isEmpty()) item { Text("尚无步骤记录。") }
-                        // 诊断只取时间线生成的动作、页面变化与核对标签；原屏文字、参数、截图可能含取件码。
-                        items(trace.steps, key = { it.step }) { step ->
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("第 ${step.step} 步　" + (step.tool ?: "处理任务"), fontWeight = FontWeight.Medium)
+                        // 仅呈现时间线的结构化证据，跳过没有动作或页面变化的占位记录。
+                        val steps = trace.steps.filter { step ->
+                            step.pageChanges.isNotEmpty() || !step.tool.isNullOrBlank() ||
+                                !step.result.isNullOrBlank() || step.tags.isNotEmpty()
+                        }
+                        item { Text(if (steps.isEmpty()) "尚无步骤记录" else "关键步骤", style = MaterialTheme.typography.titleMedium) }
+                        itemsIndexed(steps, key = { _, step -> step.step }) { index, step ->
+                            val lines = buildList {
+                                step.tool?.let { add(it) }
                                 step.pageChanges.forEach { (before, after) ->
-                                    val where = remember(after) { ConfirmationNotifier.appLabel(context, after) }
-                                    val previous = remember(before) { before?.let { ConfirmationNotifier.appLabel(context, it) } }
-                                    Text(when (before) {
+                                    val where = ConfirmationNotifier.appLabel(context, after)
+                                    add(when (before) {
                                         null -> "进入 $where"
                                         after -> "$where · 页面内容有变化"
-                                        else -> "$previous → $where"
-                                    }, color = DockColors.Muted)
+                                        else -> "${ConfirmationNotifier.appLabel(context, before)} → $where"
+                                    })
                                 }
-                                val notes = (listOfNotNull(step.result) + step.tags.map { it.text }).distinct()
-                                if (notes.isNotEmpty()) Text(notes.joinToString(" · "), color = DockColors.Muted)
-                                HorizontalDivider(color = DockColors.Outline)
+                                step.result?.let { add(it) }
+                                addAll(step.tags.map { it.text })
+                            }.filter { it.isNotBlank() }.distinct()
+                            if (lines.isNotEmpty()) Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                color = DockColors.Surface) {
+                                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Text((index + 1).toString().padStart(2, '0'), color = DockColors.Accent)
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(lines.first(), fontWeight = FontWeight.Medium)
+                                        if (lines.size > 1) Text(lines.drop(1).joinToString(" · "), color = DockColors.Muted)
+                                    }
+                                }
                             }
                         }
-                        item { Text("结果核对 · " + trace.header.verdict, color = DockColors.Muted) }
+                        if (trace.header.verdict.isNotBlank() && trace.header.verdict != "没有核查") {
+                            item { Text("结果核对 · " + trace.header.verdict, color = DockColors.Muted) }
+                        }
                     } else if (record != null && timeline == TimelineUi.Expired) item { Text("本次步骤记录已清理。") }
                     else if (record == null && state is TaskState.Terminal) item { Text("本次没有步骤记录。") }
                     val receipt = current.receipt
@@ -274,7 +316,7 @@ private fun TaskStateCard(detail: Detail, routes: DockRoutes, route: DockRoute?,
             state.amount?.let { "金额 · $it" }, state.address?.let { "地址 · $it" }).joinToString("\n")
         is TaskState.WaitingConfirmation -> ConfirmationCopy.detail(state.request, ConfirmationNotifier.appLabel(context, state.request.app))
     }
-    Card(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = DockColors.Surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             // 初次打开仅展示结构化状态；用户点查看后再呈现答复、现场提问、金额等业务内容。
@@ -294,7 +336,7 @@ private fun TaskStateCard(detail: Detail, routes: DockRoutes, route: DockRoute?,
             }
             if (state == null || state == TaskState.Idle || state == TaskState.Cancelled) return@Column
             val action = when (state) {
-                is TaskState.Succeeded -> "查看任务答复"
+                is TaskState.Succeeded -> "展开答复"
                 is TaskState.Failed -> "查看停止详情"
                 is TaskState.WaitingInput -> "查看并回复"
                 is TaskState.WaitingConfirmation -> "核对本次操作"

@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +54,7 @@ import com.life0423.carddock.ai.modelText
 import com.life0423.carddock.ai.requestWorkspaceModel
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
@@ -130,7 +132,7 @@ internal fun AssistantScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().testTag("assistant_screen"),
+        modifier = Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().imePadding().testTag("assistant_screen"),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
@@ -154,17 +156,17 @@ internal fun AssistantScreen(
                     }
                 }
                 Text("跨卡整理", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
-                TextButton(onOpenSettings) { Text("模型设置", color = DockColors.Mint) }
             }
         }
         item {
             DockCardFrame(shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("整理需求", style = MaterialTheme.typography.labelLarge, color = DockColors.Muted, fontWeight = FontWeight.Medium)
                     TextField(
                         value = demand,
                         onValueChange = { updateDemand(it) },
                         modifier = Modifier.fillMaxWidth().testTag("assistant_demand"),
-                        placeholder = { Text("把平板卡找齐，建成换机备选", color = DockColors.Muted) },
+                        placeholder = { Text("把待取快递放在一起查看", color = DockColors.Muted) },
                         shape = RoundedCornerShape(12.dp),
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = DockColors.SurfaceSubtle, unfocusedContainerColor = DockColors.SurfaceSubtle,
@@ -178,17 +180,18 @@ internal fun AssistantScreen(
                     if (missingSelection) Text("所选卡片已移除，请删掉对应卡名再选择。", color = DockColors.Error,
                         style = MaterialTheme.typography.bodySmall)
                     else if (candidates.size < 2) Text(
-                        "选择或创建至少两张独立卡片后，可以请助手建议建组。",
+                        "至少需要两张独立卡片才能生成分组建议。",
                         style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
-                    ) else if (demand.isNotBlank()) Text(
-                        if (direct == null) "建议建组时，模型会收到任务描述和卡片标题。"
-                        else "将「${direct.cardIds.joinToString("」、「") { id -> labels.getValue(id) }}」建成「${direct.name}」。",
+                    ) else if (direct != null) Text(
+                        "将「${direct.cardIds.joinToString("」、「") { id -> labels.getValue(id) }}」建成「${direct.name}」。",
                         style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
                     )
                     Button(
                         onClick = {
                             if (direct != null) {
-                                submit(direct)
+                                proposal = direct
+                                submitted = false
+                                preferences.edit().putString("proposal", Json.encodeToString(direct)).remove("submitted").apply()
                                 return@Button
                             }
                             busy = true
@@ -232,26 +235,60 @@ internal fun AssistantScreen(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("assistant_propose"),
                         shape = RoundedCornerShape(12.dp),
                         enabled = !busy && !missingSelection && demand.isNotBlank() && candidates.size >= 2,
-                    ) { Text(if (busy) "正在生成建议" else if (direct != null) "直接建组" else "建议建组") }
-                    message?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodyMedium) }
+                    ) { Text(if (busy) "正在生成建议" else "生成建议", fontWeight = FontWeight.SemiBold) }
+                    message?.let { err ->
+                        var modelMissing by remember(err) { mutableStateOf(false) }
+                        LaunchedEffect(err) {
+                            val readError = updateModelSettings { modelMissing = com.life0423.carddock.ai.ModelSettings(context).load() == null }
+                            if (readError != null) modelMissing = true
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(err, color = DockColors.Error, style = MaterialTheme.typography.bodyMedium)
+                            if (modelMissing) {
+                                TextButton(onClick = onOpenSettings, contentPadding = PaddingValues(0.dp)) {
+                                    Text("前往配置模型", color = DockColors.Accent)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
         proposal?.let { suggestion ->
             val members = suggestion.cardIds.mapNotNull { id -> candidates.firstOrNull { it.id == id } }
             item {
-                Surface(color = DockColors.Surface, border = BorderStroke(1.dp, DockColors.Outline), shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(suggestion.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        members.forEach { Text(labels.getValue(it.id), style = MaterialTheme.typography.bodyMedium) }
+                DockCardFrame(shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("建议分组", style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+                        Text(suggestion.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                        Surface(
+                            color = DockColors.SurfaceSubtle,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.6.dp, DockColors.Outline),
+                        ) {
+                            Column {
+                                members.forEachIndexed { idx, card ->
+                                    if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(card.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(card.cardMetaSubtitle(), style = MaterialTheme.typography.labelSmall, color = DockColors.Muted, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
                         if (members.size != suggestion.cardIds.size) {
                             Text("候选卡片已变化，请重新生成建议。", style = MaterialTheme.typography.bodySmall, color = DockColors.Error)
                         }
                         Button(
                             onClick = { submit(suggestion) },
                             enabled = !busy && members.size == suggestion.cardIds.size,
-                            modifier = Modifier.testTag("assistant_confirm_group"),
-                        ) { Text("确认建组") }
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("assistant_confirm_group"),
+                        ) { Text("确认创建对比组", fontWeight = FontWeight.SemiBold) }
                     }
                 }
             }
@@ -274,10 +311,7 @@ internal fun AssistantScreen(
             }
             items(candidates, key = { "candidate:${it.id}" }) { card ->
                 val title = labels.getValue(card.id)
-                val detail = if (title == card.title && cards.count { it.title == card.title } == 1) card.resultSource()
-                    else listOfNotNull(card.resultSource(), card.category, card.snapshot?.fields?.firstOrNull {
-                        it.value.isNotBlank() && !it.value.startsWith("data:") && !it.value.startsWith("content:")
-                    }?.value).filter { it.isNotBlank() }.joinToString(" · ")
+                val detail = card.cardMetaSubtitle()
                 Surface(
                     onClick = {
                         val joiner = if (demand.isEmpty()) "把" else if (demand.endsWith("」")) "和" else ""
@@ -286,20 +320,17 @@ internal fun AssistantScreen(
                     enabled = !busy && demand.length + title.length + 3 <= 800,
                     color = DockColors.Surface, shape = RoundedCornerShape(10.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.size(38.dp).background(DockColors.Background, RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center) {
-                            Icon(card.kind.icon(), null, Modifier.size(20.dp), tint = DockColors.Muted)
-                        }
+                        CardRowLeadingIcon(card)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
                                 style = MaterialTheme.typography.bodyLarge)
                             Text(detail,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis, color = DockColors.Muted,
-                                style = MaterialTheme.typography.bodySmall)
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, color = DockColors.Muted,
+                                style = MaterialTheme.typography.labelSmall)
                         }
-                        Icon(Icons.Rounded.Add, null, Modifier.size(20.dp), tint = DockColors.Mint)
+                        Icon(Icons.Rounded.Add, null, Modifier.size(20.dp), tint = DockColors.Accent)
                     }
                 }
             }

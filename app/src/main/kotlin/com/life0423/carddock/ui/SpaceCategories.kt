@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.ui.theme.DockCheckCircle
 import com.life0423.carddock.ui.theme.DockColors
 import com.life0423.carddock.ui.theme.DockMotion
@@ -78,6 +79,7 @@ internal fun SpaceCategories(
     scope: String,
     items: Map<String, String>,
     assignments: Map<String, String> = emptyMap(),
+    cards: Map<String, CardRecord> = emptyMap(),
     onAssign: ((String, String?) -> Unit)? = null,
     inlineHeader: (@Composable (manageButton: @Composable () -> Unit) -> Unit)? = null,
     content: @Composable (Set<String>?) -> Unit,
@@ -293,19 +295,45 @@ internal fun SpaceCategories(
                             ) {
                                 Column {
                                     items.entries.forEachIndexed { index, (id, title) ->
-                                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = DockColors.Outline)
+                                        val entryCard = cards[id]
+                                        if (index > 0) HorizontalDivider(
+                                            Modifier.padding(start = if (entryCard != null) 62.dp else 14.dp, end = 14.dp),
+                                            color = DockColors.Outline,
+                                        )
                                         val checked = id in chosen
+                                        val subtitle = entryCard?.cardMetaSubtitle()
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .toggleable(checked, role = Role.Checkbox) {
                                                     chosen = ArrayList(if (it) chosen + id else chosen - id)
                                                 }
-                                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
-                                            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (entryCard != null) {
+                                                CardRowLeadingIcon(entryCard)
+                                            }
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                Text(
+                                                    text = title,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = DockColors.Text,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (!subtitle.isNullOrBlank()) {
+                                                    Text(
+                                                        text = subtitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = DockColors.Muted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
                                             DockCheckCircle(checked = checked)
                                         }
                                     }

@@ -47,11 +47,16 @@ internal class RouteReplay(
 
     val completed get() = replayed?.second is ReplayOutcome.Completed
 
-    /** 展示实际断点，完整页面及工具诊断保留在同一回执里。 */
+    /** 对外仅展示不含工具签名与内部断言的自然语言断点，完整诊断仍保留在运行记录时间线里。 */
     val failureDetail: String get() = when (val out = replayed?.second) {
         is ReplayOutcome.Diverged -> if (out.error == "app_in_use_by_user")
             "第 ${out.done + 1} 步：目标应用正在主屏使用，请先退出该应用后重试。"
-            else "第 ${out.done + 1} 步未匹配。预期：${out.expected.take(220)}。当前页面：${out.seen.take(140).ifBlank { "无法读取" }}。"
+        else {
+            val pkg = out.seen.substringBefore('（').substringBefore('(').substringBefore(':').substringBefore(' ').trim()
+                .takeIf { it.isNotEmpty() && it != "unknown" && it != "未知应用" && it != "无法读取" }
+            val where = if (pkg != null) "（当前页面：$pkg）" else ""
+            "第 ${out.done + 1} 步页面与上次记录不一致$where，未能自动完成核验。"
+        }
         is ReplayOutcome.StoppedForConfirmation -> "第 ${out.done + 1} 步需要操作授权，浏览路线已停止。"
         else -> "这次没有从已保存的路线读到目标页面。请检查应用或重新试查。"
     }

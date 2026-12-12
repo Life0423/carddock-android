@@ -4,6 +4,8 @@
     <string name="phone_intro">Mika uses apps for you on a separate virtual screen, so you can keep using your phone. For this it borrows Android’s built-in “USB debugging” and “Wireless debugging”: pair once and Mika connects automatically from then on — no computer needed. Web and file tasks work without this. Don’t change any other switch in Developer options unless Mika asks you to: some can erase your phone.</string>
     <string name="phone_later">Not now</string>
     <string name="phone_bar_title">Phone control</string>
+    <string name="phone_connection_status">Connection status</string>
+    <string name="phone_copy_short">Copy</string>
     <string name="phone_skip_note">You can skip this for now and just use web, files and chat; Mika will remind you the first time it needs an app.</string>
     <string name="phone_unavailable">This environment can’t operate the apps on your phone; chat, web, files and calculations work as usual.</string>
     <string name="phone_unavailable_reason">Phone control needs Android’s Developer options and Wireless debugging, and neither is available here.</string>
@@ -57,6 +59,8 @@
     <string name="phone_port_invalid">That number isn’t right</string>
     <string name="phone_working">Pairing and connecting, just a few seconds</string>
     <string name="phone_success">Phone control is set up</string>
+    <string name="phone_compact_show_steps">Show setup steps</string>
+    <string name="phone_compact_hide_steps">Hide setup steps</string>
     <string name="phone_success_note">Keep USB debugging on. After a restart, turn on Wireless debugging and Mika reconnects automatically.</string>
     <string name="phone_start_using">Start using Mika</string>
     <string name="done">Done</string>
@@ -172,4 +176,6 @@
     <string name="phone_root_note">Mika found su on this phone. A helper started with root still runs as the same limited user, with the same permissions as one started over Wireless debugging.</string>
     <string name="phone_root_entry_on">Automatic helper start; root commands on</string>
     <string name="phone_root_entry_off">Automatic helper start; root commands off</string>
+    <string name="phone_pair_steps">Pairing steps</string>
+    <string name="phone_reconnect_help">Reconnect after restart</string>
 </resources>

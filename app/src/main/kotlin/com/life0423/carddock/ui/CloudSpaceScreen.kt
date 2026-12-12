@@ -101,23 +101,30 @@ internal fun CloudSpaceScreen(
             error?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = DockColors.Mint, trackColor = DockColors.Raised)
             if (identity.accountId == null) {
-                DockCardFrame(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                DockCardFrame(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         Box(
-                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)).background(DockColors.AccentSoft),
+                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(15.dp)).background(DockColors.AccentSoft),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(DockIcons.CloudSync, null, tint = DockColors.Accent, modifier = Modifier.size(21.dp))
+                            Icon(DockIcons.CloudSync, null, tint = DockColors.Accent, modifier = Modifier.size(26.dp))
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             Text("云空间同步", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
-                            Text("登录后同步卡片、邀请协作者", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+                            Text("同步卡片，与他人协作", style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
                         }
                         Button(
                             onClick = { account = true },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                            modifier = Modifier.padding(top = 4.dp).fillMaxWidth().heightIn(min = 48.dp),
                             shape = RoundedCornerShape(12.dp),
-                        ) { Text("前往账号设置", fontWeight = FontWeight.SemiBold) }
+                        ) { Text("登录卡坞", fontWeight = FontWeight.SemiBold) }
                     }
                 }
             } else if (space == null) {

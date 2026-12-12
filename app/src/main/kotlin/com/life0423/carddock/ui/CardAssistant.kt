@@ -16,21 +16,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
@@ -40,6 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,7 +77,7 @@ private fun CardReplyLinks(message: CardMessage, cards: Map<String, CardRecord>,
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleMedium,
                         color = if (card == null) DockColors.Muted else DockColors.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val detail = if (card == null) "已移除" else if (nameCounts[title] != 1) card.resultSource() else ""
+                    val detail = if (card == null) "已移除" else if (nameCounts[title] != 1) card.cardMetaSubtitle() else ""
                     if (detail.isNotBlank()) Text(detail, color = DockColors.Muted, style = MaterialTheme.typography.bodySmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -85,10 +91,104 @@ private fun CardReplyLinks(message: CardMessage, cards: Map<String, CardRecord>,
 }
 
 @Composable
+private fun CardStatusBubble(
+    snapshot: CardStatusSnapshot,
+    modifier: Modifier,
+    onOpenCard: (() -> Unit)?,
+) {
+    Column(modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = snapshot.source.removePrefix("模拟设备 · ").ifBlank { "任务卡" },
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelMedium,
+                color = DockColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            snapshot.fetchedAt?.let { at ->
+                Text(
+                    text = "${formatShortTimestamp(at)} 核验",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DockColors.Muted,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(snapshot.primaryLabel, style = MaterialTheme.typography.labelMedium, color = DockColors.Muted)
+                Text(
+                    text = snapshot.primaryValue,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = DockColors.Text,
+                )
+            }
+            if (snapshot.statusLabel.isNotBlank()) {
+                val statusTint = when {
+                    snapshot.statusLabel.contains("失败") -> DockColors.Error
+                    snapshot.statusLabel.contains("接管") || snapshot.statusLabel.contains("中断") || snapshot.statusLabel.contains("暂停") -> DockColors.Amber
+                    else -> DockColors.Success
+                }
+                Surface(
+                    color = statusTint.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(999.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(statusTint))
+                        Text(
+                            text = snapshot.statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusTint,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+        if (snapshot.details.isNotEmpty()) {
+            HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                snapshot.details.forEach { detail ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        Text(detail.label, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted, modifier = Modifier.widthIn(min = 64.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(detail.value, style = MaterialTheme.typography.bodySmall, color = DockColors.Text, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        if (onOpenCard != null) {
+            HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button, onClick = onOpenCard)
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("卡片详情", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = DockColors.Accent, fontWeight = FontWeight.Medium)
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = DockColors.Accent)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, card: CardRecord?, browsing: Boolean,
     conversations: AssistantConversations, keyboardVisible: Boolean, onBrowse: () -> Unit, onSelect: (String?) -> Unit, onOpenCard: (String) -> Unit,
     onWorkspace: () -> Unit, onSettings: () -> Unit, onBrowseTemplates: () -> Unit,
-    onCreationHistory: (() -> Unit)? = null) {
+    onCreationHistory: (() -> Unit)? = null,
+    onCreateTask: (() -> Unit)? = null) {
     val context = LocalContext.current
     val selected = card?.id
     DisposableEffect(conversations, selected, browsing) {
@@ -113,16 +213,27 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                 cards = cards, selected = selected, unread = conversations.unread, onRead = conversations::markRead,
                 previews = cards.associate { entry ->
                     val draft = conversations.drafts.getString(entry.id, null)
-                    entry.id to (draft?.takeIf { it.isNotBlank() }?.let { "草稿 · $it" }
-                        ?: conversations.messages(entry.id).lastOrNull()?.text?.lineSequence()?.firstOrNull()
-                        ?: entry.resultSource())
+                    val source = entry.resultSource().ifBlank { null }
+                    val latestValue = entry.snapshot?.fields?.firstOrNull {
+                        it.value.isNotBlank() && !it.value.startsWith("data:") && !it.value.startsWith("content:")
+                    }?.value
+                    val previewText = draft?.takeIf { it.isNotBlank() }?.let { "草稿 · $it" }
+                        ?: when {
+                            source != null && latestValue != null -> "$source · $latestValue"
+                            latestValue != null -> latestValue
+                            source != null && entry.rule != null -> "$source · 未核验"
+                            source != null -> source
+                            else -> "未核验"
+                        }
+                    entry.id to previewText
                 },
-                recentTimes = cards.mapNotNull { entry -> conversations.messages(entry.id).lastOrNull()?.let { entry.id to it.time } }.toMap(),
+                recentTimes = cards.mapNotNull { entry -> entry.snapshot?.fetchedAt?.let { entry.id to it } }.toMap(),
                 historyFor = conversations::messages,
                 onHistoryMatch = { id, index -> openConversation(id, index) },
                 onSelect = { openConversation(it) },
                 onRename = actions.renameCard,
                 onMain = { onSelect(null) }, onWorkspace = onWorkspace, onSettings = onSettings,
+                onCreationHistory = onCreationHistory,
             )
         }
         return
@@ -152,6 +263,7 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
             if (input.isEmpty() || busy) return
             val command = input.trimEnd('？', '?', '。')
             var cardLinks = emptyMap<String, String>()
+            var cardSnapshot: CardStatusSnapshot? = null
             val reply = if (card == null) {
                 when {
                     command == "空间概览" -> "共 ${cards.size} 张卡片，其中 ${cards.count { it.rule != null || it.phoneRoute }} 张任务卡、${cards.count { it.pinOrder != null }} 张已置顶。"
@@ -167,9 +279,31 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                     val snapshot = card.snapshot
                     val page = card.page
                     if (snapshot != null) {
+                        val readableFields = snapshot.fields.filter {
+                            it.value.isNotBlank() && !it.value.startsWith("data:") && !it.value.startsWith("content:")
+                        }
+                        val source = card.resultSource()
+                        val primary = readableFields.firstOrNull()
+                        if (primary != null) {
+                            val statusField = readableFields.firstOrNull { it.key == "status" || it.label.contains("状态") }
+                            val statusLabel = statusField?.value
+                                ?: if (card.latestPhase() == RunPhase.SUCCEEDED) "已更新" else card.latestPhase().label()
+                            val details = readableFields.drop(1)
+                                .filterNot { it == statusField }
+                                .map { CardStatusField(it.label, it.value) }
+                            cardSnapshot = CardStatusSnapshot(
+                                cardId = card.id,
+                                source = source,
+                                fetchedAt = snapshot.fetchedAt,
+                                statusLabel = statusLabel,
+                                primaryLabel = primary.label,
+                                primaryValue = primary.value,
+                                details = details,
+                            )
+                        }
                         append("上次核验 · ${formatShortTimestamp(snapshot.fetchedAt)}")
-                        snapshot.fields.forEach { append("\n${it.label} · ${it.value}") }
-                        if (snapshot.sourceLabel.isNotBlank()) append("\n来源 · ${snapshot.sourceLabel}")
+                        readableFields.forEach { append("\n${it.label} · ${it.value}") }
+                        if (source.isNotBlank()) append("\n来源 · $source")
                         if (card.latestPhase() != RunPhase.SUCCEEDED) append("\n当前状态 · ${card.latestPhase().label()}")
                     } else if ((page?.controlActivity ?: page?.embeddedActivity) != null) append("已保存应用入口。")
                     else if (page != null) append("已保存页面，上次确认于 ${formatShortTimestamp(page.verifiedAt)}。")
@@ -188,7 +322,7 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
             }
             if (reply != null) {
                 conversations.append(id, input, true)
-                conversations.append(id, reply, false, cardLinks = cardLinks)
+                conversations.append(id, reply, false, cardLinks = cardLinks, cardSnapshot = cardSnapshot)
                 if (prompt == draft) updateDraft("")
                 return
             }
@@ -234,7 +368,10 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
             shownCount = itemCount
         }
         BackHandler(enabled = searching) { searching = false; query = "" }
-        AnimatedContent(showingProfile, transitionSpec = {
+        AnimatedContent(showingProfile,
+            // 单卡会话隐藏底栏，由会话容器接管导航栏内边距。输入区再处理剩余的键盘内边距。
+            modifier = if (card != null) Modifier.navigationBarsPadding() else Modifier,
+            transitionSpec = {
             val direction = if (targetState) 1 else -1
             (fadeIn(tween(150)) + slideInHorizontally(tween(180)) { direction * it / 12 }) togetherWith
                 (fadeOut(tween(100)) + slideOutHorizontally(tween(140)) { -direction * it / 18 })
@@ -281,7 +418,10 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                             BasicTextField(
                                 value = query,
                                 onValueChange = { query = it },
-                                modifier = Modifier.focusRequester(focus).padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .focusRequester(focus)
+                                    .semantics { contentDescription = "查找聊天记录" }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = DockColors.Text),
                                 cursorBrush = SolidColor(DockColors.Text),
@@ -324,26 +464,19 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                         DropdownMenu(
                             expanded = menu,
                             onDismissRequest = { menu = false },
-                            modifier = Modifier.widthIn(min = 200.dp),
+                            modifier = Modifier.widthIn(min = 190.dp),
                             shape = RoundedCornerShape(16.dp),
                             containerColor = DockColors.Surface,
                         ) {
-                            if (onCreationHistory != null) DropdownMenuItem(text = { Text("建卡会话") },
-                                onClick = { menu = false; onCreationHistory() }, leadingIcon = { Icon(DockIcons.Conversation, null) })
                             DropdownMenuItem(
-                                text = { Text("查看资料", style = MaterialTheme.typography.bodyMedium) },
+                                text = { Text("会话资料", style = MaterialTheme.typography.bodyMedium) },
                                 onClick = { menu = false; showingProfile = true },
                                 leadingIcon = { Icon(DockIcons.PersonOutline, null, Modifier.size(18.dp)) },
                             )
                             DropdownMenuItem(
-                                text = { Text("在聊天中查找", style = MaterialTheme.typography.bodyMedium) },
+                                text = { Text("查找聊天记录", style = MaterialTheme.typography.bodyMedium) },
                                 onClick = { menu = false; searching = true },
                                 leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("模型设置", style = MaterialTheme.typography.bodyMedium) },
-                                onClick = { menu = false; onSettings() },
-                                leadingIcon = { Icon(Icons.Rounded.Settings, null, Modifier.size(18.dp)) },
                             )
                         }
                     }
@@ -466,9 +599,16 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                                                     CardReplyLinks(msg, cardsById, filter, Modifier.width(bubbleWidth)) {
                                                         openConversation(it, fromReply = true)
                                                     }
+                                                } else if (msg.cardSnapshot != null) {
+                                                    CardStatusBubble(
+                                                        snapshot = msg.cardSnapshot,
+                                                        modifier = Modifier.width(bubbleWidth),
+                                                        onOpenCard = if (msg.cardSnapshot.cardId in cardsById) ({ onOpenCard(msg.cardSnapshot.cardId) }) else null,
+                                                    )
                                                 } else {
+                                                    val displayText = remember(msg.text) { msg.text.replace("模拟设备 · ", "") }
                                                     Text(
-                                                        text = msg.text,
+                                                        text = displayText,
                                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         color = if (msg.mine) DockColors.OnAccent else DockColors.Text,
@@ -503,15 +643,66 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                                 Icon(Icons.Rounded.Add, "快捷操作", Modifier.size(20.dp), tint = DockColors.Muted)
                             }
                             DropdownMenu(quickOpen, { quickOpen = false }, shape = RoundedCornerShape(16.dp), containerColor = DockColors.Surface) {
-                                if (card == null) DropdownMenuItem({ Text("跨卡整理") }, { quickOpen = false; onWorkspace() }, modifier = Modifier.testTag("assistant_workspace"))
-                                val quick = if (card == null) listOf("空间概览", "列出卡片") else listOfNotNull("查看近况", "刷新卡片".takeIf { card.rule != null || card.phoneRoute }, if (card.pinOrder == null) "置顶卡片" else "取消置顶")
-                                quick.forEach { label -> DropdownMenuItem({ Text(label) }, { quickOpen = false; send(label) }, enabled = !busy) }
+                                if (card == null) {
+                                    if (onCreateTask != null) {
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp), tint = DockColors.Text) },
+                                            text = { Text("新建任务卡") },
+                                            onClick = { quickOpen = false; onCreateTask() },
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(DockIcons.AutoAwesomeMosaic, null, Modifier.size(18.dp), tint = DockColors.Text) },
+                                        text = { Text("跨卡整理") },
+                                        onClick = { quickOpen = false; onWorkspace() },
+                                        modifier = Modifier.testTag("assistant_workspace"),
+                                    )
+                                    HorizontalDivider(Modifier.padding(vertical = 4.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(DockIcons.Layers, null, Modifier.size(18.dp), tint = DockColors.Text) },
+                                        text = { Text("空间概览") },
+                                        onClick = { quickOpen = false; send("空间概览") },
+                                        enabled = !busy,
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.List, null, Modifier.size(18.dp), tint = DockColors.Text) },
+                                        text = { Text("列出卡片") },
+                                        onClick = { quickOpen = false; send("列出卡片") },
+                                        enabled = !busy,
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(DockIcons.AccessibilityEye, null, Modifier.size(18.dp), tint = DockColors.Text) },
+                                        text = { Text("查看近况") },
+                                        onClick = { quickOpen = false; send("查看近况") },
+                                        enabled = !busy,
+                                    )
+                                    if (card.rule != null || card.phoneRoute) {
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp), tint = DockColors.Text) },
+                                            text = { Text("刷新卡片") },
+                                            onClick = { quickOpen = false; send("刷新卡片") },
+                                            enabled = !busy,
+                                        )
+                                    }
+                                    val pinLabel = if (card.pinOrder == null) "置顶卡片" else "取消置顶"
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.Star, null, Modifier.size(18.dp), tint = DockColors.Text) },
+                                        text = { Text(pinLabel) },
+                                        onClick = { quickOpen = false; send(pinLabel) },
+                                        enabled = !busy,
+                                    )
+                                }
                             }
                         }
                         BasicTextField(
                             value = draft,
                             onValueChange = ::updateDraft,
-                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp).testTag("card_chat_draft"),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp)
+                                .semantics { contentDescription = "向${card?.title ?: "助手"}提问" }
+                                .testTag("card_chat_draft"),
                             textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, color = DockColors.Text),
                             maxLines = 4,
                             cursorBrush = SolidColor(DockColors.Text),

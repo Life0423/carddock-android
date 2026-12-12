@@ -15,7 +15,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,7 +55,12 @@ internal fun AssistantProfile(
         Text(card?.title ?: "主对话", fontSize = 22.sp, lineHeight = 28.sp,
             color = DockColors.Text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         if (card != null) {
-            Spacer(Modifier.height(8.dp))
+            val subtitle = card.cardMetaSubtitle()
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted, textAlign = TextAlign.Center)
+            }
+            Spacer(Modifier.height(10.dp))
             Surface(
                 onClick = { name = card.title },
                 shape = CircleShape,
@@ -71,8 +75,6 @@ internal fun AssistantProfile(
             Column {
                 ProfileAction(if (card == null) DockIcons.Layers else DockIcons.Folder,
                     if (card == null) "跨卡整理" else "卡片详情", onOpen)
-                HorizontalDivider(Modifier.padding(start = 52.dp), thickness = 0.5.dp, color = DockColors.Outline)
-                ProfileAction(Icons.Rounded.Settings, "模型设置", onSettings)
             }
         }
     }

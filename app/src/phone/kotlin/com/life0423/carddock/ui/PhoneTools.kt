@@ -33,21 +33,23 @@ internal val DockButtonShape = RoundedCornerShape(12.dp)
 internal object PhoneTools {
     const val available = true
     fun trial(context: Context) = context.openRoutes()
+    /** 首页仅读取当前连接状态，不启动配对。 */
+    @Composable fun readyLabel(): String? {
+        val status by com.wangzan101.mika.cap.phone.PhoneServices.of(LocalContext.current).shellControl.status.collectAsState()
+        return if (status == com.wangzan101.mika.core.shell.BuiltinShellStatus.Running) "已就绪" else null
+    }
     fun settings(context: Context) = context.startActivity(Intent(context, PhoneSettingsActivity::class.java))
     fun receipt(context: Context, id: String) = context.openRoutes(id = id)
 
     /** 模板库可继续草稿；建卡选择器只展示已保存且复验通过的模板。 */
-    @Composable fun Library() {
-        val context = LocalContext.current
-        val rows = rememberedRoutes().filterNot { it.isCard }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+    @Composable fun Library(query: String) {
+        val rows = rememberedRoutes().filter { !it.isCard && it.demand().contains(query, ignoreCase = true) }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (rows.isEmpty()) item {
                 DockEmptyCard(
                     icon = DockIcons.Route,
-                    title = "还没有个人自动化模板",
-                    actionLabel = "新建试查",
-                    onAction = { trial(context) },
+                    title = if (query.isBlank()) "暂无个人路线" else "没有匹配的路线",
                 )
             }
             items(rows, key = { it.id }) { RouteTicket(it) }
@@ -79,7 +81,7 @@ internal object PhoneTools {
                         DockEmptyCard(icon = DockIcons.Route, title = "还没有已验证的个人路线")
                     }
                     items(templates, key = { it.id }) { route ->
-                        TemplateListCard(reviewedRouteTitle(route.demand()), route.catalogSummary(), {
+                        TemplateListCard(reviewedRouteTitle(route.demand()), route.catalogSummary(context), {
                             if (!saving) {
                                 error = null
                                 selectedId = route.id
@@ -119,6 +121,7 @@ internal val DockRoute.canCreateSpaceCard: Boolean
 /** 个人路线列表沿用主线卡片的圆角、描边和文字层级。 */
 @Composable
 internal fun TemplateListCard(title: String, summary: String, onOpen: () -> Unit, modifier: Modifier = Modifier,
+    status: (@Composable () -> Unit)? = null,
     trailing: @Composable () -> Unit = {
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = DockColors.Muted)
     },
@@ -140,7 +143,8 @@ internal fun TemplateListCard(title: String, summary: String, onOpen: () -> Unit
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
-                Text(summary, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted, maxLines = 1,
+                status?.invoke()
+                if (summary.isNotBlank()) Text(summary, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }
             trailing()

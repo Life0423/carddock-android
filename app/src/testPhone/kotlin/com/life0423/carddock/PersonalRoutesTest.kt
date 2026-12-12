@@ -70,4 +70,18 @@ class PersonalRoutesTest {
         assertEquals("世界时钟", cards.getValue(a).snapshot?.fields?.first()?.value)
         assertEquals("秒表", cards.getValue(b).snapshot?.fields?.first()?.value)
     }
+
+    @Test
+    fun readableRouteIssueStripsInternalToolAndPackageIdentifiers() {
+        val raw = "第 2 步未匹配。预期：phone_tap\n(the foreground app is not com.vivo.appfilter)。当前页面：com.cainiao.wireless（个人页面内容已隐藏）。"
+        val cleaned = com.life0423.carddock.ui.readableRouteIssue(null, raw)
+        assertFalse(cleaned.contains("phone_tap"))
+        assertFalse(cleaned.contains("com.vivo.appfilter"))
+        assertFalse(cleaned.contains("com.cainiao.wireless"))
+        assertFalse(cleaned.contains("个人页面内容已隐藏"))
+        assertEquals("第 2 步页面与上次记录不一致，未能自动完成核验。", cleaned)
+
+        val spaced = "第 3 步页面与上次记录不一致（当前页面： com.unknown.app），未能自动完成核验。"
+        assertEquals("第 3 步页面与上次记录不一致，未能自动完成核验。", com.life0423.carddock.ui.readableRouteIssue(null, spaced))
+    }
 }

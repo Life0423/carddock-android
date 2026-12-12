@@ -111,6 +111,7 @@ internal fun CreatorSheet(
     val busy = draft.phase.isBusy()
     val canSave = draft.phase == RunPhase.SUCCEEDED && draft.preview != null && draft.title.isNotBlank()
     var showOptions by rememberSaveable { mutableStateOf(false) }
+    var readingGuide by remember { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var revising by rememberSaveable { mutableStateOf(false) }
     val preview = draft.preview?.takeIf { !revising && (draft.phase == RunPhase.SUCCEEDED || busy) }
@@ -170,7 +171,7 @@ internal fun CreatorSheet(
         else -> null
     }
     val taskTitle = when {
-        meituanSelected -> if (preview == null) "美团订单" else orderType
+        meituanSelected -> if (preview == null) "外卖订单" else orderType
         draft.template != null -> draft.template?.title
         cover == TemplateCover.Lunch -> cover.title
         cover == TemplateCover.Books -> cover.title
@@ -178,14 +179,18 @@ internal fun CreatorSheet(
     }
     val subtitle = when {
         widgetMode -> "封面由菜鸟更新"
-        preview != null -> "试运行通过"
+        preview != null -> null
         needsReadingSettings -> cover?.source
-        cover == TemplateCover.Lunch -> "选好菜单后点「读取此页」"
+        waitingForMenu -> "选好菜单后点「读取此页」"
         cover == TemplateCover.Books -> "番茄小说 · 试运行后 25 秒内打开书架"
         cover == TemplateCover.Order -> if (route.isBlank()) "试运行后，1 分钟内展开美团「订单信息」" else "试运行时将按编号打开美团订单"
         cover == TemplateCover.Empty || cover == TemplateCover.Parcels -> "试运行后 20 秒内打开菜鸟「取包裹」"
-        source?.startsWith("demo.") == true -> "模拟设备 · 演示数据"
+        source?.startsWith("demo.") == true -> "演示数据"
         else -> null
+    }
+    val context = LocalContext.current
+    if (readingGuide) ReadingPermission(false, { readingGuide = false }) {
+        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
     ModalBottomSheet(
         modifier = Modifier.statusBarsPadding(),
@@ -200,7 +205,7 @@ internal fun CreatorSheet(
             Modifier.fillMaxWidth().heightIn(max = screenHeight * 0.88f).navigationBarsPadding().imePadding(),
         ) {
             CreatorHeader(
-                title = taskTitle ?: if (draft.editingCardId == null) "创建任务卡" else "编辑规则",
+                title = if (preview != null) "卡片预览" else taskTitle ?: if (draft.editingCardId == null) "自定义建卡" else "编辑规则",
                 subtitle = subtitle, cover = cover, kind = draft.template?.kind,
                 selectorLabel = if (preview != null) null else if (taskTitle == null) "选择模板" else "更换模板",
                 enabled = !busy, onSelect = { focusManager.clearFocus(); choosing = true }, onClose = actions.closeCreator,
@@ -282,22 +287,21 @@ internal fun CreatorSheet(
                             color = DockColors.SurfaceSubtle,
                             border = BorderStroke(0.6.dp, DockColors.Outline),
                         ) {
-                            Column {
+                            Row {
                                 TextField(budget, {
                                     budgetUsedIme = imeVisible
                                     editLunch(preferences.copy(budget = it))
                                 },
-                                    modifier = Modifier.fillMaxWidth().onFocusChanged { budgetFocused = it.isFocused }.testTag("lunch_budget"),
+                                    modifier = Modifier.weight(1f).onFocusChanged { budgetFocused = it.isFocused }.testTag("lunch_budget"),
                                     enabled = !busy, singleLine = true, isError = budgetError,
                                     label = { Text("每餐预算", style = MaterialTheme.typography.bodyMedium) },
                                     prefix = { Text("¥", style = MaterialTheme.typography.titleLarge, color = DockColors.Muted) },
-                                    textStyle = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                                     supportingText = if (budgetError) { { Text("请输入 0.01 至 9999.99 元，最多两位小数") } } else null,
                                     colors = groupColors)
-                                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = DockColors.Outline)
                                 TextField(taste, { editLunch(preferences.copy(taste = it)) },
-                                    modifier = Modifier.fillMaxWidth().testTag("lunch_taste"),
+                                    modifier = Modifier.weight(1f).testTag("lunch_taste"),
                                     enabled = !busy, singleLine = true, isError = !preferences.validTaste,
                                     label = { Text("口味（选填）", style = MaterialTheme.typography.bodyMedium) },
                                     placeholder = { Text("不限") }, textStyle = MaterialTheme.typography.bodyLarge,
@@ -319,13 +323,18 @@ internal fun CreatorSheet(
                         val promptLabel = when (cover) {
                             TemplateCover.Lunch -> "预算与口味"
                             TemplateCover.Books -> "筛选条件"
-                            else -> "任务描述"
+                            else -> if (draft.template == null) "想查什么？" else "查询内容"
                         }
+                        // 演示模板头部已标明演示数据，仅在选中演示模板时剥离重复的「演示：」前缀，避免用户手动键入时被误清。
+                        val demoPrompt = source?.startsWith("demo.") == true
+                        val shownPrompt = if (demoPrompt) draft.prompt.removePrefix("演示：") else draft.prompt
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(promptLabel, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
                             OutlinedTextField(
-                                value = draft.prompt,
-                                onValueChange = actions.changePrompt,
+                                value = shownPrompt,
+                                onValueChange = { next ->
+                                    actions.changePrompt(if (demoPrompt && next.isNotBlank()) "演示：${next.removePrefix("演示：")}" else next)
+                                },
                                 enabled = !busy,
                                 placeholder = { Text("例如，查看我的待取快递") },
                                 minLines = 2,
@@ -336,30 +345,69 @@ internal fun CreatorSheet(
                         }
                     }
                     if (!meituanSelected && draft.prompt.isNotBlank()) {
-                        Row(Modifier.fillMaxWidth()
-                            .clickable(enabled = !busy, role = Role.Button) { showOptions = !showOptions }
-                            .semantics { stateDescription = if (showOptions) "已展开" else "已收起" }
-                            .heightIn(min = 48.dp).padding(horizontal = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (draft.template != null) "读取字段与规则" else "规则选项", Modifier.weight(1f),
-                                color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
-                            Icon(if (showOptions) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                                null, Modifier.size(20.dp), tint = DockColors.Muted)
-                        }
-                        if (showOptions) {
-                            draft.template?.let { template ->
-                                Text("来源 · ${template.rule.sourceId}", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                                val fields = template.rule.steps.filterIsInstance<RuleStep.ReadField>()
-                                if (draft.editingCardId == null && fields.isNotEmpty()) {
-                                    Text("读取字段 · ${fields.joinToString("、") { it.label }}", style = MaterialTheme.typography.bodyMedium)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DockColors.SurfaceSubtle,
+                            border = BorderStroke(0.6.dp, DockColors.Outline),
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable(enabled = !busy, role = Role.Button) { showOptions = !showOptions }
+                                        .semantics { stateDescription = if (showOptions) "已展开" else "已收起" }
+                                        .heightIn(min = 46.dp).padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        if (draft.template != null) "读取内容" else "规则选项",
+                                        Modifier.weight(1f),
+                                        color = DockColors.Text,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Icon(
+                                        if (showOptions) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                        null, Modifier.size(20.dp), tint = DockColors.Muted,
+                                    )
                                 }
-                                if (draft.editingCardId != null) fields.forEach { field ->
-                                    OutlinedTextField(field.label, { actions.changeRuleFieldLabel(field.outputKey, it) },
-                                        colors = fieldColors, enabled = !busy, singleLine = true, label = { Text("字段名 · ${field.sourceField}") },
-                                        modifier = Modifier.fillMaxWidth().testTag("edit_field_${field.outputKey}"))
+                                if (showOptions) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        draft.template?.let { template ->
+                                            val fields = template.rule.steps.filterIsInstance<RuleStep.ReadField>()
+                                            val required = template.rule.steps.filterIsInstance<RuleStep.RequireField>()
+                                                .mapTo(mutableSetOf()) { it.outputKey }
+                                            if (draft.editingCardId == null && fields.isNotEmpty()) {
+                                                // 读取项只读，按规则要求分组展示，避免看起来像多选按钮。
+                                                val groups = fields.groupBy { it.outputKey in required }
+                                                for (mandatory in listOf(true, false)) {
+                                                    val group = groups[mandatory] ?: continue
+                                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                                        Text(if (mandatory) "必读" else "可选", color = DockColors.Muted,
+                                                            style = MaterialTheme.typography.bodyMedium)
+                                                        Text(group.joinToString("、") { it.label }, Modifier.weight(1f),
+                                                            style = MaterialTheme.typography.bodyMedium, color = DockColors.Text)
+                                                    }
+                                                }
+                                            }
+                                            if (draft.editingCardId != null) fields.forEach { field ->
+                                                OutlinedTextField(
+                                                    field.label,
+                                                    { actions.changeRuleFieldLabel(field.outputKey, it) },
+                                                    colors = fieldColors,
+                                                    enabled = !busy,
+                                                    singleLine = true,
+                                                    label = { Text("显示名称") },
+                                                    modifier = Modifier.fillMaxWidth().testTag("edit_field_${field.outputKey}"),
+                                                )
+                                            }
+                                        }
+                                        ModelRuleButton(draft, templates, !busy && lunchReady, actions.applyRule)
+                                    }
                                 }
                             }
-                            ModelRuleButton(draft, templates, !busy && lunchReady, actions.applyRule)
                         }
                     }
                 }
@@ -388,7 +436,7 @@ internal fun CreatorSheet(
                                     Text(first.label, color = DockColors.Muted, style = MaterialTheme.typography.labelLarge)
                                     Text(
                                         text = first.value.ifBlank { "未取得" },
-                                        style = MaterialTheme.typography.titleLarge,
+                                        style = MaterialTheme.typography.headlineMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = DockColors.Text,
                                     )
@@ -402,28 +450,19 @@ internal fun CreatorSheet(
                             }
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "卡片名称",
-                            modifier = Modifier.clearAndSetSemantics { },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = DockColors.Muted,
-                        )
-                        OutlinedTextField(
-                            value = draft.title,
-                            onValueChange = actions.changeTitle,
-                            enabled = !busy,
-                            placeholder = { Text("输入卡片名称", color = DockColors.Muted.copy(alpha = 0.7f)) },
-                            singleLine = true,
-                            colors = fieldColors,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("creator_title")
-                                .semantics { contentDescription = "卡片名称" },
-                        )
-                    }
-                    TextButton(onClick = { revising = true }, enabled = !busy) { Text("修改任务") }
+                    OutlinedTextField(
+                        value = draft.title,
+                        onValueChange = actions.changeTitle,
+                        enabled = !busy,
+                        label = { Text("卡片名称") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("creator_title")
+                            .semantics { contentDescription = "卡片名称" },
+                    )
                     if (draft.editingCardId != null) Text(
                         "确认更新前，卡片保留原规则与上次结果。",
                         color = DockColors.Muted, style = MaterialTheme.typography.bodySmall,
@@ -463,16 +502,14 @@ internal fun CreatorSheet(
                         Text(if (saving) "正在添加…" else "添加物流组件到空间", fontWeight = FontWeight.SemiBold)
                     }
                 } else if (needsReadingSettings) {
-                    val context = LocalContext.current
                     Text(draft.message, style = MaterialTheme.typography.bodyMedium, color = DockColors.Text)
                     Button(
-                        onClick = { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                        onClick = { readingGuide = true },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp),
-                    ) { Text("打开无障碍设置", fontWeight = FontWeight.SemiBold) }
+                    ) { Text("开启页面读取", fontWeight = FontWeight.SemiBold) }
                 } else if (waitingSource != null) {
                     val (packageName, label) = waitingSource
-                    val context = LocalContext.current
                     Button(
                         onClick = { context.packageManager.getLaunchIntentForPackage(packageName)?.let(context::startActivity) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -515,20 +552,31 @@ internal fun CreatorSheet(
                             Modifier.padding(start = 8.dp).size(18.dp))
                     }
                 } else {
-                    Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            actions.saveDraft()
-                        },
-                        enabled = canSave,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("creator_save"),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text(when {
-                            busy -> "正在保存…"
-                            draft.editingCardId == null -> "保存到空间"
-                            else -> "保存修改"
-                        }, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { revising = true },
+                            enabled = !busy,
+                            modifier = Modifier.weight(0.7f).heightIn(min = 52.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
+                        ) {
+                            Text("修改", color = DockColors.Text, fontWeight = FontWeight.SemiBold)
+                        }
+                        Button(
+                            onClick = {
+                                focusManager.clearFocus()
+                                actions.saveDraft()
+                            },
+                            enabled = canSave,
+                            modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("creator_save"),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text(when {
+                                busy -> "正在保存…"
+                                draft.editingCardId == null -> "保存到空间"
+                                else -> "保存修改"
+                            }, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -547,22 +595,30 @@ internal fun CreatorSheet(
             Spacer(Modifier.height(10.dp))
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
-                    TemplateChoice("自定义任务", null, null, !meituanSelected && draft.template == null, onClose = closePicker) {
+                    TemplateChoice("自定义建卡", null, null, !meituanSelected && draft.template == null, Modifier.testTag("creator_custom"), onClose = closePicker) {
                         meituanSelected = false
                         actions.changePrompt("")
                         if (draft.title == draft.template?.title || draft.title == orderType) actions.changeTitle("")
                     }
                 }
                 val (examples, sources) = templates.partition { it.rule.sourceId.startsWith("demo.") }
+                var demoOpen by rememberSaveable { mutableStateOf(source?.startsWith("demo.") == true) }
                 for ((label, group) in listOf("应用模板" to sources, "演示模板" to examples)) {
-                    if (label == "演示模板" && group.isEmpty()) continue
-                    Text(label, Modifier.padding(start = 4.dp, top = 4.dp),
-                        style = MaterialTheme.typography.labelMedium, color = DockColors.Muted)
+                    if (label == "演示模板") {
+                        if (group.isEmpty()) continue
+                        Row(Modifier.fillMaxWidth().clickable { demoOpen = !demoOpen }.heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            Icon(if (demoOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                if (demoOpen) "收起" else "展开")
+                        }
+                        if (!demoOpen) continue
+                    }
                     DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
                         Column {
                             var rowIndex = 0
                             if (label == "应用模板") {
-                                TemplateChoice("美团订单", TemplateCover.Order, null, meituanSelected,
+                                TemplateChoice("外卖订单", TemplateCover.Order, null, meituanSelected,
                                     Modifier.testTag("creator_meituan"), closePicker) {
                                     meituanSelected = true
                                     actions.changePrompt(orderType)
@@ -607,7 +663,7 @@ private fun TemplateChoice(title: String, cover: TemplateCover?, kind: TemplateK
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = DockColors.Text)
             if (cover != null) Text(cover.source, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
         }
-        DockCheckCircle(checked = selected)
+        if (selected) DockCheckCircle(checked = true)
     }
 }
 
@@ -653,8 +709,7 @@ private fun CreatorHeader(
                     if (selectorLabel != null) Icon(Icons.Rounded.ArrowDropDown, null,
                         tint = DockColors.Muted, modifier = Modifier.size(20.dp))
                 }
-                val detail = subtitle ?: selectorLabel
-                if (detail != null) Text(detail, color = DockColors.Muted, style = MaterialTheme.typography.bodySmall)
+                if (subtitle != null) Text(subtitle, color = DockColors.Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
         Surface(

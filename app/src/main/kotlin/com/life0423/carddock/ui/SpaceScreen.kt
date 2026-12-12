@@ -52,9 +52,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -67,7 +69,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -339,6 +340,7 @@ internal fun SpaceScreen(
             scope = "cards",
             items = state.cards.associate { it.id to it.reviewedPhoneTitle },
             assignments = state.cards.mapNotNull { card -> card.category?.let { card.id to it } }.toMap(),
+            cards = byId,
             onAssign = actions.setCategory,
             inlineHeader = { manageButton ->
                 SpaceCompactTopBar(
@@ -372,14 +374,32 @@ internal fun SpaceScreen(
                             DropdownMenu(
                                 expanded = creating,
                                 onDismissRequest = { creating = false },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 containerColor = DockColors.Surface,
                             ) {
                                 CreateAction.entries.forEach { action ->
+                                    if (action == CreateAction.Task) {
+                                        HorizontalDivider(Modifier.padding(vertical = 4.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                                    }
+                                    val enabled = action != CreateAction.Widget || pickWidget != null
+                                    val icon = when (action) {
+                                        CreateAction.Web -> DockIcons.Globe
+                                        CreateAction.App -> DockIcons.AppWindow
+                                        CreateAction.Widget -> DockIcons.Widgets
+                                        CreateAction.Task -> Icons.Rounded.Edit
+                                    }
                                     DropdownMenuItem(
-                                        text = { Text(action.label, color = if (action == CreateAction.Widget && pickWidget == null) DockColors.Muted else DockColors.Text) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                tint = if (enabled) DockColors.Text else DockColors.Muted,
+                                            )
+                                        },
+                                        text = { Text(action.label, color = if (enabled) DockColors.Text else DockColors.Muted) },
                                         modifier = Modifier.testTag(action.tag),
-                                        enabled = action != CreateAction.Widget || pickWidget != null,
+                                        enabled = enabled,
                                         onClick = {
                                             creating = false
                                             when (action) {
@@ -387,7 +407,6 @@ internal fun SpaceScreen(
                                                 CreateAction.App -> onCreatePage(PageEntry.Application)
                                                 CreateAction.Widget -> pickWidget?.invoke(null)
                                                 CreateAction.Task -> onCreateTask()
-                                                CreateAction.Group -> onCreateCompare()
                                             }
                                         },
                                     )
@@ -1403,13 +1422,12 @@ private fun LiveWindowCornerBadge(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** 顺序与首页加号菜单一致，每项直接打开对应的创建流程。 */
+/** 顺序与首页加号菜单一致，第一组为页面/应用/组件来源，分隔线后为新建任务卡。 */
 private enum class CreateAction(val label: String, val tag: String) {
     Web("添加网页", "create_web"),
     App("添加应用", "create_app"),
     Widget("添加小组件", "create_widget"),
-    Task("创建任务卡", "create_card"),
-    Group("创建对比组", "create_group"),
+    Task("新建任务卡", "create_card"),
 }
 
 @Composable
@@ -1495,15 +1513,19 @@ internal fun GroupEditor(
     state: PrototypeState,
     cards: List<CardRecord>,
     actions: PrototypeActions,
+    onOpenCard: ((String) -> Unit)? = null,
     onSaved: (() -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
-    var comparing by rememberSaveable { mutableStateOf(false) }
+    // 0 = 选择卡片，1 = 对比结果，2 = 保存对比组命名
+    var step by rememberSaveable { mutableStateOf(0) }
     var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val comparisonState = rememberSaveableStateHolder()
     val initialGroups = rememberSaveable { ArrayList(state.groups.map { it.id }) }
     LaunchedEffect(state.groups) { if (state.groups.any { it.id !in initialGroups }) (onSaved ?: onClose)() }
+    val selectedCards = remember(cards, selected) { selected.mapNotNull { id -> cards.firstOrNull { it.id == id } } }
+
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1511,25 +1533,125 @@ internal fun GroupEditor(
         contentColor = DockColors.Text,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
-        if (comparing) {
-            Column(
+        when (step) {
+            1 -> Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 600.dp)
+                    .heightIn(max = 640.dp)
                     .imePadding()
                     .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                ComparePagePreviews(cards.filter { it.id in selected })
-                TextButton({ comparing = false }) { Text("返回选卡") }
-                comparisonState.SaveableStateProvider("selection") {
-                    CompareWithAssistant(cards.filter { it.id in selected }, initiallyExpanded = true)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        onClick = { step = 0 },
+                        modifier = Modifier.size(34.dp),
+                        shape = CircleShape,
+                        color = DockColors.SurfaceSubtle,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回选卡", Modifier.size(17.dp), tint = DockColors.Text)
+                        }
+                    }
+                    Text("对比结果", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                    TextButton(onClick = { step = 0 }) {
+                        Text("重新选卡", color = DockColors.Accent, fontWeight = FontWeight.Medium)
+                    }
                 }
+                Column(
+                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("${selectedCards.size} 张卡片", style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        selectedCards.forEach { card ->
+                            val fields = card.snapshot?.fields.orEmpty()
+                            Surface(
+                                modifier = Modifier.width(236.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                color = DockColors.SurfaceSubtle,
+                                border = BorderStroke(0.6.dp, DockColors.Outline),
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = card.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = DockColors.Text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = card.cardMetaSubtitle(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = DockColors.Muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
+                                    if (fields.isEmpty()) {
+                                        Text("暂无核验结果", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+                                    } else {
+                                        fields.take(4).forEachIndexed { idx, field ->
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(field.label, style = MaterialTheme.typography.labelSmall, color = DockColors.Muted)
+                                                Text(
+                                                    text = field.value,
+                                                    style = if (idx == 0) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Medium,
+                                                    color = DockColors.Text,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (onOpenCard != null) {
+                                        HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable(role = Role.Button) {
+                                                    onClose()
+                                                    onOpenCard(card.id)
+                                                }
+                                                .padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("卡片详情", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = DockColors.Accent, fontWeight = FontWeight.Medium)
+                                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp), tint = DockColors.Accent)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (selectedCards.any { it.page != null }) {
+                        ComparePagePreviews(selectedCards)
+                    }
+                    comparisonState.SaveableStateProvider("selection") {
+                        CompareWithAssistant(selectedCards, initiallyExpanded = false)
+                    }
+                }
+                Button(
+                    onClick = { step = 2 },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).heightIn(min = 48.dp).testTag("open_save_group"),
+                ) { Text("保存为对比组", fontWeight = FontWeight.SemiBold) }
             }
-        } else {
-            Column(
+            2 -> Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 540.dp)
@@ -1538,11 +1660,29 @@ internal fun GroupEditor(
                     .padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                DockSheetHeader(title = "创建对比组", onClose = onClose)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        onClick = { step = 1 },
+                        modifier = Modifier.size(34.dp),
+                        shape = CircleShape,
+                        color = DockColors.SurfaceSubtle,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回对比结果", Modifier.size(17.dp), tint = DockColors.Text)
+                        }
+                    }
+                    Text("保存对比组", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                }
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
-                    placeholder = { Text("输入对比组名称", color = DockColors.Muted) },
+                    onValueChange = { name = it.take(30) },
+                    label = { Text("对比组名称") },
+                    placeholder = { Text("例如：待取快递汇总", color = DockColors.Muted) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -1555,9 +1695,48 @@ internal fun GroupEditor(
                     isError = name.trim().length > 30,
                 )
                 state.notice?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
+                Text("已选 ${selectedCards.size} 张卡片", style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+                Surface(
+                    color = DockColors.SurfaceSubtle,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(0.6.dp, DockColors.Outline),
+                    modifier = Modifier.weight(1f, fill = false),
+                ) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        selectedCards.forEachIndexed { idx, card ->
+                            if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(card.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(card.cardMetaSubtitle(), style = MaterialTheme.typography.labelSmall, color = DockColors.Muted, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                Button(
+                    onClick = { actions.createGroup(name.trim(), selected) },
+                    enabled = name.trim().length in 1..30 && selected.size >= 2,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).heightIn(min = 48.dp).testTag("save_group"),
+                ) { Text("保存对比组", fontWeight = FontWeight.SemiBold) }
+            }
+            else -> Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                DockSheetHeader(title = "选择卡片", onClose = onClose)
+                state.notice?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     if (cards.size < 2) {
-                        Text("至少需要两张未分组的卡片。", color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                        Text("至少需要两张卡片。", color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
                     } else {
                         Surface(
                             color = DockColors.SurfaceSubtle,
@@ -1566,21 +1745,9 @@ internal fun GroupEditor(
                         ) {
                             Column {
                                 cards.forEachIndexed { idx, card ->
-                                    if (idx > 0) HorizontalDivider(Modifier.padding(start = 58.dp, end = 14.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                                    if (idx > 0) HorizontalDivider(Modifier.padding(start = 62.dp, end = 14.dp), thickness = 0.5.dp, color = DockColors.Outline)
                                     val checked = card.id in selected
-                                    val controlTarget = remember(card.page?.controlActivity, card.page?.embeddedActivity) {
-                                        (card.page?.controlActivity ?: card.page?.embeddedActivity)
-                                            ?.let { android.content.ComponentName.unflattenFromString(it) }
-                                    }
-                                    val appIcon = rememberActivityIcon(controlTarget)
-                                    val cardSubtitle = remember(card.page, card.snapshot) {
-                                        when {
-                                            card.page?.controlActivity != null -> "应用卡"
-                                            card.page?.url != null -> android.net.Uri.parse(card.page!!.url).host ?: "网页卡"
-                                            card.snapshot != null -> card.resultSource()
-                                            else -> null
-                                        }
-                                    }
+                                    val cardSubtitle = card.cardMetaSubtitle()
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1593,29 +1760,7 @@ internal fun GroupEditor(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        if (appIcon != null) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(DockColors.Surface),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Image(appIcon, null, Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)))
-                                            }
-                                        } else if (card.page != null) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(DockColors.AccentSoft),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(DockIcons.Layers, null, Modifier.size(19.dp), tint = DockColors.Mint)
-                                            }
-                                        } else {
-                                            KindIcon(card.kind)
-                                        }
+                                        CardRowLeadingIcon(card)
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                             Text(
                                                 text = card.title,
@@ -1625,7 +1770,7 @@ internal fun GroupEditor(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
-                                            if (!cardSubtitle.isNullOrBlank() && cardSubtitle != card.title) {
+                                            if (cardSubtitle.isNotBlank()) {
                                                 Text(
                                                     text = cardSubtitle,
                                                     style = MaterialTheme.typography.labelSmall,
@@ -1642,29 +1787,16 @@ internal fun GroupEditor(
                         }
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Button(
+                    onClick = { step = 1 },
+                    enabled = selected.size >= 2,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).heightIn(min = 48.dp).testTag("compare_selected"),
                 ) {
-                    OutlinedButton(
-                        onClick = { comparing = true },
-                        enabled = selected.size >= 2,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(0.8.dp, if (selected.size >= 2) DockColors.OutlineStrong else DockColors.Outline),
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("compare_selected"),
-                    ) { Text("比较所选", color = if (selected.size >= 2) DockColors.Text else DockColors.Muted) }
-                    Button(
-                        onClick = { actions.createGroup(name, selected) },
-                        enabled = name.trim().length in 1..30 && selected.size >= 2,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("save_group"),
-                    ) {
-                        Text(
-                            text = if (selected.size >= 2) "保存对比组 (${selected.size})" else "保存对比组",
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                    Text(
+                        text = if (selected.size >= 2) "对比 ${selected.size} 张卡片" else "请至少选择 2 张卡片",
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.CircularProgressIndicator
@@ -208,7 +209,8 @@ private fun CardDockAppContent(
     val navItems = remember {
         DockTab.entries.map { DockNavItem(it.label, it.tag, it.icon()) }
     }
-    val showTabs = card == null && group == null && creationId == null && compareCreationId == null && !creationHistory && (
+    var detailTab by remember { mutableStateOf<DockTab?>(null) }
+    val showTabs = detailTab != tab && card == null && group == null && creationId == null && compareCreationId == null && !creationHistory && (
         tab != DockTab.Assistant || browsingChats || groupAssistant || assistantModel ||
             (chatCard == null && !chatKeyboardVisible)
         )
@@ -346,6 +348,7 @@ private fun CardDockAppContent(
                                         } else { chatCardId = selected; browsingChats = false }
                                     },
                                     onCreationHistory = { returnToSpace = false; creationHistory = true },
+                                    onCreateTask = { returnToSpace = false; startTask() },
                                     onOpenCard = { cardId = it },
                                     onWorkspace = { groupAssistant = true },
                                     onSettings = { assistantModel = true },
@@ -358,6 +361,8 @@ private fun CardDockAppContent(
                         cards = state.cards,
                         templates = state.templates,
                         onUseTemplate = actions.openCreator,
+                        onCustom = { actions.openCreator(null) },
+                        onDetail = { detailTab = if (it) DockTab.Templates else null },
                         onUseOrder = {
                             orderCreator = true
                             actions.openCreator(null)
@@ -367,7 +372,7 @@ private fun CardDockAppContent(
                             pageDraft = url
                         },
                     )
-                    DockTab.Profile -> ProfileScreen(state.scenario, actions, openAccessibilitySettings)
+                    DockTab.Profile -> ProfileScreen(state.scenario, actions, openAccessibilitySettings, onDetail = { detailTab = if (it) DockTab.Profile else null })
                 }
             }
         }
@@ -403,7 +408,8 @@ private fun CardDockAppContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .consumeWindowInsets(padding),
+                    .consumeWindowInsets(padding)
+                    .then(if (detailTab == tab) Modifier.navigationBarsPadding() else Modifier),
             ) {
                 if (state.loading) {
                     CircularProgressIndicator(

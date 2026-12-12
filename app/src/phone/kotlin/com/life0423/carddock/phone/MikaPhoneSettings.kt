@@ -44,7 +44,7 @@ internal fun MikaPhoneSettings(close: () -> Unit) {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 MikaTheme {
-                    PhoneSetupScreen(status, repair = false, onFix = { fix ->
+                    PhoneSetupScreen(status, repair = false, compact = true, onFix = { fix ->
                         val intents = when (fix) {
                             Fix.OpenAboutPhone -> DeveloperSettings.aboutPhone()
                             Fix.OpenDeveloperOptions -> DeveloperSettings.developerOptionsPage()

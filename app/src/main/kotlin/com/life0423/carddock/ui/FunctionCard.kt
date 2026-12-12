@@ -1,8 +1,11 @@
 package com.life0423.carddock.ui
 
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
@@ -17,11 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,12 +30,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -50,15 +48,59 @@ import com.life0423.carddock.platform.LUNCH_SOURCE
 import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
-import com.life0423.carddock.ui.theme.DockDialog
 
-internal fun CardRecord.resultSource(): String = snapshot?.sourceLabel ?: when (val source = rule?.sourceId) {
-    FANQIE_PACKAGE -> "番茄免费小说"
-    CAINIAO_PACKAGE -> "菜鸟"
-    MEITUAN_PACKAGE, LUNCH_SOURCE -> "美团"
-    null -> if ((page?.controlActivity ?: page?.embeddedActivity) != null) "应用卡" else
-        page?.widget?.appName ?: page?.route?.appName ?: page?.url?.let { Uri.parse(it).host }.orEmpty()
-    else -> if (source.startsWith("demo.")) "模拟设备 · 演示数据" else source
+internal fun CardRecord.resultSource(): String =
+    snapshot?.sourceLabel?.removePrefix("模拟设备 · ")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: when (val source = rule?.sourceId) {
+            FANQIE_PACKAGE -> "番茄免费小说"
+            CAINIAO_PACKAGE -> "菜鸟"
+            MEITUAN_PACKAGE, LUNCH_SOURCE -> "美团"
+            null -> if ((page?.controlActivity ?: page?.embeddedActivity) != null) "应用卡" else
+                page?.widget?.appName ?: page?.route?.appName ?: page?.url?.let { Uri.parse(it).host }.orEmpty()
+            else -> if (source.startsWith("demo.")) "演示数据" else source
+        }
+
+/** 列表行副标题：合并真实来源与最近核验时间，便于区分同名卡片。 */
+internal fun CardRecord.cardMetaSubtitle(): String {
+    val source = resultSource().ifBlank { null }
+    val verified = snapshot?.fetchedAt?.let(::formatShortTimestamp)
+    return when {
+        source != null && verified != null -> "$source · $verified"
+        verified != null -> verified
+        source != null && rule != null -> "$source · 未核验"
+        source != null -> source
+        else -> "未核验"
+    }
+}
+
+/** 列表行统一缩略图标：应用卡显示应用图标，网页/路由卡显示图层图标，任务卡按类型显示图标。 */
+@Composable
+internal fun CardRowLeadingIcon(card: CardRecord, modifier: Modifier = Modifier) {
+    val controlTarget = remember(card.page?.controlActivity, card.page?.embeddedActivity) {
+        (card.page?.controlActivity ?: card.page?.embeddedActivity)?.let(ComponentName::unflattenFromString)
+    }
+    val appIcon = rememberActivityIcon(controlTarget)
+    when {
+        appIcon != null -> Box(
+            modifier = modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(DockColors.Surface),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(appIcon, null, Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)))
+        }
+        card.page != null -> Box(
+            modifier = modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(DockColors.AccentSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(DockIcons.Layers, null, Modifier.size(19.dp), tint = DockColors.Mint)
+        }
+        else -> KindIcon(card.kind, modifier)
+    }
 }
 
 internal fun CardRecord.latestPhase(): RunPhase =
@@ -68,7 +110,7 @@ internal fun CardRecord.latestPhase(): RunPhase =
  * The same card component renders fresh, stale, running and interrupted states.
  * 没有 run 时：无快照为待运行，有快照视为已更新。
  * 只要有上一份快照，排队、运行、失败、取消、中断和接管都会显示它，并标明不是本次结果。
- * 移除先确认。确认框只活在这里，取消确认不会碰会话。
+ * 移除操作与确认弹窗已统一收敛至详情页顶栏更多菜单。
  */
 @Composable
 internal fun FunctionCard(
@@ -76,16 +118,12 @@ internal fun FunctionCard(
     onRefresh: () -> Unit,
     onCancel: () -> Unit,
     onResume: () -> Unit,
-    onDelete: () -> Unit,
 ) {
     val phase = card.latestPhase()
     val fields = card.snapshot?.fields.orEmpty()
     val widgets = LocalCoverWidgets.current
     val widgetId = widgets?.ids?.get(card.id)?.takeIf { card.coverUri == null }
     val widget = remember(widgets, widgetId) { widgetId?.let { widgets.manager.getAppWidgetInfo(it) } }
-    // 按卡片 id 记住。列表复用到另一张卡时丢掉上一张的删除确认。
-    var menuOpen by remember(card.id) { mutableStateOf(false) }
-    var confirmDelete by remember(card.id) { mutableStateOf(false) }
 
     DockCardFrame(
         modifier = Modifier.fillMaxWidth().testTag("card_${card.id}"),
@@ -99,22 +137,6 @@ internal fun FunctionCard(
                 if (phase != RunPhase.IDLE && !(phase == RunPhase.SUCCEEDED && card.refreshPendingAt != null)) {
                     if (card.guidedComparison != null && phase == RunPhase.SUCCEEDED) TextPill("已检查", DockColors.Success)
                     else StatusBadge(phase)
-                }
-                Box {
-                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("menu_${card.id}")) {
-                        Icon(DockIcons.MoreHoriz, contentDescription = "${card.title}的更多操作", tint = DockColors.Muted)
-                    }
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                        containerColor = DockColors.Surface,
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("移除卡片", color = DockColors.Error) },
-                            onClick = { menuOpen = false; confirmDelete = true },
-                            modifier = Modifier.testTag("remove_${card.id}"),
-                        )
-                    }
                 }
             }
             if (widget != null && widgets != null && widgetId != null) {
@@ -168,19 +190,6 @@ internal fun FunctionCard(
             if (!showActionFirst) CardActions(card.id, phase, onRefresh, onCancel, onResume,
                 idleLabel = if (widget != null) "读取取件明细" else "开始核验")
         }
-    }
-
-    if (confirmDelete) {
-        DockDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = "移除这张卡片？",
-            message = "“${card.title}”将从空间移除，之后可以从模板重新添加。",
-            confirmText = "移除",
-            confirmDestructive = true,
-            confirmTag = "confirm_remove_${card.id}",
-            dismissText = "保留",
-            onConfirm = { confirmDelete = false; onDelete() },
-        )
     }
 }
 

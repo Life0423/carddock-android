@@ -6,13 +6,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.life0423.carddock.core.model.CardRecord
@@ -30,32 +32,71 @@ private fun timeLabel(hour: Int, minute: Int) = String.format(Locale.ROOT, "%02d
 @Composable
 internal fun TaskRefreshSettings(card: CardRecord, actions: PrototypeActions, onCreationChat: (() -> Unit)? = null) {
     val schedule = card.refreshSchedule
+    val supportsAutoRefresh = card.rule != null || card.phoneRoute
     var expanded by remember(card.id) { mutableStateOf(false) }
     var editing by rememberSaveable(card.id) { mutableStateOf(false) }
+    var confirmDelete by remember(card.id) { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (card.refreshPendingAt != null) Text("本次待检查", color = DockColors.Muted, fontSize = 12.sp)
         Box {
-            IconButton(onClick = { expanded = true }) {
-                Icon(Icons.Rounded.Settings, contentDescription = "任务卡设置", tint = DockColors.Text)
+            IconButton(onClick = { expanded = true }, modifier = Modifier.testTag("menu_${card.id}")) {
+                Icon(DockIcons.MoreHoriz, contentDescription = "${card.title}的更多操作", tint = DockColors.Text)
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
-                shape = RoundedCornerShape(12.dp), containerColor = DockColors.Surface) {
-                if (onCreationChat != null) DropdownMenuItem(text = { Text("建卡会话") }, onClick = {
-                    expanded = false; onCreationChat()
-                })
-                DropdownMenuItem(text = {
-                    Column {
-                        Text("自动刷新", color = DockColors.Text)
-                        val status = schedule?.let {
-                            val frequency = if (it.days.isEmpty()) "每天"
-                                else "每周" + it.days.sorted().joinToString("、") { day -> weekdays[day - 1].last().toString() }
-                            "$frequency ${timeLabel(it.hour, it.minute)}"
-                        } ?: "关闭"
-                        Text(status, color = DockColors.Muted, fontSize = 13.sp)
-                    }
-                }, onClick = { expanded = false; editing = true })
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                shape = RoundedCornerShape(14.dp),
+                containerColor = DockColors.Surface,
+            ) {
+                if (supportsAutoRefresh) {
+                    val status = schedule?.let {
+                        val frequency = if (it.days.isEmpty()) "每天"
+                        else "每周" + it.days.sorted().joinToString("、") { day -> weekdays[day - 1].last().toString() }
+                        "$frequency ${timeLabel(it.hour, it.minute)}"
+                    } ?: "关闭"
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp), tint = DockColors.Text) },
+                        text = {
+                            Column {
+                                Text("自动刷新", color = DockColors.Text)
+                                Text(status, color = DockColors.Muted, fontSize = 12.sp)
+                            }
+                        },
+                        onClick = { expanded = false; editing = true },
+                    )
+                }
+                if (onCreationChat != null) {
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(DockIcons.Conversation, null, Modifier.size(18.dp), tint = DockColors.Text) },
+                        text = { Text("建卡记录", color = DockColors.Text) },
+                        onClick = { expanded = false; onCreationChat() },
+                    )
+                }
+                if (supportsAutoRefresh || onCreationChat != null) {
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                }
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Rounded.Delete, null, Modifier.size(18.dp), tint = DockColors.Error) },
+                    text = { Text("移除卡片", color = DockColors.Error) },
+                    onClick = { expanded = false; confirmDelete = true },
+                    modifier = Modifier.testTag("remove_${card.id}"),
+                )
             }
         }
+    }
+    if (confirmDelete) {
+        val subtitle = card.cardMetaSubtitle()
+        val restoreHint = if (card.rule != null) "之后可从模板重新添加。" else "移除后需重新添加。"
+        DockDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = "移除这张卡片？",
+            message = "「${card.title}」（$subtitle）将从空间移除。$restoreHint",
+            confirmText = "移除卡片",
+            confirmDestructive = true,
+            confirmTag = "confirm_remove_${card.id}",
+            dismissText = "取消",
+            onConfirm = { confirmDelete = false; actions.deleteCard(card.id) },
+        )
     }
     if (editing) {
         val context = LocalContext.current

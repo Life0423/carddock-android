@@ -220,6 +220,8 @@ object PhoneSetupCopy {
     fun canReconnect(s: BuiltinShellStatus): Boolean = s is BuiltinShellStatus.Failed && s.fix == BuiltinShellFix.Retry
 
     val ROW_TITLE: String get() = tr(R.string.settings_phone_ops)
+    val CONNECTION_STATUS: String get() = tr(R.string.phone_connection_status)
+    val COPY_SHORT: String get() = tr(R.string.phone_copy_short)
     val ROW_SUBTITLE: String get() = tr(R.string.phone_row_sub)
 
     /** 设置 › 手机操作页底部的完整说明:只用 USB 启动命令起过助手时,说重启后要再运行命令,不说打开无线调试。 */

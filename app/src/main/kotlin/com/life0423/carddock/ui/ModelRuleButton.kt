@@ -47,40 +47,55 @@ internal fun ModelRuleButton(draft: CreationDraft, catalog: List<TemplateDefinit
         ),
         modifier = Modifier.fillMaxWidth(),
     )
-    TextButton({
-        busy = true; error = null
-        scope.launch {
-            try {
-                val original = draft.template
-                val options = if (original == null)
-                    catalog.filter { it.rule.sourceId != LUNCH_SOURCE && (!it.rule.sourceId.startsWith("demo.") || "演示" in draft.prompt) } +
-                        listOfNotNull(LunchPreferences.fromDemand(draft.prompt)?.takeIf { catalog.any { t -> t.rule.sourceId == LUNCH_SOURCE } }?.let(::lunchTemplate))
-                else listOf(original)
-                val requested = if (repair) "${draft.prompt}\n修复要求：$correction\n当前显示字段：" +
-                    original?.rule?.steps.orEmpty().filterIsInstance<RuleStep.ReadField>().joinToString("、") { it.label }
-                else draft.prompt
-                val available = original?.let { SkillFile.portableTemplate(it.rule, catalog) }
-                val result = generateRule(requested, options, repair, available) { instruction, input ->
-                    requestWorkspaceModel(context, instruction, input)
-                }
-                if (current == draft) proposed = result
-            } catch (e: WorkspaceModelException) { error = e.message }
-            catch (_: SerializationException) { error = "模型返回的规则格式无法读取。" }
-            catch (e: IllegalArgumentException) { error = e.message }
-            finally { busy = false }
-        }
-    }, enabled = enabled && !busy && draft.prompt.isNotBlank()) {
-        Text(if (busy) "模型正在编排…" else if (repair) "用模型修复规则" else "用模型编排字段")
+    OutlinedButton(
+        onClick = {
+            busy = true; error = null
+            scope.launch {
+                try {
+                    val original = draft.template
+                    val options = if (original == null)
+                        catalog.filter { it.rule.sourceId != LUNCH_SOURCE && (!it.rule.sourceId.startsWith("demo.") || "演示" in draft.prompt) } +
+                            listOfNotNull(LunchPreferences.fromDemand(draft.prompt)?.takeIf { catalog.any { t -> t.rule.sourceId == LUNCH_SOURCE } }?.let(::lunchTemplate))
+                    else listOf(original)
+                    val requested = if (repair) "${draft.prompt}\n修复要求：$correction\n当前显示字段：" +
+                        original?.rule?.steps.orEmpty().filterIsInstance<RuleStep.ReadField>().joinToString("、") { it.label }
+                    else draft.prompt
+                    val available = original?.let { SkillFile.portableTemplate(it.rule, catalog) }
+                    val result = generateRule(requested, options, repair, available) { instruction, input ->
+                        requestWorkspaceModel(context, instruction, input)
+                    }
+                    if (current == draft) proposed = result
+                } catch (e: WorkspaceModelException) { error = e.message }
+                catch (_: SerializationException) { error = "模型返回的规则格式无法读取。" }
+                catch (e: IllegalArgumentException) { error = e.message }
+                finally { busy = false }
+            }
+        },
+        enabled = enabled && !busy && draft.prompt.isNotBlank(),
+        shape = RoundedCornerShape(10.dp),
+        border = androidx.compose.foundation.BorderStroke(0.8.dp, DockColors.OutlineStrong),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = DockColors.Surface, contentColor = DockColors.Text),
+    ) {
+        Text(
+            when {
+                busy -> "正在调整…"
+                repair -> "修复读取项"
+                draft.template != null -> "调整读取项"
+                else -> "生成读取项"
+            },
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
     error?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
     proposed?.let { template ->
-        val required = template.rule.steps.filterIsInstance<RuleStep.RequireField>().map { it.outputKey }
+        val required = template.rule.steps.filterIsInstance<RuleStep.RequireField>().mapTo(mutableSetOf()) { it.outputKey }
+        // 核对弹窗仅呈现中文字段名与必填标记，不向用户暴露底层 sourceField JSON 键名。
         val fields = template.rule.steps.filterIsInstance<RuleStep.ReadField>().joinToString("\n") {
-            "${it.label} ← ${it.sourceField}" + if (it.outputKey in required) " · 必填" else ""
+            "• ${it.label}" + if (it.outputKey in required) " · 必填" else ""
         }
         DockDialog(
             onDismissRequest = { proposed = null },
-            title = "核对模型规则",
+            title = "核对读取内容",
             message = "${template.title}\n$fields",
             confirmText = "采用到草稿",
             dismissText = "放弃",

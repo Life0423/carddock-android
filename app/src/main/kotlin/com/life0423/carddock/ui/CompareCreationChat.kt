@@ -5,31 +5,42 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.ai.CompareMember
 import com.life0423.carddock.ai.ComparePlan
+import com.life0423.carddock.ai.ModelSettings
 import com.life0423.carddock.ai.understandComparison
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.model.CompareGroupField
 import com.life0423.carddock.core.session.PrototypeActions
+import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -95,12 +106,36 @@ internal fun CompareCreationChat(
             cropUri = null; cropEntry = null
         }
 
-        Column(Modifier.fillMaxSize().background(DockColors.Background).safeDrawingPadding().imePadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
-                Text(if (history) "对比会话" else "创建对比组", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                if (!history) TextButton(enabled = !busy && !acquiring, onClick = { history = true }) { Text("历史") }
-            }
+        Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().navigationBarsPadding().imePadding()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                    Surface(
+                        onClick = goBack,
+                        modifier = Modifier.size(36.dp),
+                        shape = CircleShape,
+                        color = DockColors.Surface,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", Modifier.size(18.dp), tint = DockColors.Text)
+                        }
+                    }
+                    Text(
+                        text = if (history) "对比记录" else "从零建卡对比",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DockColors.Text,
+                    )
+                    if (!history) {
+                        TextButton(enabled = !busy && !acquiring, onClick = { history = true }) {
+                            Text("记录", color = DockColors.Accent, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
             if (history) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val records = store.history()
@@ -137,9 +172,35 @@ internal fun CompareCreationChat(
                         }
                         draft.entries.isEmpty() -> {
                             if (draft.prompts.isEmpty()) {
-                                Text("你想比较什么？", style = MaterialTheme.typography.headlineSmall)
-                                Text("说说比较对象和你最关心的差别。", color = DockColors.Muted)
-                                if (onChooseExisting != null) OutlinedButton(onClick = onChooseExisting) { Text("选择已有卡片") }
+                                Spacer(Modifier.height(24.dp))
+                                DockCardFrame(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 26.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(DockColors.AccentSoft),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(DockIcons.AutoAwesomeMosaic, null, Modifier.size(24.dp), tint = DockColors.Accent)
+                                        }
+                                        Text("想对比什么？", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                                        Surface(
+                                            onClick = { input = "对比两家店的午餐价格" },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = DockColors.AccentSoft,
+                                        ) {
+                                            Text(
+                                                text = "对比两家店的午餐价格",
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = DockColors.Accent,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                    }
+                                }
                             } else {
                                 Text(draft.prompts.joinToString("\n"), color = DockColors.Muted)
                                 if (!draft.pending && plan != null) {
@@ -155,8 +216,15 @@ internal fun CompareCreationChat(
                                         Text("确认方案，开始第 1 张")
                                     }
                                 } else if (!busy) {
+                                    var modelMissing by remember(error) { mutableStateOf(false) }
+                                    LaunchedEffect(error) {
+                                        val readError = updateModelSettings { modelMissing = ModelSettings(context).load() == null }
+                                        if (readError != null) modelMissing = true
+                                    }
                                     TextButton(onClick = { send(draft.prompts.last(), true) }) { Text("重新获取方案") }
-                                    if (onModelSettings != null) TextButton(onClick = onModelSettings) { Text("模型设置") }
+                                    if (onModelSettings != null && modelMissing) {
+                                        TextButton(onClick = onModelSettings) { Text("前往配置模型", color = DockColors.Accent) }
+                                    }
                                 }
                             }
                         }
@@ -265,14 +333,59 @@ internal fun CompareCreationChat(
                     error?.let { Text(it, color = DockColors.Error) }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                if (draft.entries.isEmpty()) Surface(color = DockColors.Surface) {
-                    Column(Modifier.padding(12.dp)) {
-                        OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth(), maxLines = 3,
-                            placeholder = { Text(if (draft.prompts.isEmpty()) "例如，比较两家店的牛肉饭到手价" else "补充信息或修改比较标准") })
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("只将比较目标和方案发给已配置的模型。", Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                            TextButton(enabled = !busy && input.isNotBlank(), onClick = { send(input.trim()) }) { Text("发送给模型") }
+                if (draft.entries.isEmpty()) Box(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    val canSend = !busy && input.isNotBlank()
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = DockColors.Surface,
+                        border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            BasicTextField(
+                                value = input,
+                                onValueChange = { input = it },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics { contentDescription = if (draft.prompts.isEmpty()) "描述你的需求" else "补充信息或修改比较标准" }
+                                    .padding(vertical = 8.dp),
+                                maxLines = 3,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = DockColors.Text),
+                                cursorBrush = SolidColor(DockColors.Accent),
+                                decorationBox = { inner ->
+                                    Box {
+                                        if (input.isEmpty()) {
+                                            Text(
+                                                text = if (draft.prompts.isEmpty()) "描述你的需求" else "补充信息或修改比较标准",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = DockColors.Muted,
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                },
+                            )
+                            Surface(
+                                onClick = { if (canSend) send(input.trim()) },
+                                enabled = canSend,
+                                modifier = Modifier.size(34.dp),
+                                shape = CircleShape,
+                                color = if (canSend) DockColors.Text else DockColors.SurfaceSubtle,
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.KeyboardArrowUp,
+                                        "发送",
+                                        Modifier.size(18.dp),
+                                        tint = if (canSend) DockColors.Background else DockColors.Muted,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

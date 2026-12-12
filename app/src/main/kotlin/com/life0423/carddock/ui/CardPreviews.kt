@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Button
@@ -72,6 +73,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -257,7 +260,7 @@ internal fun CardWindow(card: CardRecord, actions: PrototypeActions, onBack: () 
     } else {
         PreviewWindow(
             title = card.title, onBack = onBack, closeLabel = "收起", sharedKey = sharedKey,
-            trailing = { if (card.rule != null || card.phoneRoute) TaskRefreshSettings(card, actions, onCreationChat) },
+            trailing = { TaskRefreshSettings(card, actions, onCreationChat) },
         ) { CardDetail(card, actions) }
     }
 }
@@ -273,7 +276,7 @@ internal val CardRecord.reviewedPhoneTitle: String
         else title
     }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
     var showRule by rememberSaveable(card.id) { mutableStateOf(false) }
@@ -327,7 +330,6 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
             onRefresh = { actions.refreshCard(card.id) },
             onCancel = { actions.cancelCard(card.id) },
             onResume = { actions.resumeCard(card.id) },
-            onDelete = { actions.deleteCard(card.id) },
         )
         if (card.phoneRoute && PhoneTools.available) {
             val context = LocalContext.current
@@ -401,13 +403,14 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .semantics { stateDescription = if (showRule) "已展开" else "已收起" }
                         .clickable(role = Role.Button) { showRule = !showRule }
                         .testTag("toggle_rule")
                         .heightIn(min = 54.dp)
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("查看执行规则", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = DockColors.Text)
+                    Text("执行规则", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = DockColors.Text)
                     Icon(
                         imageVector = if (showRule) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                         contentDescription = if (showRule) "收起规则" else "展开规则",
@@ -415,33 +418,75 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
                     )
                 }
                 if (showRule) {
+                    val readableTarget = remember(rule.sourceId, rule.targetKey) {
+                        when (rule.sourceId) {
+                            MEITUAN_PACKAGE -> rule.targetKey.takeLast(4).takeIf { it.isNotBlank() }?.let { "美团订单 · 尾号 $it" }
+                            com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE ->
+                                runCatching { Json.decodeFromString<PageFieldTarget>(rule.targetKey).route.targetLabel }
+                                    .getOrNull()?.takeIf { it.isNotBlank() }
+                            else -> null
+                        }
+                    }
+                    val fieldLabels = remember(rule.steps, card.snapshot) {
+                        val fromRule = rule.steps.filterIsInstance<RuleStep.ReadField>()
+                            .map { it.label.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinct()
+                        fromRule.ifEmpty {
+                            card.snapshot?.fields.orEmpty()
+                                .map { it.label.trim() }
+                                .filter { it.isNotEmpty() }
+                                .distinct()
+                        }
+                    }
                     Column(
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
-                        val target = when (rule.sourceId) {
-                            MEITUAN_PACKAGE -> "美团订单 · 尾号 ${rule.targetKey.takeLast(4)}"
-                            com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE ->
-                                Json.decodeFromString<PageFieldTarget>(rule.targetKey).route.targetLabel
-                            else -> rule.targetKey
-                        }
-                        if (card.originalPrompt.isNotBlank()) Text(card.originalPrompt, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = "规则 v${rule.schemaVersion} · ${rule.sourceId}\n目标：$target",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DockColors.Muted,
-                        )
-                        TextButton({ actions.editRule(card.id) }, Modifier.testTag("edit_rule")) { Text("编辑规则") }
-                        rule.steps.forEach { step ->
+                        if (readableTarget != null) {
                             Text(
-                                text = when (step) {
-                                    is RuleStep.AssertTarget -> "核对指定来源对象"
-                                    is RuleStep.ReadField -> "读取${step.label}"
-                                    is RuleStep.RequireField -> "核验必需结果非空"
-                                },
+                                text = "目标：$readableTarget",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DockColors.Muted,
+                            )
+                        }
+                        if (fieldLabels.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                fieldLabels.forEach { label ->
+                                    Surface(
+                                        color = DockColors.AccentSoft,
+                                        shape = RoundedCornerShape(999.dp),
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = DockColors.Accent,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button) { actions.editRule(card.id) }
+                                .testTag("edit_rule")
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(Icons.Rounded.Edit, null, Modifier.size(15.dp), tint = DockColors.Accent)
+                            Text(
+                                text = "编辑规则",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DockColors.Accent,
+                                fontWeight = FontWeight.Medium,
                             )
                         }
                     }

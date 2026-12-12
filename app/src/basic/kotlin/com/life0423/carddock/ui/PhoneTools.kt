@@ -9,6 +9,7 @@ internal object PhoneTools {
     fun trial(context: Context) = Unit
     fun settings(context: Context) = Unit
     fun receipt(context: Context, id: String) = Unit
-    @Composable fun Library() = Unit
+    @Composable fun readyLabel(): String? = null
+    @Composable fun Library(query: String) = Unit
     @Composable fun Picker(dismiss: () -> Unit, onCreated: (String) -> Unit) = Unit
 }

@@ -67,12 +67,13 @@ class WorkspaceAssistantUiTest {
         val state = UiFixture.state(emptyList()).copy(cards = emptyList(), groups = emptyList())
         compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf())) }
         compose.onNodeWithTag("tab_templates").performClick()
+        compose.onNodeWithContentDescription("模板操作").performClick()
         compose.onNodeWithText("规则文件").performClick()
         compose.onNodeWithTag("tab_assistant").performClick()
         compose.onNodeWithText("卡坞助手").assertIsDisplayed()
         compose.onNodeWithText("从模板建卡").performClick()
         compose.onNodeWithTag("tab_templates").assertIsSelected()
-        compose.onNodeWithText("规则文件").assertIsDisplayed()
+        compose.onNodeWithContentDescription("模板操作").assertIsDisplayed()
         compose.onNodeWithContentDescription("返回卡片模板").assertDoesNotExist()
     }
 

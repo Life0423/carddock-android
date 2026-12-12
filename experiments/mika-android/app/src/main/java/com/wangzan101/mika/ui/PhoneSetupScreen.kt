@@ -104,7 +104,10 @@ private val StepSetSaver = Saver<Set<SetupStep>, String>(
  * [repair] 是从设置页「重新配对」进来的。
  */
 @Composable
-fun PhoneSetupScreen(status: SystemStatus, repair: Boolean, onFix: (Fix) -> Unit, onboarding: Boolean = false, onClose: () -> Unit) {
+fun PhoneSetupScreen(
+    status: SystemStatus, repair: Boolean, onFix: (Fix) -> Unit, onboarding: Boolean = false,
+    compact: Boolean = false, onClose: () -> Unit,
+) {
     val context = LocalContext.current
     val phone = remember { PhoneServices.of(context) }
     val pairing = phone.pairing
@@ -228,6 +231,7 @@ fun PhoneSetupScreen(status: SystemStatus, repair: Boolean, onFix: (Fix) -> Unit
         usbCommand = usbCommand,
         onAskUsb = { usbAsked = true },
         onCopyUsbCommand = copyUsbCommand,
+        compact = compact,
     )
     // 卡在哪一步都能把诊断信息发给作者:用的是引导页此刻的输入,用户确认过的步骤也在里面
     if (diagnosticsOpen) {
@@ -269,14 +273,26 @@ fun PhoneSetupContent(
     usbCommand: String? = null,
     onAskUsb: () -> Unit = {},
     onCopyUsbCommand: () -> Unit = {},
+    compact: Boolean = false,
 ) {
+    var reconnect by rememberSaveable { mutableStateOf(false) }
+    var showSteps by rememberSaveable { mutableStateOf(false) }
+    val connected = view.phase == SetupPhase.Success
+    // 卡坞设置默认只显示当前步骤。完整清单继续用于检查和回到已完成步骤。
+    val visibleSteps = if (!compact || showSteps) SetupStep.entries
+        else listOfNotNull(view.current ?: SetupStep.Connect.takeIf { view.phase == SetupPhase.Working })
     val canRevisit = view.phase == SetupPhase.Guide || view.phase == SetupPhase.Failed
     fun revisitable(step: SetupStep) = canRevisit && step != view.current && step in PhoneSetupFlow.REVISITABLE &&
         view.marks.getValue(step) in setOf(StepMark.Done, StepMark.Skipped, StepMark.Failed)
     val c = MikaTheme.colors
     PageBackground {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
-            TopBar(PhoneSetupCopy.BAR_TITLE, MikaIcons.Back, onClose, stringResource(R.string.back))
+            if (compact) Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.IconButton(onClose) {
+                    Icon(MikaIcons.Back, stringResource(R.string.back), Modifier.size(20.dp), tint = c.ink)
+                }
+                Text(PhoneSetupCopy.BAR_TITLE, fontSize = 19.sp, color = c.ink, fontWeight = FontWeight.SemiBold)
+            } else TopBar(PhoneSetupCopy.BAR_TITLE, MikaIcons.Back, onClose, stringResource(R.string.back))
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                 if (view.phase == SetupPhase.Unavailable) {
                     // 这个环境没有能起助手的路:只说明,不列走不通的步骤
@@ -290,21 +306,40 @@ fun PhoneSetupContent(
                         }
                     }
                 } else {
-                    if (view.phase == SetupPhase.Success) {
+                    if (compact && connected) {
+                        GroupCard {
+                            ListRow(MikaIcons.Phone, PhoneSetupCopy.statusValue(BuiltinShellStatus.Running).first, first = true) {
+                                Icon(MikaIcons.Check, null, Modifier.size(22.dp), tint = c.ok)
+                            }
+                        }
+                    } else if (connected) {
                         Text(
                             PhoneSetupCopy.SUCCESS_LINE, Modifier.padding(top = 4.dp, bottom = 16.dp).testTag("setup-success"),
                             style = MikaType.Body, fontWeight = FontWeight.SemiBold, color = c.ok,
                         )
-                    } else {
+                    } else if (!compact) {
                         Text(
                             PhoneSetupCopy.INTRO, Modifier.padding(top = 4.dp, bottom = 16.dp),
                             fontSize = 14.5.sp, lineHeight = 23.sp, color = c.ink2,
                         )
                     }
-                    GroupCard {
-                        SetupStep.entries.forEach { step ->
+                    if (compact && connected) {
+                        Column(Modifier.padding(top = 14.dp)) {
+                            GroupCard {
+                                ListRow(MikaIcons.Phone, stringResource(R.string.phone_pair_steps), first = true,
+                                    onClick = { showSteps = !showSteps }) {
+                                    val done = view.marks.values.count { it == StepMark.Done }
+                                    RowValue("$done / ${SetupStep.entries.size}  " + if (showSteps) "⌃" else "⌄", ValueTone.Plain)
+                                }
+                            }
+                        }
+                    } else if (compact) TextButton({ showSteps = !showSteps }, Modifier.padding(top = 6.dp)) {
+                        Text(stringResource(if (showSteps) R.string.phone_compact_hide_steps else R.string.phone_compact_show_steps))
+                    }
+                    if (visibleSteps.isNotEmpty()) GroupCard {
+                        visibleSteps.forEachIndexed { index, step ->
                             StepRow(
-                                step, view.marks.getValue(step), current = step == view.current, first = step.ordinal == 0,
+                                step, view.marks.getValue(step), brief = !compact || !connected, current = step == view.current, first = index == 0,
                                 onClick = if (revisitable(step)) ({ onRevisit(step) }) else null,
                             ) {
                                 if (step == view.current) CurrentStepBody(
@@ -320,12 +355,22 @@ fun PhoneSetupContent(
                             }
                         }
                     }
-                    if (SetupStep.entries.any(::revisitable)) FooterNote(PhoneSetupCopy.REVISIT_NOTE)
-                    if (view.phase != SetupPhase.Success) FooterNote(PhoneSetupCopy.SKIP_NOTE)
+                    if (compact && connected) {
+                        Column(Modifier.padding(top = 12.dp)) {
+                            GroupCard {
+                                ListRow(MikaIcons.Link, stringResource(R.string.phone_reconnect_help), first = true,
+                                    onClick = { reconnect = !reconnect }) { RowValue(if (reconnect) "⌃" else "⌄", ValueTone.Plain) }
+                                if (reconnect) FooterNote(PhoneSetupCopy.successNote(view.restart))
+                                onDiagnostics?.let { ListRow(MikaIcons.Link, PhoneSetupCopy.DIAGNOSTICS, onClick = it) {} }
+                            }
+                        }
+                    }
+                    if ((!compact || showSteps) && visibleSteps.any(::revisitable)) FooterNote(PhoneSetupCopy.REVISIT_NOTE)
+                    if (!compact && !connected) FooterNote(PhoneSetupCopy.SKIP_NOTE)
                 }
             }
             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
-                if (view.phase == SetupPhase.Success) {
+                if (connected && !compact) {
                     Text(
                         PhoneSetupCopy.successNote(view.restart), Modifier.fillMaxWidth().padding(bottom = 10.dp),
                         style = MikaType.Caption, color = c.ink3, textAlign = TextAlign.Center,
@@ -333,7 +378,7 @@ fun PhoneSetupContent(
                 }
                 if (onboarding) ProgressDots(Onboarding.DOTS, Onboarding.dot(OnboardingStep.Phone), Modifier.padding(bottom = 8.dp))
                 when (view.phase) {
-                    SetupPhase.Success -> MikaButton(
+                    SetupPhase.Success -> if (!compact) MikaButton(
                         if (onboarding) PhoneSetupCopy.START_USING else PhoneSetupCopy.SUCCESS_DONE, onClose,
                         Modifier.fillMaxWidth().testTag("setup-done"),
                     )
@@ -344,7 +389,7 @@ fun PhoneSetupContent(
                         kind = ButtonKind.Text, size = ButtonSize.Medium,
                     )
                 }
-                onDiagnostics?.let {
+                if (!compact || !connected) onDiagnostics?.let {
                     MikaButton(
                         PhoneSetupCopy.DIAGNOSTICS, it, Modifier.fillMaxWidth().testTag("setup-diagnostics"),
                         kind = ButtonKind.Text, size = ButtonSize.Small,
@@ -375,13 +420,13 @@ private fun UsbStartCard(restart: HelperRestart, command: String, onCopy: () -> 
 }
 
 @Composable
-private fun StepRow(step: SetupStep, mark: StepMark, current: Boolean, first: Boolean, onClick: (() -> Unit)?, body: @Composable () -> Unit) {
+private fun StepRow(step: SetupStep, mark: StepMark, brief: Boolean, current: Boolean, first: Boolean, onClick: (() -> Unit)?, body: @Composable () -> Unit) {
     val copy = PhoneSetupCopy.step(step)
     val c = MikaTheme.colors
     Box(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).testTag("setup-step-${step.name}")) {
         if (!first) Box(Modifier.padding(start = 58.dp).fillMaxWidth().height(0.5.dp).background(c.hair))
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            StepBadge(step.ordinal + 1, mark)
+            StepBadge(step.ordinal + 1, mark, if (brief) null else copy.done)
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -389,10 +434,10 @@ private fun StepRow(step: SetupStep, mark: StepMark, current: Boolean, first: Bo
                         fontWeight = if (mark == StepMark.Current || mark == StepMark.Failed) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (mark == StepMark.Todo || mark == StepMark.Skipped) c.ink3 else c.ink,
                     )
-                    if (mark == StepMark.Done) RowValue(copy.done, ValueTone.Ok)
+                    if (mark == StepMark.Done && brief) RowValue(copy.done, ValueTone.Ok)
                     if (mark == StepMark.Skipped) RowValue(PhoneSetupCopy.ACCESSIBILITY_SKIPPED)
                 }
-                if (!current) Text(copy.brief, Modifier.padding(top = 2.dp), style = MikaType.Caption, color = if (mark == StepMark.Todo) c.ink3 else c.ink2)
+                if (!current && brief) Text(copy.brief, Modifier.padding(top = 2.dp), style = MikaType.Caption, color = if (mark == StepMark.Todo) c.ink3 else c.ink2)
                 body()
             }
         }
@@ -400,7 +445,7 @@ private fun StepRow(step: SetupStep, mark: StepMark, current: Boolean, first: Bo
 }
 
 @Composable
-private fun StepBadge(n: Int, mark: StepMark) {
+private fun StepBadge(n: Int, mark: StepMark, completedLabel: String?) {
     val c = MikaTheme.colors
     val bg = when (mark) {
         StepMark.Done -> c.ok
@@ -410,7 +455,7 @@ private fun StepBadge(n: Int, mark: StepMark) {
     }
     Box(Modifier.size(28.dp).background(bg, CircleShape), contentAlignment = Alignment.Center) {
         when (mark) {
-            StepMark.Done -> Icon(MikaIcons.Check, null, Modifier.size(15.dp), tint = c.onAccent)
+            StepMark.Done -> Icon(MikaIcons.Check, completedLabel, Modifier.size(15.dp), tint = c.onAccent)
             StepMark.Failed -> Icon(MikaIcons.Exclaim, null, Modifier.size(15.dp), tint = c.onAccent)
             else -> Text("$n", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (mark == StepMark.Todo || mark == StepMark.Skipped) c.ink3 else c.onAccent)
         }

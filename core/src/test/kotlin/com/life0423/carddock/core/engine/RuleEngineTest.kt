@@ -31,7 +31,7 @@ class RuleEngineTest {
         val snapshot = (result as EngineResult.Success).snapshot
         assertEquals(listOf(FieldValue("code", "取件码", "A3-6281")), snapshot.fields)
         assertEquals(1234L, snapshot.fetchedAt)
-        assertEquals("模拟设备 · 演示数据", snapshot.sourceLabel)
+        assertEquals("演示数据", snapshot.sourceLabel)
         assertEquals(listOf(0, 1, 2, 3), progress.map { it.currentStep })
         assertTrue(progress.all { it.totalSteps == 3 })
         assertEquals(listOf("demo.express" to "parcel-demo-001"), device.requests)

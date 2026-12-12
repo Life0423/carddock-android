@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.life0423.carddock.ai.ModelSettings
 import com.life0423.carddock.ai.ModelSummary
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
 import com.life0423.carddock.ui.theme.DockSheetHeader
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -49,6 +50,7 @@ internal fun ModelSettingsScreen(initiallyEditing: Boolean = false, onClose: () 
     val scope = rememberCoroutineScope()
     var summary by remember { mutableStateOf<ModelSummary?>(null) }
     var editing by remember { mutableStateOf(initiallyEditing) }
+    var confirmClear by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var endpoint by remember { mutableStateOf("") }
@@ -88,7 +90,8 @@ internal fun ModelSettingsScreen(initiallyEditing: Boolean = false, onClose: () 
                 SettingsField("OpenAI 兼容服务地址", endpoint, { endpoint = it }, "model_endpoint", KeyboardType.Uri,
                     !busy, hint = "https://api.openai.com/v1")
                 SettingsField("模型名称", model, { model = it }, "model_name", KeyboardType.Text, !busy)
-                SettingsField("API 密钥", key, { key = it }, "model_key", KeyboardType.Password, !busy)
+                SettingsField(if (summary == null) "API 密钥" else "新 API 密钥", key, { key = it },
+                    "model_key", KeyboardType.Password, !busy)
                 error?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
                 Button(
                     onClick = {
@@ -105,9 +108,17 @@ internal fun ModelSettingsScreen(initiallyEditing: Boolean = false, onClose: () 
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_model"),
                 ) { Text("保存", fontWeight = FontWeight.SemiBold) }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton({ close() }, enabled = !busy) { Text("取消", color = DockColors.Muted) }
-                    if (summary != null) TextButton({
+                if (summary != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton({ confirmClear = true }, enabled = !busy) { Text("清除配置", color = DockColors.Error) }
+                }
+                if (confirmClear) DockDialog(
+                    onDismissRequest = { confirmClear = false },
+                    title = "清除模型配置？",
+                    message = "会移除已保存的模型地址和密钥。重新配置后才能使用需要模型的功能。",
+                    confirmText = "清除",
+                    confirmDestructive = true,
+                    onConfirm = {
+                        confirmClear = false
                         busy = true
                         scope.launch {
                             error = updateModelSettings {
@@ -117,8 +128,8 @@ internal fun ModelSettingsScreen(initiallyEditing: Boolean = false, onClose: () 
                             }
                             busy = false
                         }
-                    }, enabled = !busy) { Text("清除配置", color = DockColors.Error) }
-                }
+                    },
+                )
             }
         }
         if (initiallyEditing) form() else ModalBottomSheet(

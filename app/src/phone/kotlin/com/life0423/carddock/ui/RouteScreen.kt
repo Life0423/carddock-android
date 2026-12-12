@@ -4,9 +4,20 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockCheckCircle
 import com.life0423.carddock.ui.theme.DockDialog
@@ -34,13 +45,10 @@ import com.wangzan101.mika.core.remote.RemoteTaskService
 import com.wangzan101.mika.task.DockRoute
 import com.wangzan101.mika.task.DockRoute.Phase
 import com.wangzan101.mika.task.DockRoutes
-import com.wangzan101.mika.ui.MarkdownText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.util.Date
 
 internal fun Context.openRoutes(id: String? = null, askParameters: Boolean = false) = startActivity(
     Intent(this, MikaTasksActivity::class.java).putExtra("routeId", id).putExtra("askParameters", askParameters).apply {
@@ -90,7 +98,7 @@ private fun DockRoute.status() = if (stopping) "正在停止" else when (phase) 
 /** 成功和未完成同时用文字与底色区分；状态由服务回执驱动。 */
 @Composable private fun RouteStatus(row: DockRoute, compact: Boolean = false) {
     val color = when (row.phase) {
-        Phase.Ready -> DockColors.Mint
+        Phase.Ready -> DockColors.Success
         Phase.Failed -> DockColors.Error
         else -> DockColors.Amber
     }
@@ -100,7 +108,7 @@ private fun DockRoute.status() = if (stopping) "正在停止" else when (phase) 
             Phase.Trial -> "试查中"
             Phase.Scope -> "待确认"
             Phase.Checking -> "验证中"
-            Phase.Ready -> row.status()
+            Phase.Ready -> if (row.isTemplate) "已保存" else "复验通过"
             Phase.Running -> "查询中"
             Phase.Stopped -> "已停止"
             Phase.Failed -> "未完成"
@@ -109,19 +117,6 @@ private fun DockRoute.status() = if (stopping) "正在停止" else when (phase) 
             style = MaterialTheme.typography.labelLarge)
     }
 }
-
-/** 票面来源采用实际启动包的应用名称，便于用户核对本次路线。 */
-@Composable private fun RouteSource(row: DockRoute) {
-    val pkg = row.sourcePackage ?: row.route?.packages?.lastOrNull() ?: return
-    val manager = LocalContext.current.packageManager
-    val name = remember(pkg, manager) {
-        try { manager.getApplicationLabel(manager.getApplicationInfo(pkg, 0)).toString() }
-        catch (_: android.content.pm.PackageManager.NameNotFoundException) { pkg }
-    }
-    Text("来源 · $name", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-}
-
-private fun resultTime(row: DockRoute) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(row.resultAt))
 
 /** 详情页中的返回操作指向对应实体。 */
 internal val DockRoute.detailBackLabel: String
@@ -132,15 +127,68 @@ internal val DockRoute.detailBackLabel: String
     }
 
 private val quotedPageTitle = Regex("""当前页(?:面)?标题\s*[为是：:]?\s*[「“"]([^」”"\n]+)[」”"]""")
-/** 返回路线最近结果的一行摘要；详细回执留在路线详情。 */
-internal fun DockRoute.catalogSummary(): String {
+private val legacyDivergedPattern = Regex("""^(第\s*\d+\s*步)未匹配。\s*预期：.*?当前页面：\s*([^。（:\s]+)""", RegexOption.DOT_MATCHES_ALL)
+private val currentPagePkgPattern = Regex("""（?当前页面：\s*([a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+)）?""")
+
+/**
+ * 将底层回放断点中的工具函数名、英文断言和包名收敛为用户可读文案；
+ * 对已落盘的旧回执（含 phone_tap 与包名）同样在展示入口转换。
+ */
+internal fun readableRouteIssue(context: Context?, raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    fun appLabel(pkg: String): String? {
+        if (pkg == "无法读取" || pkg == "未知应用" || pkg == "unknown") return null
+        val pm = context?.packageManager ?: return pkg.takeIf { '.' !in it }
+        return try {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+            null
+        }
+    }
+    legacyDivergedPattern.find(trimmed)?.let { match ->
+        val step = match.groupValues[1]
+        val app = appLabel(match.groupValues[2])
+        val where = if (!app.isNullOrBlank()) "（当前停留在「$app」）" else ""
+        return "${step}页面与上次记录不一致$where，未能自动完成核验。"
+    }
+    currentPagePkgPattern.find(trimmed)?.let { match ->
+        val pkg = match.groupValues[1]
+        val app = appLabel(pkg)
+        val hasParens = match.value.startsWith("（") && match.value.endsWith("）")
+        val replacement = when {
+            !app.isNullOrBlank() && hasParens -> "（当前停留在「$app」）"
+            !app.isNullOrBlank() -> "当前停留在「$app」"
+            else -> ""
+        }
+        return trimmed.replaceFirst(match.value, replacement)
+    }
+    return trimmed.replace("（个人页面内容已隐藏）", "")
+}
+
+/** 返回路线最近结果的一行摘要；避免与右侧状态胶囊重复表达同一状态。 */
+internal fun DockRoute.catalogSummary(context: Context? = null): String {
     if (phase == Phase.Failed) {
         if (issue.contains("没有能用的主模型")) return "缺少可用模型"
-        return issue.lineSequence().firstOrNull { it.isNotBlank() }?.substringBefore('。')?.ifBlank { null } ?: "查看未完成原因"
+        val clean = readableRouteIssue(context, issue)
+        return clean.lineSequence().firstOrNull { it.isNotBlank() }?.substringBefore('。')?.ifBlank { null } ?: "查看未完成原因"
     }
     if (phase != Phase.Ready) return when (phase) {
         Phase.Draft -> "打开后继续试查"
-        Phase.Scope -> "确认本次查询的范围"
+        Phase.Scope -> {
+            val pkg = sourcePackage ?: route?.packages?.lastOrNull()
+            val appName = pkg?.let { p ->
+                context?.packageManager?.let { pm ->
+                    runCatching { pm.getApplicationLabel(pm.getApplicationInfo(p, 0)).toString() }.getOrNull()
+                }
+            }
+            when {
+                !appName.isNullOrBlank() && sampleAt > 0 -> "$appName · ${formatTimestamp(sampleAt)}"
+                !appName.isNullOrBlank() -> appName
+                sampleAt > 0 -> formatTimestamp(sampleAt)
+                else -> "已读取首次结果"
+            }
+        }
         Phase.Stopped -> "可在详情中继续"
         else -> "查看执行进度"
     }
@@ -183,7 +231,6 @@ internal fun DockRoute.catalogSummary(): String {
                 Icon(androidx.compose.material.icons.Icons.Rounded.MoreVert, "${title}的更多操作")
             }
             DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem(text = { Text("查看详情") }, onClick = { menu = false; context.openRoutes(id = row.id) })
                 if (row.taskId.isNotEmpty()) DropdownMenuItem(text = { Text("查看执行过程") }, onClick = {
                     menu = false
                     context.openTaskDetail(row.taskId, if (row.isTemplate) "返回模板库" else "返回模板草稿", row.id)
@@ -200,40 +247,22 @@ internal fun DockRoute.catalogSummary(): String {
             }
         }
     }
-    if (isDraft) {
-        DockCardFrame(modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "打开需求草稿", onClick = open),
-            shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(reviewedRouteTitle(title), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    ReviewedStage("待试查", DockColors.Amber, DockColors.AmberSoft)
-                    more()
-                }
-                Text(title, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 10.dp))
-                HorizontalDivider(color = DockColors.Outline)
-                ReviewedLink("继续试查", open)
-            }
-        }
-    } else {
-        TemplateListCard(title, remember(row) { row.catalogSummary() }, open) {
-            RouteStatus(row, compact = true)
-            more()
-        }
-    }
+    TemplateListCard(title, "", open, status = { RouteStatus(row, compact = true) }, trailing = more)
     if (problem.isNotBlank()) Text(problem, color = DockColors.Error)
 }
 
 /** 单次确认同时说明停止和删除后果；实例、模板和草稿各自独立。 */
 @Composable private fun RouteRemoval(row: DockRoute, dismiss: () -> Unit, confirm: () -> Unit) {
     val type = if (row.isTemplate) "模板" else if (row.isCard) "卡片" else "草稿"
-    val item = if (row.phase == Phase.Draft && !row.saved) "「${reviewedRouteTitle(row.demand())}」草稿" else type
+    val consequence = when {
+        row.isTemplate -> "删除后，已创建的卡片仍可使用。"
+        row.busy -> "本次查询将停止。卡片及其已存结果将被删除。"
+        else -> "${type}及其已存结果将被删除。"
+    }
     DockDialog(
         onDismissRequest = dismiss,
-        title = if (row.busy) "停止任务并删除$type？" else "删除$item？",
-        message = if (row.isTemplate) "删除后，已创建的卡片仍可使用。" else
-            (if (row.busy) "当前任务将停止。" else "") + "将移除这份${type}及其已存结果。",
+        title = if (row.busy) "停止查询并删除${type}？" else "删除${type}？",
+        message = "「${row.demand()}」\n\n$consequence",
         confirmText = if (row.busy) "停止并删除" else "删除",
         confirmDestructive = true,
         dismissText = "取消",
@@ -269,6 +298,7 @@ internal fun DockRoute.catalogSummary(): String {
     var saving by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var confirmingStop by rememberSaveable(id) { mutableStateOf(false) }
     var adopting by rememberSaveable(id) { mutableStateOf(false) }
     var editingGoal by rememberSaveable(id) { mutableStateOf(false) }
     var updatedGoal by rememberSaveable(id) { mutableStateOf("") }
@@ -314,12 +344,36 @@ internal fun DockRoute.catalogSummary(): String {
         }
         return
     }
-    if (row != null && (editing || asking)) RouteParameters(row, editing, { editing = false; asking = false }) { values, ask ->
+    if (row != null && (editing || asking)) RouteParameters(
+        row = row,
+        edit = editing,
+        close = { editing = false; asking = false },
+        confirmLabel = when {
+            editing -> "保存"
+            row.isTemplate -> "创建并运行"
+            else -> "开始查询"
+        },
+    ) { values, ask ->
         if (editing) store.configure(row.id, values, ask)
         else if (row.isTemplate) id = store.createAndRun(row.id, values)
         else store.execute(row.id, values)
         editing = false; asking = false
     }
+    if (confirmingStop && row != null && row.busy && !row.stopping) DockDialog(
+        onDismissRequest = { confirmingStop = false },
+        title = "停止本次查询？",
+        message = "保留卡片和已存结果。",
+        confirmText = "停止查询",
+        dismissText = "取消",
+        onDismiss = { confirmingStop = false },
+        onConfirm = {
+            confirmingStop = false
+            routeActions.launch {
+                runCatching { withContext(Dispatchers.IO) { store.stop(row.id, expectedTaskId = row.taskId) } }
+                    .onFailure { issue = it.localizedMessage.orEmpty() }
+            }
+        },
+    )
     if (removing && row != null) RouteRemoval(row, { removing = false }) {
         removing = false
         routeActions.launch {
@@ -369,7 +423,16 @@ internal fun DockRoute.catalogSummary(): String {
             if (shell == com.wangzan101.mika.core.shell.BuiltinShellStatus.Connecting) Text("正在连接手机助手")
         }
         if (row.busy && !row.stopping) when (state) {
-            is TaskState.Running -> Text(state.narration ?: state.note)
+            is TaskState.Running -> {
+                val liveNote = (state.narration ?: state.note)
+                    .replace("按以往的做法操作", "")
+                    .removePrefix("Mika ")
+                    .removePrefix("Mika")
+                    .trim(' ', '，', '。', '·')
+                if (liveNote.isNotBlank()) {
+                    Text(liveNote, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+                }
+            }
             is TaskState.WaitingInput -> {
                 val question = askId
                 fun respond(value: String) {
@@ -428,7 +491,7 @@ internal fun DockRoute.catalogSummary(): String {
         if (row.askEachTime && row.slots.isNotEmpty()) asking = true else store.execute(row.id)
     }
 
-    // 本轮只替换已审核的路线阶段，其他任务、模板详情与专用范围选择仍进入原页面。
+    // 未保存的草稿、试查、范围确认、失败与停止走专用阶段页面；已保存模板与卡片统一进入下方新版通用详情页。
     if (row.sourceChoices.isEmpty() && !row.saved && row.phase == Phase.Draft) {
         ReviewedDraft(row, close, { store.restartTrial(row.id, row.goal) }, editDemand, { removing = true })
         return
@@ -443,214 +506,361 @@ internal fun DockRoute.catalogSummary(): String {
     val reviewingScope = row.phase == Phase.Scope && !chooseIdentityScope && !(row.cardIntent?.price == true && row.price != null)
     if (row.sourceChoices.isEmpty() && !row.saved && (reviewingScope || row.phase == Phase.Ready && row.result.isNotBlank())) {
         ReviewedDecision(row, close, scopeText, { scopeText = it }, validate, saving, save) {
-            var showActions by rememberSaveable(row.id) { mutableStateOf(false) }
-            ReviewedLink(if (showActions) "收起试查操作" else "更多试查操作", { showActions = !showActions })
-            if (showActions) {
-                if (reviewingScope && scopeText.trim() != row.scope) TextButton({
-                    runCatching { store.saveScopeDraft(row.id, scopeText) }.onFailure { issue = it.localizedMessage.orEmpty() }
-                }, enabled = scopeText.isNotBlank() && scopeText.length <= 800) { Text("保存口径草稿") }
-                TextButton({ continuing = !continuing }) { Text("补充需求") }
-                if (continuing) {
-                    OutlinedTextField(direction, { direction = it }, label = { Text("还希望 Mika 做什么？") })
-                    TextButton({
-                        runCatching { store.continueExploration(row.id, direction.trim()); continuing = false }
-                            .onFailure { issue = it.localizedMessage.orEmpty() }
-                    }, enabled = direction.isNotBlank()) { Text("补充并重新试查") }
+            if (row.taskId.isNotBlank()) ReviewedLink("执行过程", showLog)
+            ReviewedActionGroup(row.id) {
+                ReviewedActionItem("编辑需求", editDemand)
+                if (reviewingScope && scopeText.trim() != row.scope && scopeText.isNotBlank() && scopeText.length <= 800) {
+                    ReviewedActionItem("暂存范围", {
+                        runCatching { store.saveScopeDraft(row.id, scopeText) }.onFailure { issue = it.localizedMessage.orEmpty() }
+                    })
                 }
-                ReviewedSecondary("编辑需求草稿", editDemand, editIcon = true)
-                if (reviewingScope && (row.route != null || task?.state is TaskState.Succeeded)) TextButton({
-                    routeActions.launch {
-                        runCatching { withContext(Dispatchers.IO) { store.recoverCandidate(row.id) } }
-                            .onFailure { issue = it.localizedMessage.orEmpty() }
+                ReviewedActionItem("补充需求", { continuing = !continuing })
+                if (continuing) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(direction, { direction = it }, Modifier.fillMaxWidth(), label = { Text("补充说明") })
+                        ReviewedPrimary("补充并重新试查", {
+                            runCatching { store.continueExploration(row.id, direction.trim()); continuing = false }
+                                .onFailure { issue = it.localizedMessage.orEmpty() }
+                        }, Modifier.fillMaxWidth(), enabled = direction.isNotBlank())
                     }
-                }) { Text("从原试查重新提取路线") }
-                if (row.taskId.isNotBlank()) TextButton(showLog) { Text("查看执行过程") }
-                TextButton({ removing = true }) { Text("删除草稿", color = DockColors.Error) }
+                }
+                if (reviewingScope && (row.route != null || task?.state is TaskState.Succeeded)) {
+                    ReviewedActionItem("从原记录重新提取", {
+                        routeActions.launch {
+                            runCatching { withContext(Dispatchers.IO) { store.recoverCandidate(row.id) } }
+                                .onFailure { issue = it.localizedMessage.orEmpty() }
+                        }
+                    })
+                }
+                ReviewedActionItem("删除草稿", { removing = true }, destructive = true)
             }
-            (issue.ifBlank { row.issue }).takeIf(String::isNotBlank)?.let { Text(it, color = DockColors.Error) }
+            readableRouteIssue(context, issue.ifBlank { row.issue }).takeIf(String::isNotBlank)?.let {
+                Text(it, color = DockColors.Error)
+            }
         }
         return
     }
-    if (row.isCard && row.phase == Phase.Ready && row.resultAt > 0 && row.result.isNotBlank()) {
-        ReviewedReceipt(row, close, editDemand, query) {
-            var showActions by rememberSaveable(row.id) { mutableStateOf(false) }
-            ReviewedLink(if (showActions) "收起路线操作" else "更多路线操作", { showActions = !showActions })
-            if (showActions) {
-                val newer = rows.find { it.id == row.templateId && it.isTemplate }
-                if (newer != null && (newer.version != row.version || newer.route?.id != row.route?.id))
-                    TextButton({ adopting = true }) { Text("采用 v${newer.version} 路线及默认参数") }
-                if (row.taskId.isNotBlank()) TextButton(showLog) { Text("查看执行过程") }
-                if (row.slots.isNotEmpty()) TextButton({ editing = true }) { Text("编辑卡片参数") }
-                TextButton({ removing = true }) { Text("删除卡片", color = DockColors.Error) }
+    if (row.sourceChoices.isEmpty() && !row.saved && row.phase in setOf(Phase.Failed, Phase.Stopped)) {
+        ReviewedFailed(
+            row = row,
+            errorText = readableRouteIssue(context, issue.ifBlank { row.issue }),
+            close = close,
+            editDemand = editDemand,
+            showLog = showLog.takeIf { row.taskId.isNotBlank() },
+            retry = { store.restartTrial(row.id, row.originalGoal ?: row.goal) },
+        ) {
+            ReviewedActionGroup(row.id) {
+                if (row.phase == Phase.Failed && row.route != null) {
+                    ReviewedActionItem("重新验证已存路线", {
+                        routeActions.launch {
+                            runCatching { withContext(Dispatchers.IO) { store.recheck(row.id) } }
+                                .onFailure { issue = it.localizedMessage.orEmpty() }
+                        }
+                    })
+                    if (store.alternativeFor(row, rows) != null) {
+                        ReviewedActionItem("改用同需求的已存路线", {
+                            routeActions.launch {
+                                try { withContext(Dispatchers.IO) { store.recheckWithAlternative(row.id) } }
+                                catch (e: IllegalStateException) { issue = e.localizedMessage.orEmpty() }
+                            }
+                        })
+                    }
+                }
+                if (row.phase == Phase.Failed && (row.route != null || task?.state is TaskState.Succeeded)) {
+                    ReviewedActionItem("从原记录重新提取", {
+                        routeActions.launch {
+                            runCatching { withContext(Dispatchers.IO) { store.recoverCandidate(row.id) } }
+                                .onFailure { issue = it.localizedMessage.orEmpty() }
+                        }
+                    })
+                }
+                ReviewedActionItem("补充需求", { continuing = !continuing })
+                if (continuing) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(direction, { direction = it }, Modifier.fillMaxWidth(), label = { Text("补充说明") })
+                        ReviewedPrimary("补充并重新试查", {
+                            runCatching { store.continueExploration(row.id, direction.trim()); continuing = false }
+                                .onFailure { issue = it.localizedMessage.orEmpty() }
+                        }, Modifier.fillMaxWidth(), enabled = direction.isNotBlank())
+                    }
+                }
+                ReviewedActionItem("删除草稿", { removing = true }, destructive = true)
             }
-            (issue.ifBlank { row.issue }).takeIf(String::isNotBlank)?.let { Text(it, color = DockColors.Error) }
+        }
+        return
+    }
+    // 所有已保存的个人路线模板与运行卡片统一使用新版通用详情页布局。
+    if (row.saved && row.sourceChoices.isEmpty()) {
+        val source = row.sourcePackage ?: row.route?.packages?.lastOrNull()
+        val shownIssue = readableRouteIssue(context, issue.ifBlank { row.issue })
+        val newer = rows.find { it.id == row.templateId && it.isTemplate }
+        val hasNewer = row.isCard && !row.busy && newer != null && (newer.version != row.version || newer.route?.id != row.route?.id)
+        var moreMenu by remember(row.id) { mutableStateOf(false) }
+        val actionRows = buildList {
+            if (!row.busy && row.slots.isNotEmpty()) {
+                add(RouteMenuRow(Icons.Rounded.Settings, if (row.isTemplate) "编辑默认参数" else "编辑卡片参数") { editing = true })
+            }
+            if (hasNewer) {
+                add(RouteMenuRow(Icons.Rounded.Refresh, "采用新版路线及默认参数") { adopting = true })
+            }
+            if (!row.busy) {
+                add(RouteMenuRow(Icons.Rounded.Edit, "编辑需求草稿", editDemand))
+            }
+            if (row.taskId.isNotBlank()) {
+                add(RouteMenuRow(DockIcons.FileCode, "查看执行过程", showLog))
+            }
+        }
+        ReviewedRoutePage(
+            backLabel = if (row.isTemplate) "个人路线" else "空间",
+            close = close,
+            title = if (row.isTemplate) "模板详情" else "卡片详情",
+            trailing = {
+                Box {
+                    Surface(
+                        onClick = { moreMenu = true },
+                        shape = CircleShape,
+                        color = DockColors.Surface,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
+                        modifier = Modifier.size(40.dp).semantics { contentDescription = "更多操作" },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(DockIcons.MoreHoriz, null, Modifier.size(19.dp), tint = DockColors.Text)
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = moreMenu,
+                        onDismissRequest = { moreMenu = false },
+                        shape = RoundedCornerShape(14.dp),
+                        containerColor = DockColors.Surface,
+                    ) {
+                        if (row.isTemplate) {
+                            row.previousVersion?.let { previous ->
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp), tint = DockColors.Text) },
+                                    text = { Text("恢复上一版定义（v${previous.version}）", color = DockColors.Text) },
+                                    onClick = { moreMenu = false; store.restorePrevious(row.id) },
+                                )
+                                HorizontalDivider(Modifier.padding(vertical = 4.dp), thickness = 0.5.dp, color = DockColors.Outline)
+                            }
+                        }
+                        val deleteLabel = when {
+                            row.busy -> "停止并删除"
+                            row.isTemplate -> "删除模板"
+                            else -> "删除卡片"
+                        }
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Delete, null, Modifier.size(18.dp), tint = DockColors.Error) },
+                            text = { Text(deleteLabel, color = DockColors.Error) },
+                            onClick = { moreMenu = false; removing = true },
+                        )
+                    }
+                }
+            },
+            footer = {
+                when {
+                    row.busy -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        RouteSecondaryButton(
+                            label = if (row.stopping) "正在停止" else "停止查询",
+                            onClick = { confirmingStop = true },
+                            enabled = !row.stopping,
+                            modifier = Modifier.widthIn(min = 112.dp),
+                        )
+                        RoutePrimaryButton(
+                            label = "返回空间",
+                            onClick = close,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    row.isTemplate -> RoutePrimaryButton(
+                        label = "创建并运行",
+                        onClick = { asking = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = Icons.Rounded.Add,
+                    )
+                    else -> RoutePrimaryButton(
+                        label = if (row.openPageOnRun) "运行并打开目标页" else "重新查询",
+                        onClick = query,
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = if (row.openPageOnRun) null else Icons.Rounded.Refresh,
+                    )
+                }
+            },
+        ) {
+            RouteHeroCard(
+                row = row,
+                issueText = shownIssue,
+                liveContent = if (row.busy) ({ liveContent(row) }) else null,
+            )
+            if (row.result.isNotBlank()) {
+                RouteResultCard(
+                    key = "${row.id}:${row.resultAt}",
+                    title = when {
+                        row.isTemplate -> "复验结果"
+                        row.phase == Phase.Ready && row.resultGoal == row.demand() -> "本次结果"
+                        else -> "上次成功结果"
+                    },
+                    sourcePackage = source,
+                    timestamp = row.resultAt,
+                    rawText = row.result,
+                    resultGoal = row.resultGoal,
+                    currentGoal = row.demand(),
+                    scopeNote = row.scope,
+                )
+            }
+            if (row.lastAnswer.isNotBlank()) {
+                RouteResultCard(
+                    key = "${row.id}:lastAnswer",
+                    title = "本次答复 · 未通过复验",
+                    sourcePackage = source,
+                    timestamp = 0L,
+                    rawText = row.lastAnswer,
+                )
+            }
+            RouteActionCard(actionRows)
+            if (row.busy && !row.stopping) {
+                Text(
+                    text = "返回空间后，查询会继续。",
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    fontSize = 13.sp,
+                    color = DockColors.Muted,
+                )
+            }
         }
         return
     }
 
-    Surface(color = DockColors.Background, modifier = Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 18.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(close) { Text("返回卡坞") }
-                Text("Mika", color = DockColors.Muted, style = MaterialTheme.typography.labelLarge)
-            }
-            HorizontalDivider(color = DockColors.Outline)
-            Text(when {
-                row.isTemplate -> "模板详情"
-                row.saved -> "卡片详情"
-                row.phase == Phase.Draft -> "需求草稿"
-                row.busy -> "后台试查"
-                else -> "试查结果"
-            }, modifier = Modifier.padding(top = 16.dp), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (row.sourceChoices.isNotEmpty()) {
-                    Text("从哪个应用打开官方取件页？")
+    // 未保存的特殊路线分支（来源选择、身份核验范围、价格口径等），统一沿用单层顶栏。
+    val specialTitle = when {
+        row.phase == Phase.Draft -> "需求草稿"
+        row.busy -> "后台试查"
+        else -> "试查结果"
+    }
+    val footerLabel = when {
+        row.busy -> "返回模板草稿"
+        row.phase == Phase.Draft -> "开始试查"
+        row.phase == Phase.Scope -> "确认并复验"
+        row.phase == Phase.Ready -> "保存路线模板"
+        row.phase in setOf(Phase.Failed, Phase.Stopped) -> "重新试查"
+        else -> "开始查询"
+    }
+    ReviewedRoutePage(
+        backLabel = "个人路线",
+        close = close,
+        title = specialTitle,
+        footer = if (!chooseIdentityScope && row.sourceChoices.isEmpty()) ({
+            RoutePrimaryButton(
+                label = footerLabel,
+                onClick = {
+                    when {
+                        row.busy -> close()
+                        row.phase == Phase.Draft -> store.restartTrial(row.id, row.goal)
+                        row.phase == Phase.Scope -> validate()
+                        row.phase == Phase.Ready -> save()
+                        row.phase in setOf(Phase.Failed, Phase.Stopped) -> store.restartTrial(row.id, row.originalGoal ?: row.goal)
+                        else -> query()
+                    }
+                },
+                enabled = !saving && (if (row.phase == Phase.Scope) scopeText.isNotBlank() && scopeText.length <= 800 else true),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }) else null,
+    ) {
+        RouteHeroCard(
+            row = row,
+            issueText = readableRouteIssue(context, issue.ifBlank { row.issue }),
+            liveContent = if (row.busy) ({ liveContent(row) }) else null,
+        )
+        if (row.sourceChoices.isNotEmpty()) {
+            DockCardFrame(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("从哪个应用打开官方取件页？", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     row.sourceChoices.forEach { pkg ->
-                        val name = context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
-                        OutlinedButton({ store.chooseSource(row.id, pkg) }) { Text(name) }
+                        val name = reviewedSourceName(pkg)
+                        OutlinedButton({ store.chooseSource(row.id, pkg) }, modifier = Modifier.fillMaxWidth()) { Text(name) }
                     }
                 }
-                if (row.phase == Phase.Scope) row.cardIntent?.let { kind ->
-                    Text(kind.summary, style = MaterialTheme.typography.titleSmall)
+            }
+        }
+        if (row.phase == Phase.Scope) row.cardIntent?.let { kind ->
+            DockCardFrame(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(kind.summary, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     row.price?.let { Text("${it.key.product} · ${it.key.variant} · ${it.key.label} ${it.display}") }
                 }
-                RouteStatus(row)
-                Text(row.demand(), style = MaterialTheme.typography.titleMedium)
-                if (row.saved) Text("v${row.version} · " + (if (row.slots.isEmpty()) "固定路线" else "${row.slots.size} 个查询参数"),
-                    style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
-                if (row.isTemplate) {
-                    if (row.slots.isNotEmpty()) TextButton({ editing = true }) { Text("编辑默认参数") }
-                    row.previousVersion?.let { previous ->
-                        TextButton({ store.restorePrevious(row.id) }) { Text("恢复 v${previous.version} 定义") }
-                    }
-                }
-                if (!row.saved && row.busy && !row.stopping) {
-                    // 步骤只根据持久化阶段点亮，避免把模型的意图当成已完成的操作。
-                    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("✓   已提交需求", color = DockColors.Mint)
-                        Text(if (row.phase == Phase.Checking) "✓   首次试查已取得答复" else "●   Mika 正在试做并读取结果",
-                            color = if (row.phase == Phase.Checking) DockColors.Mint else DockColors.Mint)
-                        Text(if (row.phase == Phase.Checking) "●   从应用入口重新验证" else "○   等待验证路线",
-                            color = if (row.phase == Phase.Checking) DockColors.Mint else DockColors.Muted)
-                    }
-                }
-                if (row.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (row.issue.isNotBlank()) Text(row.issue, color = DockColors.Error)
-                liveContent(row)
-                if (row.result.isNotBlank()) {
-                    Surface(color = DockColors.Surface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(if (row.isTemplate) "路线复验结果" else if (row.phase == Phase.Ready && row.resultGoal == row.demand()) "本次结果" else "上次成功结果",
-                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            RouteSource(row)
-                            Text("核对时间 · " + resultTime(row), style = MaterialTheme.typography.bodySmall)
-                            HorizontalDivider(color = DockColors.Amber.copy(alpha = .3f))
-                            if (row.resultGoal != row.demand()) Text(row.resultGoal, color = DockColors.Muted)
-                            MarkdownText(row.result, MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                }
-                if (row.lastAnswer.isNotBlank()) {
-                    Text("本次答复 · 未通过复验", style = MaterialTheme.typography.titleSmall)
-                    MarkdownText(row.lastAnswer, MaterialTheme.typography.bodyLarge)
-                }
-                if (row.sample.isNotBlank() && !row.saved) {
-                    Text(if (row.sampleVerified) "试查结果 · 已核实" else "试查答复", style = MaterialTheme.typography.titleSmall)
-                    RouteSource(row)
-                    if (row.sampleAt > 0) Text(DateFormat.getDateTimeInstance().format(Date(row.sampleAt)), style = MaterialTheme.typography.bodySmall)
-                    MarkdownText(row.sample, MaterialTheme.typography.bodyLarge)
-                }
-                if (row.phase == Phase.Scope) {
-                    RouteSource(row)
+            }
+        }
+        if (row.sample.isNotBlank()) {
+            RouteResultCard(
+                key = "${row.id}:sample:${row.sampleAt}",
+                title = if (row.sampleVerified) "试查结果 · 已核实" else "试查答复",
+                sourcePackage = row.sourcePackage ?: row.route?.packages?.lastOrNull(),
+                timestamp = row.sampleAt,
+                rawText = row.sample,
+            )
+        }
+        if (row.phase == Phase.Scope) {
+            DockCardFrame(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (chooseIdentityScope) {
-                        Text("请选择下次运行需要核实的结果。")
-                        OutlinedButton({ runCatching { store.confirmScope(row.id, LearnGate.IDENTITY_ARRIVAL_SCOPE) }
-                            .onFailure { issue = it.localizedMessage.orEmpty() } }) { Text("只验证打开身份码页") }
-                        OutlinedButton({ runCatching { store.continueExploration(row.id, "请继续核实身份码是否确实展示。") }
-                            .onFailure { issue = it.localizedMessage.orEmpty() } }) { Text("继续查明展示") }
+                        Text("请选择下次运行需要核实的结果。", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        OutlinedButton(
+                            onClick = { runCatching { store.confirmScope(row.id, LearnGate.IDENTITY_ARRIVAL_SCOPE) }.onFailure { issue = it.localizedMessage.orEmpty() } },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("只验证打开身份码页") }
+                        OutlinedButton(
+                            onClick = { runCatching { store.continueExploration(row.id, "请继续核实身份码是否确实展示。") }.onFailure { issue = it.localizedMessage.orEmpty() } },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("继续查明展示") }
                     } else if (row.cardIntent?.price == true && row.price != null) {
-                        Text(scopeText)
+                        Text(scopeText, style = MaterialTheme.typography.bodyMedium)
                         TextButton({ continuing = true }) { Text("更换商品、规格或价格口径") }
                     } else {
-                        OutlinedTextField(scopeText, { scopeText = it }, label = { Text("每次运行使用的查询口径") },
-                            modifier = Modifier.fillMaxWidth(), minLines = 2)
-                        if (scopeText.trim() != row.scope) TextButton({
-                            runCatching { store.saveScopeDraft(row.id, scopeText) }.onFailure { issue = it.localizedMessage.orEmpty() }
-                        }, enabled = scopeText.isNotBlank() && scopeText.length <= 800) { Text("保存口径草稿") }
-                    }
-                } else if (row.scope.isNotBlank()) Text("复查口径 · " + row.scope)
-                if (!row.saved && !row.busy && row.phase != Phase.Draft) {
-                    TextButton({ continuing = !continuing }) { Text("补充需求") }
-                    if (continuing) {
-                        OutlinedTextField(direction, { direction = it }, label = { Text("还希望 Mika 做什么，或刚才哪里不符合预期？") })
-                        TextButton({ runCatching { store.continueExploration(row.id, direction.trim()); continuing = false }.onFailure { issue = it.localizedMessage.orEmpty() } }, enabled = direction.isNotBlank()) { Text("补充并重新试查") }
-                    }
-                }
-                if (!row.busy) ReviewedSecondary("编辑需求草稿", { updatedGoal = row.demand(); editingGoal = true }, editIcon = true)
-                if (!row.saved && row.phase in setOf(Phase.Failed, Phase.Scope) &&
-                    (row.route != null || task?.state is TaskState.Succeeded))
-                    OutlinedButton({ routeActions.launch {
-                        runCatching { withContext(Dispatchers.IO) { store.recoverCandidate(row.id) } }
-                            .onFailure { issue = it.localizedMessage.orEmpty() }
-                    } }) { Text("从原试查重新提取路线") }
-                val newer = rows.find { it.id == row.templateId && it.isTemplate }
-                if (row.isCard && !row.busy && newer != null && (newer.version != row.version || newer.route?.id != row.route?.id))
-                    TextButton({ adopting = true }) { Text("采用 v${newer.version} 路线及默认参数") }
-                if (row.phase == Phase.Ready && !row.saved) {
-                    HorizontalDivider()
-                    Text("以后点这张卡", style = MaterialTheme.typography.titleMedium)
-                    Text("Mika 将重新执行「" + row.demand() + "」，并核对当次结果。")
-                }
-                if (row.taskId.isNotEmpty()) TextButton({ context.openTaskDetail(row.taskId, row.detailBackLabel, row.id) }) {
-                    Text("查看执行过程")
-                }
-                if (row.saved && !row.isTemplate && !row.busy && row.slots.isNotEmpty()) TextButton({ editing = true }) { Text("编辑卡片参数") }
-                if (row.phase == Phase.Failed && !row.saved && row.route != null) {
-                    TextButton({ routeActions.launch {
-                        runCatching { withContext(Dispatchers.IO) { store.recheck(row.id) } }
-                            .onFailure { issue = it.localizedMessage.orEmpty() }
-                    } }) { Text("重新验证路线") }
-                    if (store.alternativeFor(row, rows) != null) TextButton({
-                        routeActions.launch {
-                            try { withContext(Dispatchers.IO) { store.recheckWithAlternative(row.id) } }
-                            catch (e: IllegalStateException) { issue = e.localizedMessage.orEmpty() }
+                        OutlinedTextField(
+                            value = scopeText,
+                            onValueChange = { scopeText = it },
+                            label = { Text("每次运行使用的查询口径") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 2,
+                        )
+                        if (scopeText.trim() != row.scope) {
+                            TextButton(
+                                onClick = { runCatching { store.saveScopeDraft(row.id, scopeText) }.onFailure { issue = it.localizedMessage.orEmpty() } },
+                                enabled = scopeText.isNotBlank() && scopeText.length <= 800,
+                            ) { Text("保存口径草稿") }
                         }
-                    }) { Text("改用同需求的已存路线复验") }
+                    }
                 }
-                if (row.busy) TextButton({ routeActions.launch {
-                    runCatching { withContext(Dispatchers.IO) { store.stop(row.id, expectedTaskId = row.taskId) } }
-                        .onFailure { issue = it.localizedMessage.orEmpty() }
-                } }, enabled = !row.stopping) { Text(if (row.stopping) "正在停止" else "取消任务") }
-                TextButton({ removing = true }) { Text(when {
-                    row.busy -> "停止并删除"
-                    row.isTemplate -> "删除模板"
-                    row.saved -> "删除卡片"
-                    else -> "删除草稿"
-                }) }
-                if (issue.isNotBlank()) Text(issue, color = DockColors.Error)
             }
-            val label = when {
-                row.busy -> if (row.saved) "返回卡片空间" else "返回模板草稿"
-                row.phase == Phase.Draft -> "让 Mika 试查"
-                row.phase == Phase.Scope -> "按此口径验证模板"
-                row.isTemplate -> "创建并运行"
-                !row.saved && row.phase == Phase.Ready -> "保存路线模板"
-                !row.saved && row.phase in setOf(Phase.Failed, Phase.Stopped) -> "按原需求重新试查"
-                row.openPageOnRun -> "运行并打开目标页"
-                else -> "重新查询"
+        }
+        if (continuing && !row.busy) {
+            DockCardFrame(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("补充需求", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(direction, { direction = it }, Modifier.fillMaxWidth(), label = { Text("补充说明") })
+                    ReviewedPrimary("补充并重新试查", {
+                        runCatching { store.continueExploration(row.id, direction.trim()); continuing = false }
+                            .onFailure { issue = it.localizedMessage.orEmpty() }
+                    }, Modifier.fillMaxWidth(), enabled = direction.isNotBlank())
+                }
             }
-            if (!chooseIdentityScope && row.sourceChoices.isEmpty()) Button(onClick = { when {
-                row.busy -> close()
-                row.phase == Phase.Draft -> store.restartTrial(row.id, row.goal)
-                row.phase == Phase.Scope -> validate()
-                row.isTemplate -> asking = true
-                !row.saved && row.phase == Phase.Ready -> save()
-                !row.saved && row.phase in setOf(Phase.Failed, Phase.Stopped) -> store.restartTrial(row.id, row.originalGoal ?: row.goal)
-                else -> query()
-            } }, enabled = !saving && (if (row.phase == Phase.Scope) scopeText.isNotBlank() && scopeText.length <= 800 else true), shape = DockButtonShape,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).heightIn(min = 48.dp)) { Text(label) }
+        }
+        if (!row.busy) {
+            ReviewedActionGroup(row.id) {
+                ReviewedActionItem("编辑需求草稿", editDemand)
+                if (row.phase != Phase.Draft) {
+                    ReviewedActionItem("补充需求", { continuing = !continuing })
+                }
+                if (row.phase in setOf(Phase.Failed, Phase.Scope) && (row.route != null || task?.state is TaskState.Succeeded)) {
+                    ReviewedActionItem("从原试查重新提取路线", {
+                        routeActions.launch {
+                            runCatching { withContext(Dispatchers.IO) { store.recoverCandidate(row.id) } }
+                                .onFailure { issue = it.localizedMessage.orEmpty() }
+                        }
+                    })
+                }
+                if (row.taskId.isNotEmpty()) ReviewedActionItem("查看执行过程", showLog)
+                ReviewedActionItem("删除草稿", { removing = true }, destructive = true)
+            }
         }
     }
 }
@@ -660,14 +870,29 @@ internal fun DockRoute.catalogSummary(): String {
     confirmLabel: String = if (edit) "保存" else "开始查询", submit: (List<String>, Boolean) -> Unit) {
     var values by rememberSaveable(row.id) { mutableStateOf(ArrayList(row.slots)) }
     var ask by remember(row) { mutableStateOf(row.askEachTime) }
+    var submitting by remember(row.id, edit) { mutableStateOf(false) }
     DockDialog(
-        onDismissRequest = close,
-        title = if (edit) "编辑卡片参数" else if (confirmLabel == "创建并运行") "从模板创建卡片" else "本次查询参数",
+        onDismissRequest = { if (!submitting) close() },
+        title = when {
+            edit -> if (row.isTemplate) "编辑默认参数" else "编辑卡片参数"
+            confirmLabel == "创建并运行" -> "从模板创建卡片"
+            else -> "本次查询参数"
+        },
         confirmText = confirmLabel,
-        confirmEnabled = values.none(String::isBlank) && row.demand(values).length <= RemoteTaskService.MAX_GOAL,
+        confirmEnabled = !submitting && values.none(String::isBlank) && row.demand(values).length <= RemoteTaskService.MAX_GOAL,
         dismissText = "取消",
-        onDismiss = close,
-        onConfirm = { submit(values.map(String::trim), ask) },
+        onDismiss = { if (!submitting) close() },
+        onConfirm = {
+            if (!submitting) {
+                submitting = true
+                try {
+                    submit(values.map(String::trim), ask)
+                } catch (e: Exception) {
+                    submitting = false
+                    throw e
+                }
+            }
+        },
     ) {
         Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(row.demand(values), style = MaterialTheme.typography.bodyMedium, color = DockColors.Text)

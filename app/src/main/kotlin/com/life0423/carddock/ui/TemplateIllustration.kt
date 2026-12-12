@@ -27,11 +27,11 @@ internal enum class TemplateCover(
     private val lightInk: Color,
     private val darkInk: Color,
 ) {
-    Empty("菜鸟", "核验无待取件", Color(0xFFEEF3F8), Color(0xFF1A222E), Color(0xFF2B5C8F), Color(0xFF7CB2E8)),
+    Empty("菜鸟", "确认无待取件", Color(0xFFEEF3F8), Color(0xFF1A222E), Color(0xFF2B5C8F), Color(0xFF7CB2E8)),
     Parcels("菜鸟", "查看待取包裹", Color(0xFFEDF2F8), Color(0xFF1A212D), Color(0xFF2553E5), Color(0xFF7FA2FF)),
     Lunch("美团外卖", "按预算选午餐", Color(0xFFF8F3E8), Color(0xFF252017), Color(0xFFB56B12), Color(0xFFE6A84E)),
     Books("番茄小说", "找完结未读书", Color(0xFFF7EFEF), Color(0xFF261C1E), Color(0xFFB04A44), Color(0xFFE8867F)),
-    Order("美团外卖", "美团外卖订单", Color(0xFFF6F2E9), Color(0xFF241F17), Color(0xFF9C5D14), Color(0xFFE2A856));
+    Order("美团外卖", "外卖订单", Color(0xFFF6F2E9), Color(0xFF241F17), Color(0xFF9C5D14), Color(0xFFE2A856));
 
     val paper: Color
         @Composable get() = if (DockColors.isDark) darkPaper else lightPaper

@@ -4,6 +4,8 @@
     <string name="phone_intro">Mika 在一块单独的虚拟屏上替你操作 App,你可以照常用手机。为此要借用安卓自带的「USB 调试」和「无线调试」:配对一次就行,之后 Mika 会自动连接,不需要电脑。网页和文件类的事不受影响,不设置也能做。开发者选项里 Mika 没提到的开关都不要动,有的会清除手机数据。</string>
     <string name="phone_later">稍后再说</string>
     <string name="phone_bar_title">手机操作</string>
+    <string name="phone_connection_status">连接状态</string>
+    <string name="phone_copy_short">复制</string>
     <string name="phone_skip_note">也可以先跳过,只用上网、文件和聊天;第一次要操作 App 时会再提醒。</string>
     <string name="phone_unavailable">这个环境不能操作手机里的 App;聊天、网页、文件和计算照常可用。</string>
     <string name="phone_unavailable_reason">操作手机 App 要用到安卓的「开发者选项」和「无线调试」,这里两样都没有。</string>
@@ -57,6 +59,8 @@
     <string name="phone_port_invalid">冒号后面的数字不对</string>
     <string name="phone_working">正在配对并连接,几秒钟就好</string>
     <string name="phone_success">手机操作已经设置好了</string>
+    <string name="phone_compact_show_steps">查看配对步骤</string>
+    <string name="phone_compact_hide_steps">收起配对步骤</string>
     <string name="phone_success_note">请保持 USB 调试开启;手机重启后打开无线调试即可自动重连</string>
     <string name="phone_start_using">开始使用</string>
     <string name="done">完成</string>
@@ -172,4 +176,6 @@
     <string name="phone_root_note">检测到这台手机上有 su。用 root 启动的手机助手仍以同样的受限身份运行,权限和经无线调试启动时一样。</string>
     <string name="phone_root_entry_on">自动启动助手;root 命令已开启</string>
     <string name="phone_root_entry_off">自动启动助手;root 命令已关闭</string>
+    <string name="phone_pair_steps">配对步骤</string>
+    <string name="phone_reconnect_help">重启后如何重连？</string>
 </resources>

@@ -9,7 +9,7 @@ import com.life0423.carddock.platform.MeituanOrderTarget
 
 /** 首个真机模板仅证明明确空状态，不把未发现取件码当作没有包裹。 */
 val cainiaoEmptyTemplate = TemplateDefinition(
-    id = "cainiao-empty", title = "核验无待取件", kind = TemplateKind.EXPRESS,
+    id = "cainiao-empty", title = "确认无待取件", kind = TemplateKind.EXPRESS,
     description = "核验菜鸟取包裹页的明确空状态。先在我的中启用页面读取，试运行后 20 秒内手动切到目标页，再返回确认保存。",
     examplePrompt = "核验菜鸟暂无待取包裹",
     rule = RuleSpec(

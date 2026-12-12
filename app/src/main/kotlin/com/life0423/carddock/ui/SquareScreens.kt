@@ -75,7 +75,8 @@ internal fun SquareAccount(client: SquareClient, back: () -> Unit) {
     val (busy, error, act) = squareAction()
     LaunchedEffect(client) { act { client.restore() } }
     BackHandler(onBack = back)
-    val editingServer = endpoint.trim().trimEnd('/') != identity.endpoint
+    var editingServer by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = editingServer && !busy) { endpoint = identity.endpoint; editingServer = false }
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().imePadding()) {
         Row(
@@ -94,27 +95,34 @@ internal fun SquareAccount(client: SquareClient, back: () -> Unit) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", Modifier.size(18.dp), tint = DockColors.Text)
                 }
             }
-            Text("账号与服务器", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+            Text(when { identity.endpoint.isBlank() -> "连接服务器"; editingServer -> "更换服务器"; identity.accountId == null -> "登录"; else -> "账号" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
         }
         LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
                 DockCardFrame(shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        SettingsField("服务器地址", endpoint, { endpoint = it }, "square_endpoint",
-                            KeyboardType.Uri, !busy, hint = "https://")
-                        if (editingServer || identity.endpoint.isBlank()) {
+                        if (!editingServer && identity.endpoint.isNotBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(identity.endpoint, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                TextButton({ endpoint = identity.endpoint; editingServer = true }, enabled = !busy) { Text("更换") }
+                            }
+                        } else {
+                            SettingsField("服务器地址", endpoint, { endpoint = it }, "square_endpoint",
+                                KeyboardType.Uri, !busy, hint = "https://")
+                            if (identity.endpoint.isBlank()) Text("连接后可登录账号，浏览模板广场。", style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
                             if (editingServer && identity.accountId != null) Text("更换服务器后需要重新登录",
                                 style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
                             Button({
                                 focus.clearFocus()
                                 act {
                                     client.configure(endpoint)
+                                    editingServer = false
                                     endpoint = client.state.value.endpoint
                                     password = ""
                                 }
                             }, enabled = !busy && endpoint.isNotBlank(), shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("保存服务器", fontWeight = FontWeight.SemiBold) }
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (identity.endpoint.isBlank()) "保存并继续" else "保存地址", fontWeight = FontWeight.SemiBold) }
                         }
                     }
                 }
@@ -204,6 +212,8 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
     }
     val shown = when (page) { 1 -> favorites; 2 -> downloads; else -> entries }
     val browse = { page = 0 }
+    val needsServer = identity.endpoint.isBlank()
+    val openCatalog = { if (needsServer && page == 0) account = true else browse() }
     val search = { act { entries = client.search(query) } }
     LazyColumn(
         state = listState,
@@ -287,16 +297,13 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
         }
         if (error != null) item { Text(error, color = MaterialTheme.colorScheme.error) }
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (page == 0 && identity.endpoint.isBlank()) {
-            item { MarketEmpty(DockIcons.Layers, "连接模板广场",
-                "配置广场服务器") { account = true } }
+        if (page == 0 && needsServer) {
+            item { MarketEmpty(DockIcons.Layers, "未连接服务器", "连接服务器", openCatalog) }
         } else if (!busy && shown.isEmpty() && error == null) {
             item {
                 when (page) {
-                    1 -> MarketEmpty(DockIcons.Layers, "尚未收藏模板",
-                        "浏览广场", browse)
-                    2 -> MarketEmpty(DockIcons.Folder, "尚未下载模板",
-                        "浏览广场", browse)
+                    1 -> MarketEmpty(DockIcons.Layers, "暂无收藏", "浏览广场", browse)
+                    2 -> MarketEmpty(DockIcons.Folder, "暂无下载", "浏览广场", browse)
                     else -> if (query.isNotBlank()) MarketEmpty(Icons.Rounded.Search, "没有匹配的模板",
                         "清除搜索") { query = ""; act { entries = client.search("") } }
                     else MarketEmpty(DockIcons.Layers, "还没有公开模板",
@@ -313,7 +320,7 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
                 CAINIAO_PACKAGE -> "菜鸟"
                 FANQIE_PACKAGE -> "番茄小说"
                 LUNCH_SOURCE, MEITUAN_PACKAGE -> "美团外卖"
-                else -> if (id?.startsWith("demo.") == true) "模拟设备 · 演示" else base?.title ?: entry.capability
+                else -> if (id?.startsWith("demo.") == true) "演示数据" else base?.title ?: entry.capability
             }
             val fields = candidate?.rule?.steps?.filterIsInstance<RuleStep.ReadField>().orEmpty()
             val saved = favorites.any { it.id == entry.id }
@@ -387,17 +394,17 @@ internal fun SquareMarket(client: SquareClient, catalog: List<TemplateDefinition
 @Composable
 private fun MarketEmpty(icon: ImageVector, title: String, actionLabel: String, action: () -> Unit) {
     DockCardFrame(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Box(
-                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)).background(DockColors.AccentSoft),
+                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(11.dp)).background(DockColors.AccentSoft),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, null, Modifier.size(21.dp), tint = DockColors.Mint)
+                Icon(icon, null, Modifier.size(30.dp), tint = DockColors.Mint)
             }
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
             Button(
                 onClick = action,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                modifier = Modifier.widthIn(min = 168.dp).heightIn(min = 52.dp),
                 shape = RoundedCornerShape(12.dp),
             ) { Text(actionLabel, fontWeight = FontWeight.SemiBold) }
         }

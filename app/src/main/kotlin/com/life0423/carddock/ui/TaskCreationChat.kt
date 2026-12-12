@@ -5,55 +5,113 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.life0423.carddock.ai.ModelSettings
 import com.life0423.carddock.ai.TaskEvidenceKind
 import com.life0423.carddock.core.model.GuidedComparison
 import com.life0423.carddock.core.session.PrototypeActions
 import com.life0423.carddock.platform.routes.PageRouteActivity
 import com.life0423.carddock.platform.routes.TaskPageEvidence
+import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 import kotlinx.serialization.json.Json
 import java.text.DateFormat
 import java.util.Date
 
 @Composable
-private fun CreationHeader(title: String, back: () -> Unit, action: String, onAction: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = DockColors.Text)
-        TextButton(onClick = onAction) { Text(action) }
+private fun CreationHeader(title: String, back: () -> Unit, action: String? = null, onAction: (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Surface(
+            onClick = back,
+            modifier = Modifier.size(36.dp),
+            shape = CircleShape,
+            color = DockColors.Surface,
+            border = BorderStroke(0.6.dp, DockColors.Outline),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", Modifier.size(18.dp), tint = DockColors.Text)
+            }
+        }
+        Text(
+            text = title,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = DockColors.Text,
+        )
+        if (action != null && onAction != null) {
+            TextButton(onClick = onAction) {
+                Text(action, color = DockColors.Accent, fontWeight = FontWeight.Medium)
+            }
+        }
     }
 }
 
 @Composable
 internal fun TaskCreationHistory(chats: AssistantConversations, open: (String) -> Unit, create: () -> Unit, back: () -> Unit) {
     BackHandler(onBack = back)
-    Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding()) {
-        CreationHeader("建卡会话", back, "新建", create)
+    Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().navigationBarsPadding()) {
         val recent = chats.creations.values.sortedByDescending { it.messages.lastOrNull()?.time }
-        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (recent.isEmpty()) item { Text("发送第一个任务后，可以在这里接着聊。", color = DockColors.Muted) }
+        CreationHeader("建卡记录", back, if (recent.isNotEmpty()) "新建" else null, create)
+        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (recent.isEmpty()) item {
+                Spacer(Modifier.height(20.dp))
+                DockCardFrame(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(DockColors.SurfaceSubtle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(DockIcons.Conversation, null, Modifier.size(24.dp), tint = DockColors.Muted)
+                        }
+                        Text("暂无建卡记录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                        Button(
+                            onClick = create,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.padding(top = 4.dp).fillMaxWidth().heightIn(min = 46.dp),
+                        ) { Text("+ 新建任务卡", fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
             items(recent, key = { it.id }) { thread ->
-                Surface(shape = RoundedCornerShape(16.dp), color = DockColors.Surface) {
+                DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                     Column(Modifier.fillMaxWidth().clickable { open(thread.id) }.padding(16.dp)) {
-                        Text(thread.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        Text(thread.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(4.dp))
                         Text(when {
                             thread.cardId != null -> "已建卡"
@@ -126,13 +184,44 @@ internal fun TaskCreationChat(id: String, chats: AssistantConversations, actions
             if (saved == null && plan != null && evidence == null && thread.trialId == null && error == null) thread.messages.lastIndex else thread.messages.size)
     }
     Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().imePadding()) {
-        CreationHeader("创建任务卡", onBack, "历史", onHistory)
+        CreationHeader("新建任务卡", onBack, "记录", onHistory)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (thread.messages.isEmpty()) item {
-                Text("你想让任务卡帮你查什么？", style = MaterialTheme.typography.headlineSmall, color = DockColors.Text)
-                Spacer(Modifier.height(10.dp))
-                Text("说说在哪个应用、关注什么变化。我会先说出我的理解，你确认后再去查看。", color = DockColors.Muted)
+                Spacer(Modifier.height(20.dp))
+                DockCardFrame(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(DockColors.AccentSoft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Edit, null, Modifier.size(24.dp), tint = DockColors.Accent)
+                        }
+                        Text("想查什么？", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                        listOf("查看菜鸟待取包裹", "追踪番茄小说最新章节").forEach { sample ->
+                            Surface(
+                                onClick = {
+                                    input = sample
+                                    chats.drafts.edit().putString(draftKey, sample).apply()
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = DockColors.AccentSoft,
+                            ) {
+                                Text(
+                                    text = sample,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = DockColors.Accent,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
             }
             items(thread.messages) { message ->
                 Box(Modifier.fillMaxWidth(), contentAlignment = if (message.mine) Alignment.CenterEnd else Alignment.CenterStart) {
@@ -218,27 +307,80 @@ internal fun TaskCreationChat(id: String, chats: AssistantConversations, actions
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (error != null) Text(error, color = DockColors.palette.error)
                     if (thread.pendingRequest != null && !busy) {
-                        Row {
-                            TextButton(onClick = { chats.planCreation(id, null) }) { Text("重新发送给模型") }
-                            TextButton(onClick = onSettings) { Text("模型设置") }
+                        var modelMissing by remember(error) { mutableStateOf(false) }
+                        LaunchedEffect(error) {
+                            val readError = updateModelSettings { modelMissing = ModelSettings(context).load() == null }
+                            if (readError != null) modelMissing = true
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { chats.planCreation(id, null) }) { Text("重试") }
+                            if (modelMissing) {
+                                TextButton(onClick = onSettings) { Text("前往配置模型", color = DockColors.Accent) }
+                            }
                         }
                     }
                 }
             }
         }
-        if (saved == null) Surface(color = DockColors.Surface) {
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                OutlinedTextField(input, { input = it; chats.drafts.edit().putString(draftKey, it).apply() }, Modifier.fillMaxWidth(),
-                    placeholder = { Text(if (thread.messages.isEmpty()) "描述你想查的任务" else "补充信息或修正理解") }, maxLines = 3,
-                    shape = RoundedCornerShape(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("仅将任务描述、修正及上一版理解发给已配置的模型。", Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                    TextButton(enabled = !busy && !sourceBusy && input.isNotBlank(), onClick = {
-                        focus.clearFocus()
-                        chats.planCreation(id, input)
-                        input = ""; chats.drafts.edit().remove(draftKey).apply()
-                    }) { Text("发送给模型") }
+        if (saved == null) Box(
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            val canSend = !busy && !sourceBusy && input.isNotBlank()
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = DockColors.Surface,
+                border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BasicTextField(
+                        value = input,
+                        onValueChange = { input = it; chats.drafts.edit().putString(draftKey, it).apply() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { contentDescription = if (thread.messages.isEmpty()) "描述你的需求" else "补充信息或修正理解" }
+                            .padding(vertical = 8.dp),
+                        maxLines = 3,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = DockColors.Text),
+                        cursorBrush = SolidColor(DockColors.Accent),
+                        decorationBox = { inner ->
+                            Box {
+                                if (input.isEmpty()) {
+                                    Text(
+                                        text = if (thread.messages.isEmpty()) "描述你的需求" else "补充信息或修正理解",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = DockColors.Muted,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                    Surface(
+                        onClick = {
+                            if (canSend) {
+                                focus.clearFocus()
+                                chats.planCreation(id, input)
+                                input = ""; chats.drafts.edit().remove(draftKey).apply()
+                            }
+                        },
+                        enabled = canSend,
+                        modifier = Modifier.size(34.dp),
+                        shape = CircleShape,
+                        color = if (canSend) DockColors.Text else DockColors.SurfaceSubtle,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowUp,
+                                "发送",
+                                Modifier.size(18.dp),
+                                tint = if (canSend) DockColors.Background else DockColors.Muted,
+                            )
+                        }
+                    }
                 }
             }
         }

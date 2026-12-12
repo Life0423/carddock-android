@@ -88,7 +88,7 @@ internal fun ReviewedLink(label: String, onClick: () -> Unit, note: String? = nu
     }
 }
 
-/** 有证据时显示可扫读的列表，并保留完整证据的阅读入口。 */
+/** 有证据时显示可扫读的列表，并保留完整证据的阅读入口；传入 [badge] 时采用精简单行元数据栏避免标题重复。 */
 @Composable
 internal fun ReviewedResult(
     raw: String,
@@ -96,8 +96,10 @@ internal fun ReviewedResult(
     sourcePackage: String?,
     at: Long,
     title: String? = null,
+    badge: String? = null,
+    badgeVerified: Boolean = true,
     numbered: Boolean = false,
-    originalLabel: String = "查看结果原文",
+    originalLabel: String = "查看原文",
     verified: Boolean = true,
     expand: @Composable (String) -> Unit = { Text(it, style = MaterialTheme.typography.bodyMedium) },
 ) {
@@ -108,15 +110,43 @@ internal fun ReviewedResult(
     var showOriginal by rememberSaveable(raw) { mutableStateOf(false) }
     DockCardFrame(shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 6.dp)) {
-            Text(
-                title ?: if (data.labels.isNotEmpty()) "底部有 ${data.labels.size} 个标签" else "本次结果",
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-            )
-            Text(
-                if (at > 0) "$source · ${formatTimestamp(at)}" else source,
-                Modifier.padding(top = 4.dp, bottom = 12.dp),
-                style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
-            )
+            if (badge != null && title == null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        if (at > 0) "$source · ${formatTimestamp(at)}" else source,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DockColors.Muted,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Surface(
+                        color = if (badgeVerified) DockColors.SuccessSoft else DockColors.AmberSoft,
+                        shape = RoundedCornerShape(6.dp),
+                    ) {
+                        Text(
+                            badge,
+                            Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            color = if (badgeVerified) DockColors.Success else DockColors.Amber,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    title ?: if (data.labels.isNotEmpty()) "底部有 ${data.labels.size} 个标签" else "本次结果",
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    if (at > 0) "$source · ${formatTimestamp(at)}" else source,
+                    Modifier.padding(top = 4.dp, bottom = 12.dp),
+                    style = MaterialTheme.typography.bodySmall, color = DockColors.Muted,
+                )
+            }
             if (numbered && data.labels.isNotEmpty()) {
                 data.labels.forEachIndexed { index, label ->
                     val active = label == data.selected

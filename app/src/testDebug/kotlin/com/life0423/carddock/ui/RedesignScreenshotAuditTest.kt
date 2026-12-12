@@ -221,7 +221,7 @@ class RedesignScreenshotAuditTest {
                     FieldValue("station", "取件点", "东门菜鸟驿站"),
                 ),
                 fetchedAt = 1_765_100_000_000L,
-                sourceLabel = "模拟设备 · 演示数据",
+                sourceLabel = "演示数据",
             ),
         )
         compose.setContent {
