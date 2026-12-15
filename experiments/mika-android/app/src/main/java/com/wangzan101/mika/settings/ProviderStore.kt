@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.settings
 
 import android.content.Context
@@ -1220,8 +1221,11 @@ class ProviderStore(
             else ProviderConfig.Kind.of(endpoint.protocol) to endpoint.adapterBaseUrl
 
         /** 产品里的那份(App 建):配置在 files/settings 下,Key 用 Android 密钥库加密,用量记到 [usage]。 */
-        fun create(context: Context, usage: UsageSink, userAgent: String): ProviderStore =
-            ProviderStore(File(context.applicationContext.filesDir, "settings"), KeystoreKeyCipher(), usage, userAgent = userAgent)
+        fun create(context: Context, usage: UsageSink, userAgent: String, profile: String? = null): ProviderStore {
+            val prefix = profile?.let { "$it-" }.orEmpty()
+            return ProviderStore(File(context.applicationContext.filesDir, prefix + "settings"),
+                KeystoreKeyCipher(prefix + "mika-provider-keys"), usage, userAgent = userAgent)
+        }
 
         /** App 内共用的那份(经 [Owner] 给出)。 */
         fun get(context: Context): ProviderStore = (context.applicationContext as? Owner)?.providers

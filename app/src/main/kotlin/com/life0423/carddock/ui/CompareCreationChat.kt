@@ -6,14 +6,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,7 +27,9 @@ import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.model.CompareGroupField
 import com.life0423.carddock.core.session.PrototypeActions
+import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -40,17 +39,26 @@ import java.util.Date
 @Composable
 internal fun CompareCreationChat(
     id: String, actions: PrototypeActions, onBack: () -> Unit, onSaved: (String) -> Unit,
-    onChooseExisting: (() -> Unit)? = null, onModelSettings: (() -> Unit)? = null,
+    onChooseExisting: ((String) -> Unit)? = null, onModelSettings: ((String) -> Unit)? = null,
+    initialInput: String = "",
+    inputOrigin: String? = null,
+    existingGroups: Set<String>? = null,
+    onPrices: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val store = remember { CompareDrafts(context) }
-    var currentId by rememberSaveable(id) { mutableStateOf(id) }
+    val localSpace = LocalDockSpace.current
+    val store = remember(localSpace) { CompareDrafts(context, localSpace) }
+    var currentId by rememberSaveable(id) { mutableStateOf(store.resume(id, inputOrigin)) }
+    fun openModelSettings() { onModelSettings?.invoke(currentId) }
+    val model = creationModel(::openModelSettings, "助手需要配置模型才能拟定比较方案。设置完成后回来，输入的内容会留在这里。")
     var history by rememberSaveable { mutableStateOf(false) }
     key(currentId) {
         var draft by remember { mutableStateOf(store.load(currentId)) }
         var error by remember { mutableStateOf<String?>(null) }
         var busy by remember { mutableStateOf(false) }
-        var input by rememberSaveable { mutableStateOf("") }
+        var input by rememberSaveable { mutableStateOf(
+            draft.unsent.ifEmpty { if (currentId == id && draft.firstInput) initialInput else "" }
+        ) }
         var addMember by rememberSaveable { mutableStateOf(false) }
         var discard by remember { mutableStateOf<CompareDraft?>(null) }
         var cropEntry by rememberSaveable { mutableStateOf<String?>(null) }
@@ -64,14 +72,16 @@ internal fun CompareCreationChat(
         fun set(next: CompareDraft) { store.save(next); draft = next; error = null }
         fun send(text: String, retry: Boolean = false) {
             focus.clearFocus()
-            input = ""
-            val sent = draft.copy(prompts = if (retry) draft.prompts else draft.prompts + text, pending = true)
+            if (!retry) input = ""
+            val sent = draft.copy(prompts = if (retry) draft.prompts else draft.prompts + text, pending = true,
+                unsent = input, inputOrigin = null)
             set(sent)
             busy = true
             scope.launch {
                 try {
                     val request = sent.prompts.drop(sent.plannedThrough).joinToString("\n")
-                    set(sent.copy(plan = understandComparison(context, request, sent.plan), plannedThrough = sent.prompts.size, pending = false))
+                    val response = understandComparison(context, request, sent.plan)
+                    set(sent.copy(plan = response, plannedThrough = sent.prompts.size, pending = false, unsent = input))
                 }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { error = e.localizedMessage ?: "没有收到完整方案，请重试。" }
@@ -95,25 +105,27 @@ internal fun CompareCreationChat(
             cropUri = null; cropEntry = null
         }
 
-        Column(Modifier.fillMaxSize().background(DockColors.Background).safeDrawingPadding().imePadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
-                Text(if (history) "对比会话" else "创建对比组", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                if (!history) TextButton(enabled = !busy && !acquiring, onClick = { history = true }) { Text("历史") }
-            }
+        Column(Modifier.fillMaxSize().spaceBackdrop().safeDrawingPadding().imePadding()) {
             if (history) {
+                CreationHeader("对比会话", goBack)
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val records = store.history()
-                    if (records.isEmpty()) Text("发送第一个比较目标后，可以在这里继续。", color = DockColors.Muted)
+                    if (records.isEmpty()) EmptyCreationHistory("写下比较目标后，可以在这里继续。")
                     records.forEach { record ->
-                        Surface(shape = RoundedCornerShape(16.dp), color = DockColors.Surface) {
+                        DockCardFrame(Modifier.fillMaxWidth()) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(modifier = Modifier.weight(1f), onClick = {
+                                TextButton(modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(16.dp), onClick = {
                                     currentId = record.id; draft = record; history = false
                                 }) {
-                                    Column(Modifier.fillMaxWidth()) {
-                                        Text(record.name.ifBlank { record.plan?.goal ?: record.prompts.firstOrNull().orEmpty() })
-                                        Text(if (record.groupId != null) "已保存" else if (record.entries.isEmpty()) "等待确认方案"
+                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(record.unsent.ifBlank { record.name.ifBlank { record.plan?.goal ?: record.prompts.firstOrNull().orEmpty() } },
+                                            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.titleMedium, color = DockColors.Text)
+                                        Text(if (record.groupId != null) {
+                                            if (existingGroups != null && record.groupId !in existingGroups) "原卡组已移除" else "已保存"
+                                        } else if (record.unsent.isNotBlank()) "草稿" else if (record.pending) "等待重新获取方案"
+                                        else if (record.entries.isEmpty()) "等待确认方案"
                                             else "已确认 ${record.entries.count { it.confirmed }} / ${record.entries.size} 张",
                                             color = DockColors.Muted, style = MaterialTheme.typography.bodySmall)
                                     }
@@ -125,38 +137,58 @@ internal fun CompareCreationChat(
                     }
                 }
             } else {
+                CreationHeader("助手对比", goBack, onAction = { history = true }, enabled = !busy && !acquiring)
                 val scroll = rememberScrollState()
                 LaunchedEffect(active, draft.entries.size, draft.groupId) { scroll.scrollTo(0) }
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when {
                         draft.groupId != null -> {
                             Text(draft.name, style = MaterialTheme.typography.headlineSmall)
-                            Text("对比组已保存")
-                            Button(onClick = { onSaved(requireNotNull(draft.groupId)) }) { Text("打开对比组") }
+                            val savedId = requireNotNull(draft.groupId)
+                            if (existingGroups != null && savedId !in existingGroups) {
+                                Text("原卡组已移除", color = DockColors.Muted)
+                                Button(onClick = { currentId = java.util.UUID.randomUUID().toString() }) { Text("重新开始对比") }
+                            } else {
+                                Text("对比组已保存")
+                                Button(onClick = { onSaved(savedId) }) { Text("打开对比组") }
+                            }
                         }
                         draft.entries.isEmpty() -> {
                             if (draft.prompts.isEmpty()) {
-                                Text("你想比较什么？", style = MaterialTheme.typography.headlineSmall)
-                                Text("说说比较对象和你最关心的差别。", color = DockColors.Muted)
-                                if (onChooseExisting != null) OutlinedButton(onClick = onChooseExisting) { Text("选择已有卡片") }
+                                CreationIntro(
+                                    art = PaperArt.Deck,
+                                    question = "你想比较什么？",
+                                    guide = "说说比较对象和你最关心的差别。",
+                                    example = "同一家店的大份牛肉饭，美团和京东秒送哪边到手价更低？",
+                                )
+                                if (onPrices != null && (draft.inputOrigin == null || draft.inputOrigin == inputOrigin)) PaperActionTile("随手比价", PaperArt.Calculator,
+                                    Modifier.fillMaxWidth(), "回到这个卡组，直接记下各家的到手价", onPrices)
+                                if (onChooseExisting != null) PaperActionTile("选择已有卡片", PaperArt.Files,
+                                    Modifier.fillMaxWidth(), "用已保存的卡片进行对比") { onChooseExisting(currentId) }
                             } else {
-                                Text(draft.prompts.joinToString("\n"), color = DockColors.Muted)
+                                draft.prompts.forEach { prompt ->
+                                    CreationMessage(mine = true) { Text(prompt, style = MaterialTheme.typography.bodyLarge) }
+                                }
                                 if (!draft.pending && plan != null) {
-                                    Text("我理解的目标", color = DockColors.Muted, style = MaterialTheme.typography.labelLarge)
-                                    Text(plan.goal, style = MaterialTheme.typography.titleLarge)
-                                    Text("要解决的问题\n${plan.problem}")
-                                    Text("执行流程\n${plan.steps.joinToString(" -> ")}")
-                                    Text("比较口径\n${plan.criterion}")
-                                    if (plan.members.isNotEmpty()) Text(plan.members.joinToString("\n") { "• ${it.title}" })
-                                    if (plan.fields.isNotEmpty()) Text("共同字段 · " + plan.fields.joinToString("、") { it.name }, color = DockColors.Muted)
-                                    if (plan.question != null) Text(plan.question, color = DockColors.Mint)
-                                    else Button(onClick = { focus.clearFocus(); set(draft.start()) }, Modifier.fillMaxWidth()) {
-                                        Text("确认方案，开始第 1 张")
+                                    CreationMessage(mine = false) {
+                                        Text("我理解的目标", color = DockColors.Accent, style = MaterialTheme.typography.labelLarge)
+                                        Text(plan.goal, style = MaterialTheme.typography.titleLarge)
+                                        Text("要解决的问题\n${plan.problem}")
+                                        Text("执行流程\n${plan.steps.joinToString(" -> ")}")
+                                        Text("比较口径\n${plan.criterion}")
+                                        if (plan.members.isNotEmpty()) Text(plan.members.joinToString("\n") { "• ${it.title}" })
+                                        if (plan.fields.isNotEmpty()) Text("共同字段 · " + plan.fields.joinToString("、") { it.name }, color = DockColors.Muted)
+                                        if (plan.question != null) Text(plan.question, color = DockColors.Accent, style = MaterialTheme.typography.titleMedium)
+                                        else if (input.isNotBlank()) Text("有未发送的修改。发送或清空输入后再确认方案。", color = DockColors.Muted)
+                                        else Button(onClick = { focus.clearFocus(); set(draft.start()) },
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) {
+                                            Text("确认方案，开始第 1 张")
+                                        }
                                     }
                                 } else if (!busy) {
-                                    TextButton(onClick = { send(draft.prompts.last(), true) }) { Text("重新获取方案") }
-                                    if (onModelSettings != null) TextButton(onClick = onModelSettings) { Text("模型设置") }
+                                    TextButton(onClick = { model.submit { send(draft.prompts.last(), true) } }) { Text("重新获取方案") }
+                                    if (onModelSettings != null) TextButton(onClick = ::openModelSettings) { Text("模型设置") }
                                 }
                             }
                         }
@@ -233,8 +265,10 @@ internal fun CompareCreationChat(
                                 var app by rememberSaveable { mutableStateOf("") }
                                 var subject by rememberSaveable { mutableStateOf(draft.entries.last().member.subject) }
                                 Text("增加一个比较对象", style = MaterialTheme.typography.titleMedium)
-                                OutlinedTextField(app, { app = it }, Modifier.fillMaxWidth(), label = { Text("来源应用") }, singleLine = true)
-                                OutlinedTextField(subject, { subject = it }, Modifier.fillMaxWidth(), label = { Text("对象名称") }, singleLine = true)
+                                TextField(app, { app = it }, Modifier.fillMaxWidth(), label = { Text("来源应用") },
+                                    singleLine = true, shape = RoundedCornerShape(16.dp), colors = pickerFieldColors())
+                                TextField(subject, { subject = it }, Modifier.fillMaxWidth(), label = { Text("对象名称") },
+                                    singleLine = true, shape = RoundedCornerShape(16.dp), colors = pickerFieldColors())
                                 Row {
                                     TextButton(enabled = app.isNotBlank() && subject.isNotBlank(), onClick = {
                                         val member = CompareMember("${app.trim()} · ${subject.trim()}", app.trim(), subject.trim())
@@ -245,8 +279,9 @@ internal fun CompareCreationChat(
                                     TextButton(onClick = { focus.clearFocus(); addMember = false }) { Text("取消") }
                                 }
                             }
-                            OutlinedTextField(draft.name, { set(draft.copy(name = it.take(30))) }, Modifier.fillMaxWidth(),
-                                label = { Text("对比组名称") }, singleLine = true)
+                            TextField(draft.name, { set(draft.copy(name = it.take(30))) }, Modifier.fillMaxWidth(),
+                                label = { Text("对比组名称") }, singleLine = true,
+                                shape = RoundedCornerShape(16.dp), colors = pickerFieldColors())
                             Button(enabled = !busy && !addMember && draft.name.isNotBlank(), onClick = {
                                 focus.clearFocus()
                                 busy = true
@@ -263,30 +298,36 @@ internal fun CompareCreationChat(
                         }
                     }
                     error?.let { Text(it, color = DockColors.Error) }
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (busy && draft.entries.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                if (draft.entries.isEmpty()) Surface(color = DockColors.Surface) {
-                    Column(Modifier.padding(12.dp)) {
-                        OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth(), maxLines = 3,
-                            placeholder = { Text(if (draft.prompts.isEmpty()) "例如，比较两家店的牛肉饭到手价" else "补充信息或修改比较标准") })
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("只将比较目标和方案发给已配置的模型。", Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                            TextButton(enabled = !busy && input.isNotBlank(), onClick = { send(input.trim()) }) { Text("发送给模型") }
-                        }
-                    }
-                }
+                if (draft.entries.isEmpty()) AssistantComposer(
+                    value = input,
+                    onValueChange = {
+                        input = it
+                        draft = store.edit(draft, it, inputOrigin)
+                    },
+                    fieldModifier = Modifier.testTag("compare_prompt"),
+                    hint = if (draft.prompts.isEmpty()) "例如，比较两家店的牛肉饭到手价" else "补充信息或修改比较标准",
+                    busy = busy || model.configured == null,
+                    sendLabel = model.sendLabel,
+                    onSend = { focus.clearFocus(); model.submit { send(input.trim()) } },
+                    disclosure = if (model.configured == true) "只将比较目标和方案发给已配置的模型。"
+                        else "助手拟定方案需配置模型，未发送的文字会留在本机。",
+                )
             }
         }
 
         discard?.let { record ->
-            AlertDialog(onDismissRequest = { discard = null }, title = { Text("删除这个对比草稿？") },
-                text = { Text("尚未保存的成员读数和裁剪封面会一并删除。") },
-                confirmButton = { TextButton(onClick = {
+            DockDialog(onDismissRequest = { discard = null }, title = "删除这个对比草稿？",
+                message = if (record.entries.isEmpty()) "将删除这条草稿和本次输入。" else "尚未保存的成员读数和裁剪封面会一并删除。",
+                confirmText = "删除草稿", confirmDestructive = true,
+                onConfirm = {
                     store.discard(record); discard = null
-                    if (draft.id == record.id) draft = CompareDraft(currentId)
-                }) { Text("删除草稿") } },
-                dismissButton = { TextButton(onClick = { discard = null }) { Text("取消") } })
+                    if (draft.id == record.id) {
+                        draft = CompareDraft(currentId)
+                        input = if (currentId == id) initialInput else ""
+                    }
+                })
         }
     }
 }

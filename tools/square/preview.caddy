@@ -1,0 +1,10 @@
+handle_path /carddock/* {
+    request_body {
+        max_size 800KiB
+    }
+    reverse_proxy 127.0.0.1:18831 {
+        header_up -Cookie
+        header_up X-CardDock-Client {remote_host}
+        header_down -Set-Cookie
+    }
+}

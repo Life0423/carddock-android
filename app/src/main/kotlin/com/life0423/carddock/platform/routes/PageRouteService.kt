@@ -27,6 +27,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.life0423.carddock.core.model.PageNavigationStep
 import com.life0423.carddock.core.model.PageRoute
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import com.life0423.carddock.ui.theme.dockPaletteFor
 import com.life0423.carddock.MainActivity
@@ -99,7 +102,7 @@ class PageRouteService : AccessibilityService() {
         this.compareFields = compareFields
         this.latestChapter = latestChapter
         this.subject = subject?.trim()?.takeIf { it.isNotEmpty() }
-        if (taskHandoff) handoffBar("打开要检查的页面，准备好后交给卡坞。")
+        if (taskHandoff) handoffBar(if (compareFields.isEmpty()) "建卡请从首页记录路线。只看这次结果，可直接到目标页。" else "打开要检查的页面，准备好后交给卡坞。")
         else if (route == null) recordBar("选择前往目标页的入口")
         else replayRoute(route)
     }
@@ -282,7 +285,11 @@ class PageRouteService : AccessibilityService() {
                     else if (verifying) {
                         verified = route
                         returnToCardDock()
-                    } else show("已核对目标 · ${route.targetLabel}", listOf("收起" to ::stop, "返回卡坞" to ::returnToCardDock))
+                    } else {
+                        // 回放也须在页面特征匹配后交回原路线。只打开应用或中途取消不会产出回执。
+                        verified = route
+                        show("已核对目标 · ${route.targetLabel}", listOf("收起" to ::stop, "返回卡坞" to ::returnToCardDock))
+                    }
                 }
                 else -> if (taskHandoff && sample != null) handoffReplayFailed(result, route) else paused(result, route)
             }
@@ -719,7 +726,8 @@ class PageRouteService : AccessibilityService() {
     }
 
     companion object {
-        internal var instance: PageRouteService? = null
+        // 服务连接和返回设置页的顺序由系统决定，页面直接观察实际连接。
+        internal var instance by mutableStateOf<PageRouteService?>(null)
             private set
     }
 }

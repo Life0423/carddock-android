@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,6 +19,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.life0423.carddock.CardDockApplication
+import com.life0423.carddock.DockEntry
+import com.life0423.carddock.data.SpaceChoice
 import com.life0423.carddock.MainActivity
 import com.life0423.carddock.cainiaoSummaryTemplate
 import com.life0423.carddock.core.model.RunPhase
@@ -28,11 +31,27 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 import java.time.Duration
+
+/** 有内测服务配置的调试包从欢迎页进入游客空间，本机包则直接挂载。两者都等到控制器就绪。 */
+internal fun ComposeContentTestRule.awaitGuestSpace() {
+    val container = (RuntimeEnvironment.getApplication() as CardDockApplication).container
+    fun ready() = waitUntil(10_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        container.entry.value != DockEntry.Loading
+    }
+    ready()
+    if (container.entry.value == DockEntry.Welcome) {
+        runOnIdle { container.choose(SpaceChoice.Guest) }
+        ready()
+    }
+    check(container.workspace?.identity?.accountId == null && container.workspace != null)
+}
 
 /** Covers the real manifest Application, composition root, lifecycle and demo gateway. */
 @RunWith(RobolectricTestRunner::class)
@@ -43,18 +62,52 @@ class MainActivitySmokeTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
 
+    @org.junit.Before fun openSpace() = compose.awaitGuestSpace()
+
     private fun loadDemoSpace() = (compose.activity.application as CardDockApplication).container.controller.also { controller ->
         compose.waitUntil(10_000) {
             shadowOf(Looper.getMainLooper()).idle()
             !controller.state.value.loading
         }
         compose.onNodeWithTag("first_page").assertIsDisplayed()
-        compose.runOnIdle { controller.actions.resetDemo() }
+        compose.runOnIdle { controller.actions.resetDemo { } }
         compose.waitUntil(10_000) {
             shadowOf(Looper.getMainLooper()).idle()
             controller.state.value.cards.size == 2
         }
         compose.runOnIdle { controller.actions.dismissNotice() }
+    }
+
+    @Test
+    fun shareWaitsForOpenEditorAcrossRecreationAndIsConsumedOnce() {
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            !(compose.activity.application as CardDockApplication).container.controller.state.value.loading
+        }
+        fun send(url: String) {
+            compose.activityRule.scenario.onActivity { activity ->
+                androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                    .callActivityOnNewIntent(activity, Intent(Intent.ACTION_SEND)
+                        .setType("text/plain").putExtra(Intent.EXTRA_TEXT, url))
+            }
+            compose.waitForIdle()
+        }
+        val first = "https://example.test/first"
+        val second = "https://example.test/second"
+        val third = "https://example.test/third"
+        send(first)
+        compose.onNodeWithText(first).assertIsDisplayed()
+        send(second)
+        send(third)
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithText(first).assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.onNodeWithText(second).assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.onNodeWithText(third).assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithText("保存网页").assertDoesNotExist()
     }
 
     @Test
@@ -79,10 +132,42 @@ class MainActivitySmokeTest {
     }
 
     @Test
+    fun addingTemplatesFromWorkflowReturnsToTheNextStep() {
+        val controller = (compose.activity.application as CardDockApplication).container.controller
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            !controller.state.value.loading
+        }
+        compose.onNodeWithTag("space_switch").performClick()
+        compose.onNodeWithTag("space_Tasks").performClick()
+        listOf("待取快递", "外卖进度").forEachIndexed { index, title ->
+            compose.onNodeWithText("从模板开始").performClick()
+            compose.onNodeWithText("演示模板").performClick()
+            compose.onNodeWithText(title).performClick()
+            compose.onNodeWithTag("creator_trial").performClick()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                controller.state.value.draft?.preview != null
+            }
+            compose.onNodeWithTag("creator_save").performClick()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                controller.state.value.cards.size == index + 1
+            }
+            compose.onNodeWithTag("preview_back").performClick()
+            compose.onNodeWithText("创建第一个流程").assertIsDisplayed()
+        }
+        compose.onNodeWithText("待取快递").performClick()
+        compose.onNodeWithText("外卖进度").performClick()
+        compose.onNodeWithText("保存流程").assertIsDisplayed()
+    }
+
+    @Test
     fun orderedWorkflowUsesVerifiedCardsInSequenceAndSurvivesNavigation() {
         val controller = loadDemoSpace()
         val members = controller.state.value.cards.take(2)
-        compose.onNodeWithText("流程").performClick()
+        compose.onNodeWithTag("space_switch").performClick()
+        compose.onNodeWithTag("space_Tasks").performClick()
         compose.onNodeWithText(members.first().title).performClick()
         compose.onNodeWithText(members.first().title).assertIsOn()
         compose.onNodeWithText(members[1].title).assertIsOff()
@@ -96,8 +181,10 @@ class MainActivitySmokeTest {
                 .all { it.run?.phase == RunPhase.SUCCEEDED }
         }
         compose.onNodeWithText("全部 2 张卡已核验").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("卡片").performClick()
-        compose.onNodeWithText("流程").performClick()
+        compose.onNodeWithTag("space_switch").performClick()
+        compose.onNodeWithTag("space_Cards").performClick()
+        compose.onNodeWithTag("space_switch").performClick()
+        compose.onNodeWithTag("space_Tasks").performClick()
         compose.onNodeWithText("早间核验").assertIsDisplayed()
         compose.onNodeWithText("全部 2 张卡已核验").performScrollTo().assertIsDisplayed()
     }

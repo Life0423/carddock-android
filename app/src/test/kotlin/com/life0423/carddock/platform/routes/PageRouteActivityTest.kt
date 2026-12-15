@@ -2,7 +2,17 @@ package com.life0423.carddock.platform.routes
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
 import android.app.Application
+import android.os.Looper
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import com.life0423.carddock.core.model.PageNavigationStep
+import com.life0423.carddock.core.model.PageRoute
+import java.time.Duration
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
@@ -38,6 +48,48 @@ class PageRouteActivityTest {
             val screen = Robolectric.buildActivity(PageRouteActivity::class.java, intent).create().start().resume()
             assertEquals(component, shadowOf(screen.get()).nextStartedActivity.component)
             screen.get().finish()
+            screen.pause().stop().destroy()
+        } finally {
+            connection.destroy()
+        }
+    }
+
+    /** 回退到原应用后必须看到两个目标标记，未抵达时不应向卡片返回成功。 */
+    @Suppress("DEPRECATION")
+    @Test fun replayReturnsTheSavedDestinationOnlyOnceBothLabelsAreVisible() {
+        val connection = Robolectric.buildService(PageRouteService::class.java).create()
+        try {
+            val service = connection.get()
+            ReflectionHelpers.callInstanceMethod<Unit>(service, "onServiceConnected")
+            val component = ComponentName("example.reader", "example.reader.Main")
+            val pm = shadowOf(service.packageManager)
+            pm.addActivityIfNotPresent(component)
+            pm.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+            val route = PageRoute(component.packageName, "阅读", listOf(PageNavigationStep("书架")), "正在读", secondLabel = "收藏")
+            val window = AccessibilityWindowInfo.obtain()
+            val root = AccessibilityNodeInfo.obtain(View(service)).apply {
+                packageName = component.packageName
+                isVisibleToUser = true
+                text = "正在读"
+            }
+            shadowOf(window).setType(AccessibilityWindowInfo.TYPE_APPLICATION)
+            shadowOf(window).setRoot(root)
+            shadowOf(service).setWindowsOnDisplay(0, listOf(window))
+            val encoded = Json.encodeToString(route)
+            val intent = Intent(service, PageRouteActivity::class.java).putExtra(PageRouteActivity.ROUTE, encoded)
+            val screen = Robolectric.buildActivity(PageRouteActivity::class.java, intent).create().start().resume()
+            assertEquals(component, shadowOf(screen.get()).nextStartedActivity.component)
+            screen.pause()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+            assertNull(service.verified)
+            assertEquals(Activity.RESULT_CANCELED, shadowOf(screen.get()).resultCode)
+            root.contentDescription = "收藏"
+            shadowOf(window).setRoot(root)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+            assertEquals(route, service.verified)
+            screen.resume()
+            assertEquals(Activity.RESULT_OK, shadowOf(screen.get()).resultCode)
+            assertEquals(encoded, shadowOf(screen.get()).resultIntent.getStringExtra(PageRouteActivity.ROUTE))
             screen.pause().stop().destroy()
         } finally {
             connection.destroy()

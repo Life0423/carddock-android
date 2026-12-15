@@ -8,6 +8,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,7 +26,6 @@ import com.life0423.carddock.demo.TemplateCatalog
 import com.life0423.carddock.ui.theme.CardDockTheme
 import com.life0423.carddock.ui.theme.DockDialog
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -47,6 +48,19 @@ import org.robolectric.annotation.LooperMode
 class RedesignScreenshotAuditTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
+
+    // 插画从压缩图集异步解码。截取实际图层，避免将加载占位当作最终版面。
+    private fun waitForArt(art: PaperArt) {
+        try {
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithTag("paper_art_${art.name}", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            compose.captureScreen("missing_${art.name}")
+            throw AssertionError("未绘制 ${art.name}，见 missing_${art.name}.png", timeout)
+        }
+    }
 
     private fun showcaseState() = UiFixture.state(TemplateCatalog.templates).copy(
         cards = listOf(
@@ -130,6 +144,7 @@ class RedesignScreenshotAuditTest {
         val state = showcaseState()
         val actions = UiFixture.actions(mutableListOf())
         compose.setContent { CardDockApp(state, actions, darkThemeOverride = false) }
+        waitForArt(PaperArt.Parcel)
         compose.captureScreen("redesign_01_space_light")
 
         compose.onNodeWithTag("open_creator").performClick()
@@ -137,33 +152,54 @@ class RedesignScreenshotAuditTest {
         compose.onNodeWithTag("create_app").assertIsDisplayed()
         compose.onNodeWithTag("create_widget").assertIsDisplayed()
         compose.onNodeWithTag("create_card").assertIsDisplayed()
-        compose.onNodeWithTag("create_group").assertIsDisplayed()
+        compose.onNodeWithTag("create_app_group").assertIsDisplayed()
         compose.onNodeWithText("规划路线").assertDoesNotExist()
+        waitForArt(PaperArt.Apps)
+        waitForArt(PaperArt.Deck)
+        waitForArt(PaperArt.Widgets)
         compose.captureScreen("redesign_07_create_menu")
 
-        // 打开升级后的「创建对比组」弹窗（真实图标 + 圆形选择框）并截图验收
-        compose.onNodeWithTag("create_group").performClick()
+        compose.onNodeWithTag("create_app_group").performClick()
+        compose.onNodeWithTag("quick_group_search").assertIsDisplayed()
+        compose.onNodeWithTag("quick_group_existing").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭").performClick()
+
+        // 从卡组页进入助手，选择已有卡片后验收对比编辑器。
+        compose.onNodeWithTag("space_switch").performClick()
+        compose.onNodeWithTag("space_Groups").performClick()
+        compose.onNodeWithText("助手对比").performClick()
         compose.onNodeWithText("选择已有卡片").performClick()
         compose.onNodeWithTag("select_hero-parcel").performClick()
         compose.onNodeWithTag("select_lunch-meal").performClick()
         compose.captureScreen("redesign_12_group_editor")
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        // 系统返回由模态窗口先处理。直接调用 Activity 的分发器会越过弹窗，使后续页面一直被遮挡。
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.onNodeWithTag("group_name").assertDoesNotExist()
+        compose.onNodeWithContentDescription("返回").performClick()
 
         // 切到「流程」子页签截图验收
-        compose.onNodeWithText("流程").performClick()
+        compose.onNodeWithTag("space_switch").performClick()
+        compose.onNodeWithTag("space_Tasks").performClick()
         compose.captureScreen("redesign_13_space_tasks")
-        compose.onNodeWithText("卡片").performClick()
+        compose.onNodeWithTag("space_switch").performClick()
+        compose.onNodeWithTag("space_Cards").performClick()
 
         compose.onNodeWithTag("tab_assistant").performClick()
+        waitForArt(PaperArt.Messenger)
         compose.captureScreen("redesign_04_assistant")
 
         compose.onNodeWithTag("tab_templates").performClick()
         compose.onNodeWithTag("use_template_directions").assertIsDisplayed()
+        compose.waitForIdle()
+        waitForArt(PaperArt.Order)
+        waitForArt(PaperArt.Map)
+        waitForArt(PaperArt.Pickup)
+        waitForArt(PaperArt.Courier)
+        waitForArt(PaperArt.Train)
         compose.captureScreen("redesign_05_templates")
 
         compose.onNodeWithTag("tab_profile").performClick()
+        waitForArt(PaperArt.Notes)
         compose.captureScreen("redesign_06_profile")
     }
 
@@ -172,6 +208,7 @@ class RedesignScreenshotAuditTest {
         val actions = UiFixture.actions(mutableListOf())
         val emptyState = UiFixture.state(TemplateCatalog.templates).copy(cards = emptyList(), groups = emptyList())
         compose.setContent { CardDockApp(emptyState, actions, darkThemeOverride = false) }
+        waitForArt(PaperArt.Meal)
         compose.captureScreen("redesign_03_space_empty")
     }
 
@@ -183,7 +220,7 @@ class RedesignScreenshotAuditTest {
             page = PageTarget("https://example.com", 1_765_100_000_000L),
         )
         val state = UiFixture.state(TemplateCatalog.templates).copy(cards = listOf(webCard), groups = emptyList())
-        compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf()), darkThemeOverride = false) }
+        compose.setWebContent { CardDockApp(state, UiFixture.actions(mutableListOf()), darkThemeOverride = false) }
         compose.onNodeWithTag("preview_web-example").performClick()
         compose.onNodeWithTag("details_web-example").performClick()
         compose.onNodeWithTag("open_live_page").assertIsDisplayed()
@@ -192,7 +229,7 @@ class RedesignScreenshotAuditTest {
 
     @Test
     fun captureWebPageDialogWithBottomActionButtons() {
-        compose.setContent {
+        compose.setWebContent {
             CardDockTheme(darkTheme = false) {
                 WebPageDialog(
                     title = "example.com",
@@ -233,7 +270,7 @@ class RedesignScreenshotAuditTest {
                 )
             }
         }
-        compose.onNodeWithText("保存到空间").assertIsDisplayed()
+        compose.onNodeWithText("添加到卡坞").assertIsDisplayed()
         compose.captureScreen("redesign_11_creator_preview")
     }
 
@@ -245,7 +282,7 @@ class RedesignScreenshotAuditTest {
             page = PageTarget("https://fanqienovel.com/", 1_765_100_000_000L),
         )
         val state = UiFixture.state(TemplateCatalog.templates).copy(cards = listOf(webCard), groups = emptyList())
-        compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf()), darkThemeOverride = false) }
+        compose.setWebContent { CardDockApp(state, UiFixture.actions(mutableListOf()), darkThemeOverride = false) }
         compose.onNodeWithTag("preview_web-fanqie").performClick()
         compose.onNodeWithTag("details_web-fanqie").performClick()
 
@@ -287,7 +324,8 @@ class RedesignScreenshotAuditTest {
     fun captureRedesignedDarkSpaceScreen() {
         val state = showcaseState()
         compose.setContent { CardDockApp(state, UiFixture.actions(mutableListOf()), darkThemeOverride = true) }
-        assertNotNull(compose.onNodeWithTag("preview_hero-parcel"))
+        compose.onNodeWithTag("preview_hero-parcel").assertIsDisplayed()
+        waitForArt(PaperArt.Parcel)
         compose.captureScreen("redesign_02_space_dark")
     }
 

@@ -1,3 +1,4 @@
+// CardDock 修改了此测试，核对手机版内嵌的运行环境。
 package com.wangzan101.mika.cap.sandbox
 
 import org.junit.Rule
@@ -22,7 +23,7 @@ import java.security.MessageDigest
 class BundledRuntimeTest {
     @get:Rule val texts = ChineseTexts()
 
-    private val asset = File("src/main/assets/${BundledRuntime.ASSET}")
+    private val asset = File("../embedded/src/main/assets/${BundledRuntime.ASSET}")
     private val manifest = Json.parseToJsonElement(File("src/main/assets/runtime/packages.json").readText()).jsonObject
 
     @Test

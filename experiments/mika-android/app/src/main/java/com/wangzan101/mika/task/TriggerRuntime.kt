@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.task
 
 import com.wangzan101.mika.i18n.tr
@@ -35,9 +36,10 @@ import kotlinx.coroutines.launch
 
 /** 安卓闹钟的薄壳；时间与去重由持久化 TriggerStore 决定，闹钟广播可以重复来。 */
 object TriggerRuntime {
-    private var recovered = false
+    private val recovered = mutableSetOf<String>()
     /** 存下并布置闹钟;系统没准许准时闹钟(到点可能不准时或起不来)时引导用户去开一次,结果里照实说有没有提示到。 */
     @Synchronized fun schedule(context: Context, definition: TriggerDefinition): Scheduled {
+        check(context.assistantProfile != DockRoutes.Host.DETACHED)
         val store = store(context)
         store.upsert(definition)
         engine(context, store).rearm(System.currentTimeMillis())
@@ -69,14 +71,15 @@ object TriggerRuntime {
     }
 
     @Synchronized fun rearm(context: Context) {
-        if (FeatureFlags.get(context).quitRequested()) arm(context, null)
+        if (context.assistantProfile == DockRoutes.Host.DETACHED || FeatureFlags.get(context).quitRequested()) arm(context, null)
         else engine(context, store(context)).rearm(System.currentTimeMillis())
     }
 
     /** 完全退出时只撤系统闹钟,不改计划与待处理账本;下次打开 App 由 [rearm] 接着排。 */
     @Synchronized fun suspendAlarms(context: Context) = arm(context, null)
 
-    @Synchronized fun fire(context: Context) {
+    @Synchronized fun fire(context: Context, alarm: Intent? = null) {
+        if (alarm?.belongsToAssistant(context) == false || context.assistantProfile == DockRoutes.Host.DETACHED) return
         // 已发出的广播可能晚于退出到达:不要认领时段,也不要发提醒,重新打开后仍可按原账本恢复
         if (FeatureFlags.get(context).quitRequested()) {
             arm(context, null)
@@ -87,7 +90,9 @@ object TriggerRuntime {
 
     /** 设备时区变化后,跟随旧设备时区的当地时间计划重算到新时区;显式钉了其他时区的不动。没有基线(首次使用)就只记下当前时区。 */
     @Synchronized fun syncTimeZone(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val profile = context.assistantProfile
+        if (profile == DockRoutes.Host.DETACHED) return
+        val prefs = context.getSharedPreferences(profile?.let { "$it-$PREFS" } ?: PREFS, Context.MODE_PRIVATE)
         val current = ZoneId.systemDefault().id
         val previous = prefs.getString(KEY_DEVICE_ZONE, null)
         prefs.edit().putString(KEY_DEVICE_ZONE, current).apply()
@@ -174,9 +179,11 @@ object TriggerRuntime {
         val window = store.claimNow(id, System.currentTimeMillis()) ?: error(tr(R.string.trigger_busy))
         try {
             if (trigger.reminderText != null) deliverReminder(context, store, trigger, window.key)
-            else TaskService.startTrigger(context, trigger.goal, trigger.threadId, window.key,
-                trigger.conditionCheckGoal(ZoneId.systemDefault()), trigger.conditionGoal)
-            store.mark(window.key, TriggerWindowState.Dispatched)
+            else {
+                TaskService.startTrigger(context, trigger.goal, trigger.threadId, window.key,
+                    trigger.conditionCheckGoal(ZoneId.systemDefault()), trigger.conditionGoal)
+                store.mark(window.key, TriggerWindowState.Dispatched)
+            }
         } catch (e: Exception) {
             reportStartFailure(context, store, trigger, window.key, e)
             throw e
@@ -186,8 +193,9 @@ object TriggerRuntime {
     }
 
     private fun store(context: Context): FileTriggerStore {
-        val store = FileTriggerStore(File(context.filesDir, "triggers-v3.json"))
-        if (!recovered) {
+        val filename = context.assistantProfile?.let { "$it-triggers-v3.json" } ?: "triggers-v3.json"
+        val store = FileTriggerStore(File(context.filesDir, filename))
+        if (filename !in recovered) {
             store.windows().filter { it.state in setOf(TriggerWindowState.Claimed,
                 TriggerWindowState.Dispatched, TriggerWindowState.ActionDispatched) }.forEach {
                 val trigger = store.get(it.triggerId)
@@ -201,7 +209,7 @@ object TriggerRuntime {
                             .onFailure { error -> Log.w("MikaTrigger", "could not report recovered task", error) }
                 }
             }
-            recovered = true
+            recovered += filename
         }
         return store
     }
@@ -271,7 +279,7 @@ object TriggerRuntime {
 
     private fun arm(context: Context, atMs: Long?) {
         val alarms = context.getSystemService(AlarmManager::class.java)
-        val intent = Intent(context, TriggerAlarmReceiver::class.java).setAction(ACTION)
+        val intent = Intent(context, TriggerAlarmReceiver::class.java).setAction(ACTION).forAssistant(context)
         val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         alarms.cancel(pending)
         val at = atMs?.takeUnless { FeatureFlags.get(context).quitRequested() }
@@ -300,7 +308,7 @@ class TriggerAlarmReceiver : BroadcastReceiver() {
         if (intent.action != "com.wangzan101.mika.task.TRIGGER_ALARM") return
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
-            try { TriggerRuntime.fire(context.applicationContext) }
+            try { TriggerRuntime.fire(context.applicationContext, intent) }
             catch (e: Exception) { Log.e("MikaTrigger", "alarm dispatch failed", e) }
             finally { pending.finish() }
         }

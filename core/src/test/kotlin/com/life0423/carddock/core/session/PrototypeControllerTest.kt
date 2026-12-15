@@ -24,6 +24,8 @@ import com.life0423.carddock.core.testing.MemoryCardStore
 import com.life0423.carddock.core.testing.ObservedDevice
 import com.life0423.carddock.core.port.PhoneCardSource
 import com.life0423.carddock.core.port.PhoneCardAction
+import com.life0423.carddock.core.port.CompileResult
+import com.life0423.carddock.core.port.RuleCompiler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -125,7 +127,7 @@ class PrototypeControllerTest {
         assertEquals(committed, fixture.store.disk!!.single().id)
         fixture.store.failAfterCommit = false
 
-        fixture.actions.resetDemo()
+        fixture.actions.resetDemo { assertEquals(setOf(committed), it) }
         assertNull(fixture.actions.saveWidgetCard(templateId))
         runCurrent()
         assertEquals(templates.map { "starter-${it.id}" }, fixture.state.cards.map { it.id })
@@ -267,6 +269,63 @@ class PrototypeControllerTest {
         assertEquals(1, fixture.device.calls)
     }
 
+    @Test fun `model approval is bound to exact text and never approves the device trial`() = runTest {
+        val sent = mutableListOf<String>()
+        val fixture = fixture(emptyList(), compiler = object : RuleCompiler {
+            override suspend fun compile(prompt: String) = CompileResult.NeedsModel
+            override suspend fun compileWithModel(prompt: String): CompileResult {
+                sent += prompt
+                return CompileResult.Success(templates.first())
+            }
+        })
+        fixture.initialize()
+        with(fixture.actions) {
+            val old = templates.last()
+            openCreator(old)
+            changePrompt(old.examplePrompt + "。")
+            runCurrent()
+            assertEquals(old, fixture.state.draft?.template)
+            changePrompt("快递")
+            trialDraft()
+            finishOperations()
+            assertTrue(fixture.state.draft!!.needsModelApproval)
+            changePrompt("快递取件")
+            confirmTemplateMatch("快递")
+            confirmTemplateMatch("快递取件")
+            trialDraft()
+            finishOperations()
+            assertTrue(sent.isEmpty())
+            confirmTemplateMatch("快递取件")
+            finishOperations()
+            assertEquals(listOf("快递取件"), sent)
+            assertEquals(templates.first().title, fixture.state.draft?.title)
+            assertEquals(0, fixture.device.calls)
+            assertNull(fixture.state.draft?.preview)
+            confirmTemplateMatch("快递取件")
+            trialDraft()
+            finishOperations()
+            assertNotNull(fixture.state.draft?.preview)
+            assertEquals(1, sent.size)
+        }
+    }
+
+    @Test fun `default title follows the rule while a chosen title survives edits`() = runTest {
+        val fixture = fixture(emptyList())
+        fixture.initialize()
+        with(fixture.actions) {
+            openCreator(templates.last())
+            changePrompt(templates.first().examplePrompt)
+            trialDraft()
+            finishOperations()
+            assertEquals(templates.first().title, fixture.state.draft?.title)
+            changeTitle("我的订单")
+            selectTemplate(templates.last())
+            trialDraft()
+            finishOperations()
+            assertEquals("我的订单", fixture.state.draft?.title)
+        }
+    }
+
     @Test fun `only a successful unchanged trial can be saved and repeated save is deduplicated`() = runTest {
         val fixture = fixture(emptyList())
         fixture.initialize()
@@ -390,6 +449,7 @@ class PrototypeControllerTest {
         fixture.store.failRead = true
         fixture.initialize()
         assertTrue(fixture.state.cards.isEmpty())
+        assertTrue(fixture.state.collectionLoadFailed)
         assertNull(fixture.store.disk)
         fixture.actions.openCreator(templates.first())
         fixture.actions.trialDraft()
@@ -397,10 +457,29 @@ class PrototypeControllerTest {
         fixture.actions.saveDraft()
         runCurrent()
         assertNull(fixture.store.disk)
-        fixture.actions.resetDemo()
+        fixture.actions.resetDemo { assertTrue(it.isEmpty()) }
         runCurrent()
         assertEquals(2, fixture.state.cards.size)
+        assertFalse(fixture.state.collectionLoadFailed)
         assertNotNull(fixture.store.disk)
+    }
+
+    @Test fun `reset only releases replaced card history after a successful write`() = runTest {
+        val original = savedCard()
+        val phone = CardRecord("phone", "手机路线", phoneRoute = true)
+        val fixture = fixture(listOf(original, phone))
+        fixture.initialize()
+        val removed = mutableListOf<Set<String>>()
+        fixture.store.failWrite = true
+        fixture.actions.resetDemo { removed += it }
+        runCurrent()
+        assertTrue(removed.isEmpty())
+        assertEquals(listOf(original, phone), fixture.state.cards)
+        fixture.store.failWrite = false
+        fixture.actions.resetDemo { removed += it }
+        runCurrent()
+        assertEquals(listOf(setOf(original.id)), removed)
+        assertTrue(fixture.state.cards.contains(phone))
     }
 
     @Test fun `deleting a running card cannot resurrect it when the read completes`() = runTest {
@@ -547,13 +626,14 @@ class PrototypeControllerTest {
         assertNull(card.refreshPendingAt)
     }
 
-    private fun TestScope.fixture(stored: List<CardRecord>? = templates.map { CardRecord(it.id, it.title, it.kind, it.rule) }, phoneCards: PhoneCardSource? = null): Fixture {
+    private fun TestScope.fixture(stored: List<CardRecord>? = templates.map { CardRecord(it.id, it.title, it.kind, it.rule) },
+                                  phoneCards: PhoneCardSource? = null, compiler: RuleCompiler = FixedCompiler(templates.first())): Fixture {
         val store = MemoryCardStore(stored)
         val device = ObservedDevice(templates.associate { it.rule.sourceId to it.rule.targetKey })
         var id = 0
         // 控制器挂在 backgroundScope 上，用例结束会取消它。设备和 now 都用虚拟时钟，避免两套时间。
         val controller = PrototypeController(
-            store, FixedCompiler(templates.first()), RuleEngine(device) { testScheduler.currentTime }, templates,
+            store, compiler, RuleEngine(device) { testScheduler.currentTime }, templates,
             backgroundScope, device::setScenario, now = { testScheduler.currentTime }, newId = { "id-${++id}" },
             canReadInBackground = { it == templates.first().rule.sourceId }, phoneCards = phoneCards,
         )

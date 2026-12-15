@@ -2,6 +2,8 @@ package com.life0423.carddock.ui
 
 import android.app.Activity
 import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Insets
 import android.view.WindowInsets
 import androidx.activity.ComponentActivity
@@ -32,10 +34,12 @@ import com.life0423.carddock.core.session.CreationDraft
 import com.life0423.carddock.core.session.DemoScenario
 import com.life0423.carddock.core.testing.UiFixture
 import com.life0423.carddock.demo.TemplateCatalog
+import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import com.life0423.carddock.platform.embedding.CardActivityHost
 import com.life0423.carddock.platform.defaultLunch
 import com.life0423.carddock.platform.lunchTemplate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -100,6 +104,18 @@ class CardDockUiTest {
         compose.onNodeWithTag("manage_categories").performClick()
         compose.onAllNodes(hasText("分类40"))[1].performScrollTo().performClick()
         compose.onNodeWithTag("category_name").assertIsDisplayed()
+    }
+
+    @Test
+    fun unmatchedDescriptionKeepsLocalChoiceWithoutAnApiKey() {
+        val text = "想查看送达时间"
+        val draft = CreationDraft(prompt = text, needsModelApproval = true)
+        val actions = UiFixture.actions(mutableListOf()).copy(confirmTemplateMatch = { error("未配置模型") })
+        compose.setContent { CreatorSheet(draft, emptyList(), actions) }
+        compose.onNodeWithText(text).assertExists()
+        compose.onNodeWithTag("creator_trial").assertDoesNotExist()
+        compose.onNodeWithTag("template_match_choice").assertIsEnabled().performClick()
+        compose.onNodeWithText("自定义任务").assertExists()
     }
 
     @Test
@@ -171,6 +187,10 @@ class CardDockUiTest {
 
     @Test
     fun lunchTrialStartsFromOneActionAndCanBeRetriedAfterLeavingTheMenu() {
+        val packages = shadowOf(compose.activity.packageManager)
+        val launcher = ComponentName(MEITUAN_PACKAGE, "Launcher")
+        packages.addActivityIfNotPresent(launcher)
+        packages.addIntentFilterForActivity(launcher, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
         val template = lunchTemplate(defaultLunch)
         val draft = mutableStateOf(CreationDraft(prompt = template.examplePrompt, template = template))
         var attempts = 0
@@ -210,8 +230,14 @@ class CardDockUiTest {
         compose.onNodeWithText("你想让任务卡帮你查什么？").assertIsDisplayed()
         compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithTag("tab_profile").performClick()
-        compose.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("accessibility_settings"))
+        compose.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("page_access"))
         compose.captureScreen("06-native-settings")
+        compose.onNodeWithTag("page_access").performClick()
+        compose.onNodeWithText("卡坞 · 页面读取").assertIsDisplayed()
+        compose.onNodeWithText("卡坞 · 页面导航").assertIsDisplayed()
+        compose.onNodeWithText("暂不设置").performScrollTo().performClick()
+        assertFalse(settingsOpened)
+        compose.onNodeWithTag("page_access").performClick()
         compose.onNodeWithTag("accessibility_settings").performClick()
         assertTrue(settingsOpened)
     }
@@ -284,6 +310,7 @@ class CardDockUiTest {
         compose.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("reset_demo"))
         compose.onNodeWithText("重置本机卡片").performClick()
         compose.onNodeWithText("重置本机卡片？").assertIsDisplayed()
+        compose.onNodeWithText("手动记录的价格", substring = true).assertIsDisplayed()
         compose.onNodeWithText("取消").performClick()
         compose.onNodeWithTag("confirm_reset").assertDoesNotExist()
         assertEquals(listOf("scenario:READ_FAILURE"), events)

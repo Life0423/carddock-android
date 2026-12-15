@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.core.model.CardRecord
+import com.life0423.carddock.data.textReadings
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.rule.RuleStep
 import com.life0423.carddock.platform.CAINIAO_PACKAGE
@@ -79,7 +80,7 @@ internal fun FunctionCard(
     onDelete: () -> Unit,
 ) {
     val phase = card.latestPhase()
-    val fields = card.snapshot?.fields.orEmpty()
+    val fields = card.textReadings
     val widgets = LocalCoverWidgets.current
     val widgetId = widgets?.ids?.get(card.id)?.takeIf { card.coverUri == null }
     val widget = remember(widgets, widgetId) { widgetId?.let { widgets.manager.getAppWidgetInfo(it) } }
@@ -93,7 +94,9 @@ internal fun FunctionCard(
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(card.kind.icon(), null, Modifier.size(18.dp), tint = card.kind.accent())
+                val art = card.templateArt
+                if (art != null) PaperPicture(art, Modifier.size(42.dp))
+                else Icon(card.kind.icon(), null, Modifier.size(18.dp), tint = card.kind.accent())
                 Text(if (widget != null) "菜鸟物流组件" else card.resultSource(), Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
                 if (phase != RunPhase.IDLE && !(phase == RunPhase.SUCCEEDED && card.refreshPendingAt != null)) {
@@ -158,11 +161,11 @@ internal fun FunctionCard(
                         color = DockColors.Muted)
                 }
             }
-            if (fields.size > 1) {
+            if (fields.size > 1 || sourceId == LUNCH_SOURCE && card.snapshot != null) {
                 HorizontalDivider(color = DockColors.Outline)
                 if (sourceId == LUNCH_SOURCE) {
-                    SnapshotFields(fields.drop(1).filterNot { it.key == "photo" || it.key == "reviewSummary" })
-                    LunchSourceDetails(fields, card.rule)
+                    SnapshotFields(fields.drop(1).filterNot { it.key == "reviewSummary" })
+                    LunchSourceDetails(card.snapshot?.fields.orEmpty(), card.rule)
                 } else SnapshotFields(fields.drop(1))
             }
             if (!showActionFirst) CardActions(card.id, phase, onRefresh, onCancel, onResume,
@@ -174,7 +177,7 @@ internal fun FunctionCard(
         DockDialog(
             onDismissRequest = { confirmDelete = false },
             title = "移除这张卡片？",
-            message = "“${card.title}”将从空间移除，之后可以从模板重新添加。",
+            message = cardRemovalMessage(card),
             confirmText = "移除",
             confirmDestructive = true,
             confirmTag = "confirm_remove_${card.id}",

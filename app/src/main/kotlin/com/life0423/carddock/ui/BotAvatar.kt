@@ -1,160 +1,137 @@
 package com.life0423.carddock.ui
 
-import android.animation.ValueAnimator
-import android.content.Context
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.ui.theme.DockColors
-import kotlin.math.PI
-import kotlin.math.sin
 
-private val cardAccents = listOf(
-    Color(0xFF2563EB),
-    Color(0xFF0D9488),
-    Color(0xFF6366F1),
-    Color(0xFFD97706),
-    Color(0xFFE11D48),
-)
-
-/**
- * 成熟克制的几何品牌徽标：
- * - 主对话使用深岩灰至钴蓝渐变圆标，内嵌卡匣叠层 + 精致微星辉；
- * - 单卡会话使用对应卡片主题色圆润方标与极简双层卡徽记，告别卡通贴纸感。
- */
+/** 会话跟随卡面。缩略图只读封面，绝不再挂载一份可操作的小组件。 */
 @Composable
-internal fun BotAvatar(id: String, modifier: Modifier = Modifier, active: Boolean = false, working: Boolean = false) {
-    val context = LocalContext.current
-    val slot = remember(context, id) {
-        if (id == "carddock:main") return@remember -1
-        val prefs = context.getSharedPreferences("assistant-avatar-slots", Context.MODE_PRIVATE)
-        val key = "card:$id"
-        if (prefs.contains(key)) prefs.getInt(key, 0) else {
-            val next = prefs.getInt("next", 0)
-            prefs.edit().putInt(key, next).putInt("next", (next + 1) % (cardAccents.size * 4)).apply()
-            next
+internal fun BotAvatar(card: CardRecord?, modifier: Modifier) {
+    if (card == null) PaperPicture(PaperArt.Messenger, modifier)
+    else CardPortrait(card, rememberAppCover(card), modifier)
+}
+
+@Composable
+private fun MessengerFlight() {
+    val flight = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { flight.animateTo(1f, spring(dampingRatio = .78f, stiffness = 105f)) }
+    val line = DockColors.Accent.copy(alpha = .38f)
+    val wingSpan = if (LocalDensity.current.fontScale > 1.2f) 108.dp else 150.dp
+    Box(Modifier.widthIn(max = wingSpan * 2.13f).fillMaxWidth().height(wingSpan).drawWithCache {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(.01f * w, .72f * h)
+            cubicTo(.13f * w, .84f * h, .23f * w, .48f * h, .16f * w, .47f * h)
+            cubicTo(.09f * w, .46f * h, .14f * w, .82f * h, .34f * w, .64f * h)
         }
+        val stitch = Stroke(1.45.dp.toPx(), cap = StrokeCap.Round,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 5.dp.toPx())))
+        onDrawBehind { drawPath(path, line, style = stitch, alpha = flight.value.coerceIn(0f, 1f)) }
+    }, contentAlignment = Alignment.Center) {
+        PaperPicture(PaperArt.Messenger, Modifier.size(wingSpan).graphicsLayer {
+            val t = 1f - flight.value
+            translationX = -size.width * (.06f + .4f * t)
+            translationY = size.height * t * .14f
+            rotationZ = -7f * t
+        })
     }
-    val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    val motionEnabled = scale?.let { it.scaleFactor > 0f } ?: ValueAnimator.areAnimatorsEnabled()
-    val phase = if (motionEnabled && working) {
-        rememberInfiniteTransition(label = "Emblem").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(durationMillis = 1600, easing = LinearEasing)),
-            label = "Halo",
+}
+
+/** 只有等待真实请求时才持续运动，系统关闭动画时保留静态图标和状态文字。 */
+@Composable
+internal fun AssistantWorking() {
+    val motion = rememberCoroutineScope().coroutineContext[MotionDurationScale]
+    val lift = if (motion?.scaleFactor == 0f) null else
+        rememberInfiniteTransition(label = "回复").animateFloat(
+            initialValue = -1f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(610), RepeatMode.Reverse), label = "纸燕起伏",
         )
-    } else null
-
-    val spark = remember {
-        Path().apply {
-            moveTo(50f, 26f)
-            quadraticTo(52.5f, 47.5f, 74f, 50f)
-            quadraticTo(52.5f, 52.5f, 50f, 74f)
-            quadraticTo(47.5f, 52.5f, 26f, 50f)
-            quadraticTo(47.5f, 47.5f, 50f, 26f)
-            close()
-        }
+    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PaperPicture(PaperArt.Messenger, Modifier.size(36.dp).graphicsLayer {
+            val position = lift?.value ?: 0f
+            translationY = size.height * .08f * position
+            rotationZ = 5f * position
+        })
+        Text("正在回复…", color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
     }
+}
 
-    val isDark = DockColors.isDark
-    val cardWell = if (isDark) Color(0xFF232834) else Color(0xFFEEF1F6)
-    val cardInk = if (isDark) Color(0xFFD1D5DB) else Color(0xFF374151)
-
-    Canvas(modifier.size(46.dp)) {
-        val side = size.minDimension
-        val pulse = if (phase != null) sin(2 * PI * phase.value).toFloat() else 0f
-        withTransform({
-            translate((size.width - side) / 2f, (size.height - side) / 2f)
-            scale(side / 100f, side / 100f, Offset.Zero)
-        }) {
-            if (slot < 0) {
-                if (working) {
-                    drawCircle(
-                        color = Color(0xFF2563EB).copy(alpha = 0.14f + 0.08f * pulse),
-                        radius = 47f + 2f * pulse,
-                        center = Offset(50f, 50f),
-                    )
+@Composable
+internal fun AssistantWelcome(
+    card: CardRecord?, hasCards: Boolean, composing: Boolean, modifier: Modifier,
+    onBrowseTemplates: () -> Unit, onOpenCard: (String) -> Unit, onPrompt: (String) -> Unit,
+) {
+    Column(
+        modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        when {
+            composing -> BotAvatar(card, Modifier.size(68.dp))
+            card == null -> MessengerFlight()
+            else -> BotAvatar(card, Modifier.size(120.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        val heading = card?.spaceTitle ?: if (hasCards) "想找哪张卡？" else "从第一张卡开始"
+        Text(heading, style = MaterialTheme.typography.headlineMedium, color = DockColors.Text,
+            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val field = card?.previewField()
+        val hint = when {
+            card != null -> field?.let { "${it.label} · ${it.value}" } ?: card.routeSubtitle ?: card.page?.widget?.appName
+            hasCards -> "输入名称或关键词，查找本机卡片和卡组"
+            else -> "从模板建卡，以后按名称查找"
+        }
+        if (!hint.isNullOrBlank()) Text(hint, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center, color = DockColors.Muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (!composing) {
+            Spacer(Modifier.height(26.dp))
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                val tile = Modifier.weight(1f).fillMaxHeight()
+                when {
+                    card != null -> {
+                        if (card.page != null && card.snapshot == null && card.rule == null && !card.phoneRoute) {
+                            PaperActionTile(card.pinActionTitle, PaperArt.Clip, tile) { onPrompt(card.pinActionTitle) }
+                        } else {
+                            PaperActionTile("查看近况", PaperArt.Checklist, tile) { onPrompt("查看近况") }
+                        }
+                        PaperActionTile("卡片详情", PaperArt.Notes, tile) { onOpenCard(card.id) }
+                    }
+                    hasCards -> {
+                        PaperActionTile("空间概览", PaperArt.Portfolio, tile) { onPrompt("空间概览") }
+                        PaperActionTile("列出卡片", PaperArt.Deck, tile) { onPrompt("列出卡片") }
+                    }
+                    else -> PaperActionTile("从模板建卡", PaperArt.Deck, Modifier.widthIn(max = 202.dp), onClick = onBrowseTemplates)
                 }
-                drawCircle(
-                    brush = Brush.linearGradient(
-                        colors = listOf(Color(0xFF141824), Color(0xFF1E3A8A), Color(0xFF2563EB)),
-                        start = Offset(12f, 12f),
-                        end = Offset(88f, 88f),
-                    ),
-                    radius = 44f,
-                    center = Offset(50f, 50f),
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = if (active) 0.22f else 0.14f),
-                    radius = 43.2f,
-                    center = Offset(50f, 50f),
-                    style = Stroke(width = 1.6f),
-                )
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.24f),
-                    topLeft = Offset(28f, 28f),
-                    size = Size(44f, 44f),
-                    cornerRadius = CornerRadius(13f, 13f),
-                    style = Stroke(width = 2.2f),
-                )
-                drawPath(spark, color = Color.White)
-            } else {
-                drawRoundRect(
-                    color = cardWell,
-                    topLeft = Offset(8f, 8f),
-                    size = Size(84f, 84f),
-                    cornerRadius = CornerRadius(24f, 24f),
-                )
-                drawRoundRect(
-                    color = cardInk.copy(alpha = 0.14f),
-                    topLeft = Offset(9f, 9f),
-                    size = Size(82f, 82f),
-                    cornerRadius = CornerRadius(23f, 23f),
-                    style = Stroke(width = 1.5f),
-                )
-                // 克制统一的中性双层卡徽记（淘汰霓虹彩虹方块）
-                drawRoundRect(
-                    color = cardInk.copy(alpha = 0.35f),
-                    topLeft = Offset(28f, 27f),
-                    size = Size(44f, 32f),
-                    cornerRadius = CornerRadius(8f, 8f),
-                    style = Stroke(width = 3.0f, join = StrokeJoin.Round),
-                )
-                drawRoundRect(
-                    color = cardInk,
-                    topLeft = Offset(28f, 42f),
-                    size = Size(44f, 30f),
-                    cornerRadius = CornerRadius(8f, 8f),
-                )
-                drawLine(
-                    color = cardWell,
-                    start = Offset(38f, 57f),
-                    end = Offset(62f, 57f),
-                    strokeWidth = 3.2f,
-                    cap = StrokeCap.Round,
-                )
             }
         }
     }

@@ -46,8 +46,9 @@ class CompareGroupUiTest {
         val state = mutableStateOf(base)
         compose.setContent { CardDockApp(state.value, UiFixture.actions(events)) }
 
-        compose.onNodeWithTag("open_creator").performClick()
-        compose.onNodeWithTag("create_group").performClick()
+        compose.onNodeWithTag("space_switch").performClick()
+        compose.onNodeWithTag("space_Groups").performClick()
+        compose.onNodeWithText("助手对比").performClick()
         compose.onNodeWithText("选择已有卡片").performClick()
         compose.onNodeWithTag("save_group").assertIsNotEnabled()
         compose.onNodeWithTag("group_name").performTextInput("今日对比")
@@ -154,10 +155,15 @@ class CompareGroupUiTest {
 
     @Test
     fun returningToTheSameComparisonKeepsItsGoal() {
-        compose.setContent { CardDockApp(base, UiFixture.actions(mutableListOf())) }
-        compose.onNodeWithTag("open_creator").performClick()
-        compose.onNodeWithTag("create_group").performClick()
-        compose.onNodeWithText("选择已有卡片").performClick()
+        compose.setContent { CardDockApp(base.copy(groups = listOf(group)), UiFixture.actions(mutableListOf())) }
+        compose.onNodeWithTag("space_switch").performClick()
+        compose.onNodeWithTag("space_Groups").performClick()
+        compose.onNodeWithText("助手对比").performClick()
+        compose.onNodeWithText("助手对比").assertIsDisplayed()
+        compose.onNodeWithTag("compare_prompt").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithTag("space_switch").assertTextContains("卡组")
+        compose.onNodeWithText("选择卡片对比").performClick()
         compose.onNodeWithTag("select_express-card").performClick()
         compose.onNodeWithTag("select_delivery-card").performClick()
         compose.onNodeWithTag("compare_selected").performClick()

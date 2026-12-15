@@ -19,6 +19,7 @@ internal data class CardCollectionState(
     val loading: Boolean = true,
     val cards: List<CardRecord> = emptyList(),
     val groups: List<CompareGroup> = emptyList(),
+    val loadFailed: Boolean = false,
 )
 
 /**
@@ -49,7 +50,7 @@ internal class CardCollection(
             throw cancelled
         } catch (_: Exception) {
             readable = false
-            mutableState.value = CardCollectionState(loading = false)
+            mutableState.value = CardCollectionState(loading = false, loadFailed = true)
             notify("本地演示数据无法读取，原文件未覆盖。可在“我的”中重置演示。")
             return@withLock
         }

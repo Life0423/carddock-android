@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.cap.web
 
 import android.annotation.SuppressLint
@@ -55,6 +56,7 @@ class WebTab(
     private val assetLoaders: List<WebViewAssetLoader> = emptyList(),
     /** 这个标签的 DevTools 会话入口;默认是进程里那一份。 */
     val devtools: WebDevtools = WebDevtools.of(context),
+    val profile: String = PROFILE,
 ) {
     /** 标签池接收标签上发生的事。都在主线程回调。 */
     interface Listener {
@@ -155,8 +157,10 @@ class WebTab(
     init {
         // 配置要在 WebView 做任何别的事之前设定
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            ProfileStore.getInstance().getOrCreateProfile(PROFILE)
-            WebViewCompat.setProfile(view, PROFILE)
+            ProfileStore.getInstance().getOrCreateProfile(profile)
+            WebViewCompat.setProfile(view, profile)
+        } else {
+            check(profile == PROFILE)
         }
         view.settings.apply {
             javaScriptEnabled = true
@@ -178,7 +182,7 @@ class WebTab(
         }
         devtools.prepare(this, context)
         // 第三方 Cookie 关闭(裁定);后续确有站点需要再单独定
-        cookieManager().setAcceptThirdPartyCookies(view, false)
+        cookieManager(profile).setAcceptThirdPartyCookies(view, false)
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? =
                 assetLoaders.firstNotNullOfOrNull { it.shouldInterceptRequest(request.url) }
@@ -433,24 +437,25 @@ class WebTab(
 
     companion object {
         private const val TAG = "MikaWebTab"
-        private const val PROFILE = "mika"
+        internal const val PROFILE = "mika"
 
         /**
-         * 网页登录数据所在的 Cookie 库:支持多配置时是 mika 配置的,否则是默认的。主线程调用。
-         * 不支持多配置时它和本 App 进程里任何别的 WebView 共用:App 里不得再有别的 WebView 处理网站登录,否则登录态会混在一起。
+         * 任务固定使用创建它的浏览身份。只有独立助手可退回系统默认配置。主线程调用。
          */
-        fun cookieManager(): CookieManager =
+        fun cookieManager(profile: String = PROFILE): CookieManager =
             if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                ProfileStore.getInstance().getOrCreateProfile(PROFILE).cookieManager
+                ProfileStore.getInstance().getOrCreateProfile(profile).cookieManager
             } else {
+                check(profile == PROFILE)
                 CookieManager.getInstance()
             }
 
         /** 和 [cookieManager] 同一个配置的网页存储(localStorage、IndexedDB 等)。主线程调用。 */
-        fun webStorage(): WebStorage =
+        fun webStorage(profile: String = PROFILE): WebStorage =
             if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                ProfileStore.getInstance().getOrCreateProfile(PROFILE).webStorage
+                ProfileStore.getInstance().getOrCreateProfile(profile).webStorage
             } else {
+                check(profile == PROFILE)
                 WebStorage.getInstance()
             }
     }

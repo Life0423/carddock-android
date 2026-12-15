@@ -3,6 +3,7 @@ package com.life0423.carddock.ui
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.life0423.carddock.bindWorkspace
 import com.life0423.carddock.ui.theme.CardDockTheme
 import com.wangzan101.mika.MikaApp
 import com.wangzan101.mika.core.remote.RemoteTaskService
@@ -17,6 +18,7 @@ internal class MikaTasksActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        bindWorkspace() ?: return
         val tasks = RemoteTaskService((application as MikaApp).remoteTasks.localTasks)
         setContent {
             CardDockTheme {

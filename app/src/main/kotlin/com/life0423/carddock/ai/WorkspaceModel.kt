@@ -2,6 +2,7 @@ package com.life0423.carddock.ai
 
 import android.content.Context
 import com.life0423.carddock.core.model.CardRecord
+import com.life0423.carddock.data.textReadings
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -35,11 +36,11 @@ private data class MetricAnswer(val metrics: List<Int>)
 internal data class ComparisonMetric(val key: String, val label: String) {
     val id: String get() = "${key.length}:$key$label"
     fun value(card: CardRecord): String? =
-        card.snapshot?.fields?.firstOrNull { it.key == key && it.label == label }?.value?.takeUnless(String::isBlank)
+        card.textReadings.firstOrNull { it.key == key && it.label == label }?.value
 }
 
 internal fun comparisonMetrics(cards: List<CardRecord>): List<ComparisonMetric> = cards
-    .flatMap { it.snapshot?.fields.orEmpty() }
+    .flatMap { it.textReadings }
     .map { ComparisonMetric(it.key, it.label) }
     .distinct()
 

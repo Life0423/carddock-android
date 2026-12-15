@@ -1,20 +1,22 @@
 # 沙箱原生程序:来源、许可证与源码发布
 
-Mika 的沙箱带三个可执行文件,都在 `app/src/main/jniLibs/arm64-v8a/`,随 APK 安装到 `nativeLibraryDir`。
+CardDock 修订了本说明，以下相对路径以仓库内的 `experiments/mika-android/` 或解压后的源码包为起点。
+
+Mika 的沙箱带三个可执行文件,都在 `embedded/src/main/jniLibs/arm64-v8a/`,随 APK 安装到 `nativeLibraryDir`。
 Mika 只以子进程方式运行它们,不链接它们。
 
 | 文件 | 是什么 | 来源 | 版本 | 许可证 |
 |---|---|---|---|---|
 | `libproot.so` | PRoot 本体,静态链接 talloc | PRoot:`sources.lock` 里的 `proot` 源码包,加 `patches/proot-*.patch`;talloc:`sources.lock` 里的 `talloc` 源码包,只编 `talloc.c`,未修改 | PRoot 5.4.0、talloc 2.4.3 | GPL-2.0-or-later(PRoot)、LGPL-3.0-or-later(talloc) |
 | `libproot_loader.so` | PRoot 的载入器(静态、`-nostdlib`) | 同一个 PRoot 源码包 | 5.4.0 | GPL-2.0-or-later |
-| `libmikarun.so` | Mika 的沙箱启动器(超时、断网、清场) | `app/src/main/cpp/mikarun/mikarun.c` | 随 Mika | MIT |
+| `libmikarun.so` | Mika 的沙箱启动器(超时、断网、清场) | `app/src/main/cpp/mikarun/mikarun.c` | 随 Mika | Apache-2.0 |
 
 许可证全文和版权声明(`licenses/THIRD_PARTY_NOTICES.md`)都在仓库根目录的 `licenses/`。
 
 ## 自带的运行环境
 
 运行环境(Alpine 3.22 最小根文件系统 + Python、Node 等软件包)随 APK 发布,在
-`app/src/main/assets/runtime/rootfs.tar.xz`。手机首次启动 Mika 时在后台解到 `files/sandbox/rootfs`,不联网。
+`embedded/src/main/assets/runtime/rootfs.tar.xz`。手机首次启动 Mika 时在后台解到 `files/sandbox/rootfs`,不联网。
 
 - `runtime/sources.lock`:最小根文件系统的地址与 SHA-256,以及每个软件包的仓库、版本、APKINDEX 校验值、`.apk` 的 SHA-256。
 - `build-runtime.py`:按 `sources.lock` 下载、校验后拼成 `rootfs.tar.xz`。全程不运行 apk:按 apk 的布局解开软件包,
@@ -47,11 +49,24 @@ python3 tools/sandbox/build-runtime.py --check     # 重新生成并与仓库里
   - `proot-0004-link2symlink-fstat-nonfile.patch`:link2symlink 扩展在 fstat 返回时把描述符的 `/proc` 链接当路径 lstat;管道、套接字等(`pipe:[…]`)lstat 失败后,原代码接着读未初始化的 stat 结构,随栈上残留值不同,时而把成功的 fstat 改成 -1(EPERM)。启动时检查标准描述符的程序(node 会直接 abort)因此随机失败。改为 lstat 失败即不处理;`" (deleted)"` 后缀只在读到链接后检查;链接目标消失时返回 -errno 而不是 -1。
 - `build-native.sh`:从 `sources.lock` 下载源码、核对 SHA-256、打补丁,用 NDK 28.2.13676358(API 30)交叉编译三个程序。
 
+## 使用发布页的源码包
+
+解压后在 `mika-0.1.38-gpl-sources/` 内运行以下命令。原生程序源码包已放在编译脚本读取的 `build/sandbox-native/dl/`，补丁在 `tools/sandbox/patches/`。Alpine 组件的构建配方、上游源码和 SHA-512 清单在 `runtime/`。
+
+```bash
+export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358
+tools/sandbox/build-native.sh
+python3 tools/sandbox/build-runtime.py
+shasum -a 256 -c SHA256SUMS.runtime
+```
+
+生成根文件系统需要从 Alpine 获取锁文件指定的二进制软件包。镜像可能移除旧版本，例如 `python3-3.12.15-r0.apk`。如有原始缓存，可放入 `build/sandbox-runtime/dl/`，脚本会核对哈希与签名。不要用其他版本替代。要直接核对已发布产物，可以在卡坞对应标签的 `experiments/mika-android/` 下用源码包中的 `SHA256SUMS.runtime` 校验仓库文件。
+
 ## 重现编译
 
 ```bash
 export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358
-tools/sandbox/build-native.sh           # 编译并覆盖 app/src/main/jniLibs/arm64-v8a/ 里的产物
+tools/sandbox/build-native.sh           # 编译并覆盖 embedded/src/main/jniLibs/arm64-v8a/ 里的产物
 tools/sandbox/build-native.sh --check   # 只重编并与仓库里的产物比较 SHA-256,不一致退出 1
 ```
 
@@ -59,26 +74,31 @@ tools/sandbox/build-native.sh --check   # 只重编并与仓库里的产物比�
 
 ## 发布 APK 时一起发布源码包
 
-每次发布 APK,都要把 `sources.lock` 列出的源码包、`patches/`、编译脚本和许可证打包成 `mika-<版本>-gpl-sources.tar.gz`,和 APK 放在同一个发布页。在仓库根目录运行:
+在 `experiments/mika-android/` 中运行。保留脚本使用的相对路径，收录两份原生源码、四个补丁、启动器、运行时客户端、许可证和 Alpine 各组件的对应源码。
 
 ```bash
+set -e
 VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
 NAME=mika-$VERSION-gpl-sources
-OUT=build/gpl-sources/$NAME
-rm -rf "$OUT" && mkdir -p "$OUT"
+mkdir -p build/gpl-sources
+STAGE=$(mktemp -d build/gpl-sources/stage.XXXXXXXX)
+OUT="$STAGE/$NAME"
+mkdir -p "$OUT/build/sandbox-native/dl"
 while read -r name version url sum; do
   case "$name" in ''|'#'*) continue ;; esac
-  curl -fsSL "$url" -o "$OUT/$name-$version.tar.gz"
-  echo "$sum  $OUT/$name-$version.tar.gz" | shasum -a 256 -c -
+  file="$OUT/build/sandbox-native/dl/$name-$version.tar.gz"
+  curl -fsSL --proto '=https' --proto-redir '=https' "$url" -o "$file"
+  echo "$sum  $file" | shasum -a 256 -c -
 done < tools/sandbox/sources.lock
-cp -R tools/sandbox/patches tools/sandbox/sources.lock tools/sandbox/build-native.sh tools/sandbox/README.md "$OUT/"
-cp licenses/GPL-2.0.txt licenses/GPL-3.0.txt licenses/LGPL-3.0.txt "$OUT/"
-# 运行环境里每个 GPL/LGPL/MPL 软件包:Alpine 的构建配方(钉在软件包记录的 aports 提交)与上游源码,逐个按 SHA-512 核对
+git ls-files -z LICENSE licenses tools/sandbox app/src/main/cpp/mikarun/mikarun.c \
+  app/src/main/assets/sandbox/mika app/src/main/assets/runtime/packages.json \
+  app/src/main/java/com/wangzan101/mika/cap/sandbox/BundledRuntime.kt | \
+  COPYFILE_DISABLE=1 tar -cf - --null -T - | tar -xf - -C "$OUT"
+cp tools/sandbox/README.md "$OUT/README.md"
+shasum -a 256 embedded/src/main/jniLibs/arm64-v8a/lib{proot,proot_loader,mikarun}.so \
+  embedded/src/main/assets/runtime/rootfs.tar.xz > "$OUT/SHA256SUMS.runtime"
 python3 tools/sandbox/runtime-sources.py "$OUT/runtime"
-cp tools/sandbox/build-runtime.py tools/sandbox/runtime-sources.py app/src/main/assets/runtime/packages.json "$OUT/runtime/"
-cp -R tools/sandbox/runtime "$OUT/runtime/lock"
-COPYFILE_DISABLE=1 tar -czf "build/gpl-sources/$NAME.tar.gz" -C build/gpl-sources "$NAME"
+COPYFILE_DISABLE=1 tar -czf "build/gpl-sources/$NAME.tar.gz" -C "$STAGE" "$NAME"
 ```
 
-运行后得到 `build/gpl-sources/mika-<版本>-gpl-sources.tar.gz`。上传前用 `tar -tzf` 看一眼,确认里面有两个源码包、`patches/`,
-以及 `runtime/` 下每个 GPL/LGPL/MPL 软件包的目录和 `runtime/SOURCES.txt`(gcc 等源码较大,整包约数百 MB)。
+上传前核对 `runtime/SOURCES.txt` 列出的文件和 SHA-512，以及 `sources.lock` 里的原生源码 SHA-256。同一份运行环境可复用已验证的上游源码，构建文件须取自本次发布的代码。源码包与 APK 在同一发布页提供。

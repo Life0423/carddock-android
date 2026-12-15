@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.memory
 
 import android.content.Context
@@ -39,7 +40,12 @@ data class MemoryOpen(val draftId: String? = null)
  * 记忆存储、个人技能、开关与结果卡片提示。由 App 建一份、经 [Owner] 给出:并行的几个任务共用同一个 [MemoryStore],
  * 写入由它自己的锁串行。第一次取用会读盘解密,别在主线程上调。
  */
-class MemoryRuntime(context: Context) {
+class MemoryRuntime(
+    context: Context,
+    private val home: File = context.applicationContext.filesDir,
+    private val alias: String = KEY_ALIAS,
+    private val conversationStore: ConversationStore? = null,
+) {
     private val app = context.applicationContext
 
     private var file: EncryptedMemoryFile? = null
@@ -67,37 +73,37 @@ class MemoryRuntime(context: Context) {
      * 记忆条目,给结果卡片现取提示文字。第一次取用时在后台读盘解密,读出之前是空的;
      * 之后跟着存储变。
      */
-    fun items(): StateFlow<List<MemoryItem>> {
+    fun items(observer: CoroutineScope = scope): StateFlow<List<MemoryItem>> {
         val out = MutableStateFlow<List<MemoryItem>>(emptyList())
-        scope.launch(Dispatchers.IO) { runCatching { store() }.getOrNull()?.items?.collect { out.value = it } }
+        observer.launch(Dispatchers.IO) { runCatching { store() }.getOrNull()?.items?.collect { out.value = it } }
         return out.asStateFlow()
     }
 
     @Synchronized fun file(): EncryptedMemoryFile =
-        file ?: EncryptedMemoryFile(app.filesDir, KeystoreKeyCipher(KEY_ALIAS), System::currentTimeMillis).also { file = it }
+        file ?: EncryptedMemoryFile(home, KeystoreKeyCipher(alias), System::currentTimeMillis).also { file = it }
 
     @Synchronized fun store(): MemoryStore =
         store ?: MemoryStore(file(), System::currentTimeMillis, { UUID.randomUUID().toString() }).also { store = it }
 
     @Synchronized fun skills(): PersonalSkillFiles =
-        skills ?: PersonalSkillFiles(app.filesDir).also { skills = it }
+        skills ?: PersonalSkillFiles(home).also { skills = it }
 
     @Synchronized fun profile(): ProfileStore =
-        profile ?: ProfileStore(FileProfileBackend(File(app.filesDir, "memory/profile.bin"), KeystoreKeyCipher(KEY_ALIAS)), ids = { UUID.randomUUID().toString() }).also { profile = it }
+        profile ?: ProfileStore(FileProfileBackend(File(home, "memory/profile.bin"), KeystoreKeyCipher(alias)), ids = { UUID.randomUUID().toString() }).also { profile = it }
 
     @Synchronized fun appKnowledge(): AppKnowledgeFiles =
-        appKnowledge ?: AppKnowledgeFiles(app.filesDir).also { appKnowledge = it }
+        appKnowledge ?: AppKnowledgeFiles(home).also { appKnowledge = it }
 
     @Synchronized fun settings(): MemorySettings =
-        settings ?: MemorySettings(File(app.filesDir, "memory_settings.json")).also { settings = it }
+        settings ?: MemorySettings(File(home, "memory_settings.json")).also { settings = it }
 
     /** 「全部清除」:记忆、另存的坏文件、个人技能与草稿都删掉,并重建记忆密钥;对话里的记忆提示也去掉。 */
     @Synchronized fun wipeAll() {
         store().clearAll()
         file().wipe()
-        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(KEY_ALIAS) }
-        File(app.filesDir, "skills").deleteRecursively()
-        File(app.filesDir, "knowledge/app-drafts").deleteRecursively()
+        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias) }
+        File(home, "skills").deleteRecursively()
+        File(home, "knowledge/app-drafts").deleteRecursively()
         stripMemory(null)
         _notes.update { m -> m.mapValues { (_, n) -> n.copy(skillNotes = emptyList()) } }
     }
@@ -106,7 +112,7 @@ class MemoryRuntime(context: Context) {
     fun stripMemory(ids: Set<String>?) {
         fun keep(id: String) = ids != null && id !in ids
         _notes.update { m -> m.mapValues { (_, n) -> n.copy(memoryNotes = n.memoryNotes.filter { keep(it.memoryId) }, usedMemory = n.usedMemory.filter(::keep)) } }
-        runCatching { ConversationStore.shared(app).stripMemory(ids) }
+        runCatching { (conversationStore ?: ConversationStore.shared(app)).stripMemory(ids) }
     }
 
     /** 给出进程里那一份的 Application。 */

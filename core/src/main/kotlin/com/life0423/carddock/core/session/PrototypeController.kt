@@ -73,7 +73,7 @@ class PrototypeController(
             collection, draft, selectedScenario, message ->
         PrototypeState(
             loading = collection.loading, cards = collection.cards, groups = collection.groups, templates = templates,
-            draft = draft, scenario = selectedScenario, notice = message,
+            draft = draft, scenario = selectedScenario, notice = message, collectionLoadFailed = collection.loadFailed,
         )
     }.stateIn(scope, SharingStarted.Eagerly, PrototypeState(templates = templates))
 
@@ -140,6 +140,9 @@ class PrototypeController(
         dismissNotice = { notice.value = null },
         createGroup = ::createGroup,
         saveCompareGroup = ::saveCompareGroup,
+        saveAppGroup = { name, apps -> saveAppGroup(newId(), apps, newName = name.trim()) },
+        addGroupApps = { id, apps -> saveAppGroup(id, apps) },
+        reorderGroup = ::reorderGroup,
         renameGroup = ::renameGroup,
         renameCard = { id, name -> scope.launch {
             val title = name.trim()
@@ -174,8 +177,7 @@ class PrototypeController(
                 if (card.id == id) card.copy(category = category?.trim()?.takeIf { it.isNotEmpty() }) else card
             } }
         } },
-        setCover = { id, uri -> scope.launch { setCardCover(id, uri) } },
-        saveTaskCover = ::setCardCover,
+        saveCover = ::setCardCover,
         savePage = { title, target -> savePage(title, target) != null },
         setAppCardRoute = { id, route ->
             if (resetting) false else cards.update { current ->
@@ -192,6 +194,7 @@ class PrototypeController(
         saveWidgetPage = ::savePage,
         saveWidgetCard = ::saveWidgetCard,
         trialPreparedTemplate = { creator.trial(it) },
+        confirmTemplateMatch = { creator.trial(approvedPrompt = it) },
     )
 
     private suspend fun setCardCover(id: String, uri: String?) = cards.update { current ->
@@ -249,6 +252,65 @@ class PrototypeController(
         return cards.state.value.groups.find { it.id == id }?.id
     }
 
+    /**
+     * newName 非空时新建卡组，否则按原组 ID 增补。一次提交卡和组，失败时不留下零散卡片。
+     * 默认只复用未设直达的本地应用卡。从指定卡片发起时按 ID 引用原卡，保留直达与组件。
+     */
+    private suspend fun saveAppGroup(groupId: String, apps: List<AppShortcut>, newName: String? = null): String? {
+        val minimum = if (newName == null) 1 else 2
+        if (resetting || (newName != null && newName.length !in 1..30) || apps.size < minimum ||
+            apps.distinctBy { it.activity }.size != apps.size || apps.any { it.label.isBlank() }) return null
+
+        val saved = cards.updateSpace { space ->
+            val group = if (newName != null) CompareGroup(groupId, newName, emptyList()) else {
+                val current = space.groups.find { it.id == groupId } ?: return@updateSpace space
+                val members = current.memberCardIds.map(space.cards.associateBy { it.id }::getValue)
+                if (!current.canEditApps(members)) return@updateSpace space
+                val existing = members.plainAppEntries()
+                if (apps.any { it.activity in existing }) return@updateSpace space
+                current
+            }
+            val added = mutableListOf<CardRecord>()
+            val entries = space.cards.plainAppEntries()
+            val memberIds = apps.map { app ->
+                if (app.cardId != null) {
+                    val original = space.cards.find { it.id == app.cardId } ?: return@updateSpace space
+                    if (newName == null || original.groupAppPackage() != app.activity.substringBefore('/')) {
+                        return@updateSpace space
+                    }
+                    original.id
+                } else {
+                    entries[app.activity]?.id ?: CardRecord(
+                        id = newId(), title = app.label.trim().take(40),
+                        page = PageTarget(null, 0L, controlActivity = app.activity),
+                    ).also(added::add).id
+                }
+            }
+            val updated = group.copy(memberCardIds = group.memberCardIds + memberIds)
+            val groups = if (newName != null) space.groups + updated else space.groups.map {
+                if (it.id == groupId) updated else it
+            }
+            space.copy(cards = space.cards + added, groups = groups)
+        }
+        return groupId.takeIf { saved }
+    }
+
+    /** 排序只能提交同一批成员的排列，不移动首页、置顶项或其他组里的同一张卡。 */
+    private suspend fun reorderGroup(groupId: String, memberIds: List<String>): Boolean {
+        if (resetting) return false
+        return cards.updateSpace { space ->
+            val group = space.groups.find { it.id == groupId } ?: return@updateSpace space
+            if (memberIds.size != group.memberCardIds.size || memberIds.toSet() != group.memberCardIds.toSet()) {
+                return@updateSpace space
+            }
+            val members = memberIds.map(space.cards.associateBy { it.id }::getValue)
+            if (!group.canEditApps(members)) return@updateSpace space
+            space.copy(groups = space.groups.map {
+                if (it.id == groupId) it.copy(memberCardIds = memberIds.toList()) else it
+            })
+        }
+    }
+
     /** 快速建组保持原有的首页排列，组内顺序以本组引用为准。 */
     private fun createGroup(name: String, memberIds: List<String>) {
         if (resetting) return
@@ -258,7 +320,7 @@ class PrototypeController(
                 val selected = memberIds.toSet()
                 val available = current.cards.map { it.id }.toSet()
                 if (title.isEmpty() || title.length > 30) {
-                    notify("对比组名称需为 1～30 个字符")
+                    notify("卡组名称需为 1～30 个字符")
                     return@updateSpace current
                 }
                 if (selected.size < 2 || selected.size != memberIds.size || !available.containsAll(selected)) {
@@ -280,7 +342,7 @@ class PrototypeController(
         scope.launch {
             val title = name.trim()
             if (title.isEmpty() || title.length > 30) {
-                notify("对比组名称需为 1～30 个字符")
+                notify("卡组名称需为 1～30 个字符")
                 return@launch
             }
             cards.updateSpace { current ->
@@ -397,7 +459,7 @@ class PrototypeController(
         scenario.value = value
     }
 
-    private fun reset() {
+    private fun reset(afterReset: (Set<String>) -> Unit) {
         if (resetting) return
         resetting = true
         creator.close()
@@ -405,9 +467,11 @@ class PrototypeController(
             try {
                 // 替换前停掉并等全部运行结束。否则还在通道里的读取会继续占锁，重置后的试运行要排在它后面。
                 runs.cancelAll()
-                if (cards.replace(initialCards() + cards.state.value.cards.filter { it.phoneRoute })) {
+                val (kept, replaced) = cards.state.value.cards.partition { it.phoneRoute }
+                if (cards.replace(initialCards() + kept)) {
+                    afterReset(replaced.mapTo(mutableSetOf()) { it.id })
                     changeScenario(DemoScenario.NORMAL)
-                    notify("已重置演示，可以重新开始")
+                    notify("已重置当前空间的本机卡片")
                 }
             } finally {
                 // 无论替换是否成功都要解开，否则界面会一直拒绝打开和刷新。

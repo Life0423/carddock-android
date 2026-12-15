@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.capsule
 
 import android.animation.ValueAnimator
@@ -45,6 +46,7 @@ import com.wangzan101.mika.core.userscreen.CapturedScreen
 import com.wangzan101.mika.core.userscreen.UserScreenMessage
 import com.wangzan101.mika.settings.FeatureFlags
 import com.wangzan101.mika.task.DeviceStateWatcher
+import com.wangzan101.mika.task.DockRoutes
 import com.wangzan101.mika.task.TaskCenterState
 import com.wangzan101.mika.task.TaskRun
 import com.wangzan101.mika.task.TaskService
@@ -72,6 +74,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,7 +117,9 @@ class CapsuleController(
     private val takeoverQueue: TakeoverQueue,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val model = CapsuleModel(::reasonLabel)
+    private var model = CapsuleModel(::reasonLabel)
+    private val screen by lazy { DeviceStateWatcher(context) { -1 } }
+    private var observing: ConversationStore? = null
     private val flags = FeatureFlags.get(context)
     /** 任务结束后留在后台运行的那一页(没有任务时胶囊说它,卡片里能看画面、关掉)。 */
     private val keeper get() = (context.applicationContext as MikaApp).pageKeeper
@@ -240,12 +245,37 @@ class CapsuleController(
     val showing: StateFlow<Boolean> = _showing.asStateFlow()
 
     fun start() {
-        val screen = DeviceStateWatcher(context) { -1 }
+        bindSpace()
+        registerRotation()
+    }
+
+    /** 同一进程会挂载不同的卡坞空间。先拆旧浮层和所有读取任务，再监听新空间。 */
+    fun bindSpace() {
+        val store = ConversationStore.shared(context)
+        val mounted = (context.applicationContext as? DockRoutes.Host)?.routePrefix != DockRoutes.Host.DETACHED
+        val next = store.takeIf { mounted }
+        if (next === observing) return
+        if (observing != null) {
+            hide()
+            scope.coroutineContext.cancelChildren()
+            keeper.close(com.wangzan101.mika.core.cap.web.KeptPageClose.AppExit)
+            idle = null
+            last = null
+            pastTitle = null
+            inputUi = CardInputUi()
+            preview = null
+            followUps = emptyList()
+            exchanges.clear()
+            placesOf.clear()
+            model = CapsuleModel(::reasonLabel)
+        }
+        observing = next
+        if (next == null) return
         // 用户点了「完全退出」:按开关关着算,直到用户重新打开 Mika([resume] 清掉标记后再亮出来)
         val mode = combine(flags.capsuleModeChanges(), flags.quitChanges()) { m, quit -> if (quit) CapsuleMode.Off else m }
         scope.launch {
             combine(
-                combine(runs(), combine(mode, flags.capsuleIdleOpacityChanges()) { m, o -> m to o }, foreground.visible, screen.locked, ScreenAccessibility.instance) { r, settings, f, l, a ->
+                combine(runs(store), combine(mode, flags.capsuleIdleOpacityChanges()) { m, o -> m to o }, foreground.visible, screen.locked, ScreenAccessibility.instance) { r, settings, f, l, a ->
                     Snapshot(r, settings.first, f, l, a, opacity = settings.second)
                 },
                 ticks,
@@ -259,10 +289,9 @@ class CapsuleController(
         // 停止后的交代写好(或写不成)时那一轮已改进对话:重读记下的轮次
         scope.launch { tasks.summarizing.collect { threadOf?.let(::loadPast) } }
         // 对话删掉了:见 [forget]
-        scope.launch { ConversationStore.shared(context).deletions.collect(::forget) }
+        scope.launch { store.deletions.collect(::forget) }
         // 卡片上这个对话的标题变了(用户在侧栏改了名、后台起好了标题):卡片顶上「接着「…」聊」跟着换
         scope.launch {
-            val store = ConversationStore.shared(context)
             store.changes.collect { id ->
                 if (id != threadOf) return@collect
                 val title = withContext(Dispatchers.IO) { store.title(id) }
@@ -272,6 +301,9 @@ class CapsuleController(
                 }
             }
         }
+    }
+
+    private fun registerRotation() {
         // 转屏:按记下的边和比例重新摆;系统给新尺寸可能稍晚一点,过一会儿再摆一次
         context.registerComponentCallbacks(object : ComponentCallbacks {
             override fun onConfigurationChanged(newConfig: Configuration) {
@@ -314,9 +346,10 @@ class CapsuleController(
      * 没到终态就被拿掉的(服务被销毁)直接不算。
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun runs(): Flow<List<CapsuleRun>> {
+    private fun runs(store: ConversationStore): Flow<List<CapsuleRun>> {
         var previous = emptyList<TaskRun>()
-        return tasks.runs.flatMapLatest { current ->
+        return tasks.runs.flatMapLatest { running ->
+            val current = running.filter { it.conversations === store }
             val gone = previous.filter { r -> current.none { it === r } && !r.state.value.isActive() }
             previous = current
             val all = current + gone

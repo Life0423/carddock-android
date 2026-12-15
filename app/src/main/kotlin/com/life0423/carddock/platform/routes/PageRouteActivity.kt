@@ -10,6 +10,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.life0423.carddock.CardDockApplication
+import com.life0423.carddock.bindWorkspace
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,6 +20,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -44,6 +48,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.core.model.PageRoute
+import com.life0423.carddock.ui.DockIcons
+import com.life0423.carddock.ui.PaperArt
+import com.life0423.carddock.ui.PaperIllustrations
+import com.life0423.carddock.ui.PaperPicture
 import com.life0423.carddock.ui.theme.CardDockTheme
 import com.life0423.carddock.ui.theme.DockColors
 import kotlinx.serialization.encodeToString
@@ -58,6 +66,7 @@ class PageRouteActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (application is CardDockApplication && bindWorkspace() == null) return
         navigationId = savedInstanceState?.getString(NAVIGATION_ID)
         if (intent.action == RETURN) {
             navigationId = intent.getStringExtra(NAVIGATION_ID)
@@ -73,10 +82,14 @@ class PageRouteActivity : ComponentActivity() {
         val route = intent.getStringExtra(ROUTE)?.let { Json.decodeFromString<PageRoute>(it) }
         val fixedSource = intent.getStringExtra(Intent.EXTRA_PACKAGE_NAME)
         val fixedLabel = intent.getStringExtra(Intent.EXTRA_TITLE) ?: fixedSource
+        val handoff = intent.getBooleanExtra(TASK_HANDOFF, false)
+        val tracking = handoff && !intent.hasExtra(COMPARE_FIELDS)
         setContent {
             CardDockTheme {
                 Box(Modifier.fillMaxSize().background(DockColors.Background)) {
-                    Column(Modifier.safeDrawingPadding().padding(horizontal = 16.dp)) {
+                    val scrollPage = !available || route != null || fixedSource != null
+                    Column(Modifier.safeDrawingPadding().padding(horizontal = 16.dp)
+                        .then(if (scrollPage) Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp) else Modifier)) {
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -84,7 +97,7 @@ class PageRouteActivity : ComponentActivity() {
                         ) {
                             Surface(
                                 onClick = ::finish,
-                                modifier = Modifier.size(36.dp),
+                                    modifier = Modifier.size(44.dp),
                                 shape = CircleShape,
                                 color = DockColors.Surface,
                                 border = BorderStroke(0.6.dp, DockColors.Outline),
@@ -94,7 +107,7 @@ class PageRouteActivity : ComponentActivity() {
                                 }
                             }
                             Text(
-                                text = route?.appName ?: fixedLabel ?: "选择来源应用",
+                                text = route?.appName ?: fixedLabel ?: if (available) "选择来源应用" else "页面导航",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = DockColors.Text,
@@ -102,21 +115,52 @@ class PageRouteActivity : ComponentActivity() {
                         }
                         if (note.isNotBlank()) Text(note, Modifier.padding(bottom = 10.dp), color = DockColors.Error, style = MaterialTheme.typography.bodySmall)
                         if (!available) {
+                            val setup = fixedSource != null && route == null && !handoff
                             DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    if (handoff) PaperIllustrations { PaperPicture(PaperArt.Map, Modifier.size(84.dp)) }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Icon(DockIcons.Route, null, Modifier.size(24.dp), tint = DockColors.Accent)
+                                        Text(when {
+                                            route != null -> "前往「${route.targetLabel}」"
+                                            setup -> "让卡片直达常用页"
+                                            else -> "开启页面导航"
+                                        }, style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                                    }
                                     Text(
-                                        text = if (intent.getBooleanExtra(TASK_HANDOFF, false)) "在无障碍设置中开启「卡坞 · 页面导航」，再返回带路。点「到了，从这里继续」后才读取你选择的页面。"
-                                            else if (fixedSource != null) "在无障碍设置中开启「卡坞 · 页面导航」，再返回设置直达页面。"
-                                            else "在无障碍设置中开启「卡坞 · 页面导航」，再返回选择应用。",
+                                        text = when {
+                                            route != null -> "在无障碍设置中开启「卡坞 · 页面导航」。返回后，卡坞会打开应用，按已保存的步骤前往并核对目标页。"
+                                            handoff -> "在无障碍设置中开启「卡坞 · 页面导航」，再回来选择应用。带路时，卡坞会读取页面上可见的文字和控件。"
+                                            setup -> "在无障碍设置中开启「卡坞 · 页面导航」。返回后会打开「$fixedLabel」，卡坞会读取页面上可见的文字和控件。"
+                                            else -> "在无障碍设置中开启「卡坞 · 页面导航」，再返回选择应用。"
+                                        },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = DockColors.Text,
                                     )
+                                    if (setup) {
+                                        HorizontalDivider(color = DockColors.Outline)
+                                        Text("在工具条里点「选导航」，选择要打开的入口。到达后点「选目标」或「设为直达页」，核对成功后才会保存。",
+                                            style = MaterialTheme.typography.bodyMedium, color = DockColors.Text)
+                                    }
+                                    if (tracking) {
+                                        HorizontalDivider(color = DockColors.Outline)
+                                        Text("从应用首页点「记录路线」，用「选下一步」指明入口。到达后选取要跟踪的内容，再点「复验路线」。",
+                                            style = MaterialTheme.typography.bodyMedium, color = DockColors.Text)
+                                    }
+                                    if (setup || route != null || handoff) {
+                                        Text("需要登录时请自己操作。你可以随时取消。",
+                                            style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+                                    }
                                     Button(
                                         onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(12.dp),
                                     ) { Text("打开无障碍设置", fontWeight = FontWeight.SemiBold) }
                                 }
+                            }
+                            TextButton(onClick = ::finish, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                                Text(if (setup) "暂不设置" else "返回卡坞")
                             }
                         } else if (route != null) {
                             DockCardFrame(shape = RoundedCornerShape(16.dp)) {
@@ -130,6 +174,7 @@ class PageRouteActivity : ComponentActivity() {
                                 }
                             }
                         } else if (fixedSource != null) {
+                            if (tracking) Text("从应用首页记录路线，选好对象和内容后再复验。", color = DockColors.Muted)
                             Button(onClick = { launchSource(fixedSource, fixedLabel ?: fixedSource, null) }) {
                                 Text("打开应用并选择页面")
                             }
@@ -252,6 +297,9 @@ class PageRouteActivity : ComponentActivity() {
             startActivity(launch)
         } catch (_: ActivityNotFoundException) {
             note = "该应用目前无法打开。"
+            return
+        } catch (_: SecurityException) {
+            note = "来源应用未允许打开此入口。"
             return
         }
         val owner = UUID.randomUUID().toString()

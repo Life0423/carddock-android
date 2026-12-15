@@ -2,7 +2,6 @@ package com.life0423.carddock.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import com.life0423.carddock.ui.theme.DockCardFrame
@@ -36,24 +35,16 @@ internal fun AssistantProfile(
 ) {
     var name by rememberSaveable(card?.id) { mutableStateOf<String?>(null) }
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding()
+    Column(Modifier.fillMaxSize().spaceBackdrop().statusBarsPadding()
         .verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(
-            onClick = onBack,
-            modifier = Modifier.align(Alignment.Start).size(36.dp),
-            shape = CircleShape,
-            color = DockColors.Surface,
-            border = BorderStroke(0.6.dp, DockColors.Outline),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回对话", Modifier.size(18.dp), tint = DockColors.Text)
-            }
+        IconButton(onClick = onBack, modifier = Modifier.align(Alignment.Start)) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回对话", tint = DockColors.Text)
         }
         Spacer(Modifier.height(22.dp))
-        BotAvatar(card?.id ?: "carddock:main", Modifier.size(92.dp), active = true)
+        BotAvatar(card, Modifier.size(112.dp))
         Spacer(Modifier.height(14.dp))
-        Text(card?.title ?: "主对话", fontSize = 22.sp, lineHeight = 28.sp,
+        Text(card?.spaceTitle ?: "主对话", fontSize = 22.sp, lineHeight = 28.sp,
             color = DockColors.Text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         if (card != null) {
             Spacer(Modifier.height(8.dp))
@@ -88,20 +79,15 @@ internal fun AssistantProfile(
                 name = null
             },
         ) {
-            OutlinedTextField(
+            TextField(
                 value = value,
                 onValueChange = { name = it },
                 label = { Text("卡片名称") },
                 singleLine = true,
                 isError = trimmed.length > 40,
                 supportingText = if (trimmed.length > 40) ({ Text("卡片名称最多 40 个字符") }) else null,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = DockColors.SurfaceSubtle,
-                    focusedContainerColor = DockColors.Surface,
-                    unfocusedBorderColor = DockColors.Outline,
-                    focusedBorderColor = DockColors.Text,
-                ),
+                shape = RoundedCornerShape(16.dp),
+                colors = pickerFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

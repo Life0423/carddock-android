@@ -1,6 +1,6 @@
 package com.life0423.carddock.ui
 
-import android.content.Context
+import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -28,12 +28,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 import com.life0423.carddock.ui.theme.DockDialog
-import com.life0423.carddock.core.model.TemplateKind
+import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.session.PrototypeActions
 import com.life0423.carddock.core.session.PrototypeState
 import kotlinx.coroutines.Job
@@ -46,6 +46,20 @@ import java.util.UUID
 @Serializable
 private data class CardWorkflow(val id: String, val name: String, val steps: List<String>, val next: Int? = null, val message: String = "")
 
+private const val WORKFLOWS = "card-workflows-v1"
+private fun SharedPreferences.workflows() = Json.decodeFromString<List<CardWorkflow>>(getString("items", "[]") ?: "[]")
+
+/** 确认移除前说明哪些流程需要补卡，不自动缩短用户设定的步骤。 */
+@Composable
+internal fun workflowRemovalWarning(card: CardRecord): String {
+    if (card.rule == null) return ""
+    val prefs = rememberSpacePreferences(WORKFLOWS)
+    val affected = remember(prefs, card.id) { prefs.workflows().filter { card.id in it.steps } }
+    if (affected.isEmpty()) return ""
+    val names = if (affected.size == 1) "流程「${affected.first().name}」" else "${affected.size} 个流程"
+    return "${names}需要补齐步骤后才能继续运行。"
+}
+
 @Composable
 internal fun TaskSpace(
     state: PrototypeState,
@@ -54,13 +68,18 @@ internal fun TaskSpace(
     back: () -> Unit,
     openCard: (String) -> Unit,
     openGroup: (String) -> Unit,
-    currentSpace: SpacePage? = null,
-    onSelectSpace: ((SpacePage) -> Unit)? = null,
+    selector: (@Composable () -> Unit)? = null,
     onCreateTask: () -> Unit,
     onCreateCompare: () -> Unit = {},
+    onCreateAppGroup: () -> Unit = {},
+    onBrowseTemplates: () -> Unit = {},
+    onChooseCards: () -> Unit = {},
+    initialSteps: List<String> = emptyList(),
+    onStepsLoaded: () -> Unit = {},
+    priceBook: PriceBook? = null,
 ) {
-    val prefs = LocalContext.current.getSharedPreferences("card-workflows-v1", Context.MODE_PRIVATE)
-    var flows by remember { mutableStateOf(Json.decodeFromString<List<CardWorkflow>>(prefs.getString("items", "[]") ?: "[]").map { flow ->
+    val prefs = rememberSpacePreferences(WORKFLOWS)
+    var flows by remember(prefs) { mutableStateOf(prefs.workflows().map { flow ->
         // 旧版在第一步时省略默认值 0，只留下了执行或接管提示。
         when {
             flow.message.startsWith("当前步骤 · ") -> flow.copy(next = flow.next ?: 0, message = "")
@@ -74,6 +93,7 @@ internal fun TaskSpace(
     }
     fun record(flow: CardWorkflow) = persist(flows.map { if (it.id == flow.id) flow else it })
     var creating by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
     var steps by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var active by remember { mutableStateOf<String?>(null) }
@@ -82,11 +102,23 @@ internal fun TaskSpace(
     val scope = rememberCoroutineScope()
     val byId = state.cards.associateBy { it.id }
     val eligible = state.cards.filter { it.rule != null }
-    fun startFlow(first: String? = null) {
-        name = ""
-        steps = listOfNotNull(first)
+    // 叠放只预填执行顺序。保存和开始执行仍是两个独立的用户动作。
+    LaunchedEffect(initialSteps, compare) {
+        if (!compare && initialSteps.isNotEmpty()) {
+            editingId = null
+            name = ""
+            steps = initialSteps
+            creating = true
+            onStepsLoaded()
+        }
+    }
+    fun startFlow(first: String? = null, edit: CardWorkflow? = null) {
+        editingId = edit?.id
+        name = edit?.name.orEmpty()
+        steps = edit?.steps ?: listOfNotNull(first)
         creating = true
     }
+    val album = LocalAlbum.current
     fun runFlow(flow: CardWorkflow) {
         active = flow.id
         job = scope.launch {
@@ -99,12 +131,15 @@ internal fun TaskSpace(
                         record(flow.copy(next = i, message = "停在「$title」，请查看此卡的执行状态。"))
                         return@launch
                     }
+                    album?.used(id)
                     if (i + 1 == flow.steps.size) record(flow.copy(next = null, message = "全部 ${flow.steps.size} 张卡已核验"))
                 }
             } finally { active = null }
         }
     }
     if (creating && !compare) {
+        val original = flows.find { it.id == editingId }
+        val missing = steps.indexOfFirst { byId[it]?.rule == null }
         BackHandler { creating = false }
         Column(Modifier.fillMaxSize().imePadding()) {
             Row(
@@ -123,13 +158,17 @@ internal fun TaskSpace(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回流程", Modifier.size(18.dp), tint = DockColors.Text)
                     }
                 }
-                Text("新建流程", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                Text(if (original == null) "新建流程" else "编辑流程", Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
                 Button(
                     onClick = {
-                        persist(flows + CardWorkflow(UUID.randomUUID().toString(), name.trim(), steps))
+                        // 保留分类所用的 ID。更名不打断暂停点，只有执行顺序变化才重置进度。
+                        if (original == null) persist(flows + CardWorkflow(UUID.randomUUID().toString(), name.trim(), steps))
+                        else if (steps == original.steps) record(original.copy(name = name.trim()))
+                        else record(CardWorkflow(original.id, name.trim(), steps))
                         creating = false
                     },
-                    enabled = steps.size >= 2 && name.isNotBlank(),
+                    enabled = steps.size >= 2 && missing < 0 && name.isNotBlank(),
                     shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     modifier = Modifier.heightIn(min = 36.dp),
@@ -139,21 +178,31 @@ internal fun TaskSpace(
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                     Box(Modifier.padding(14.dp)) {
-                        SettingsField("流程名称", name, { name = it.take(40) }, "workflow_name", KeyboardType.Text, true)
+                        SettingsField("流程名称", name, { name = it.take(40) }, "workflow_name", KeyboardType.Text, true,
+                            hint = "例如，午间安排")
                     }
                 }
-                Text("按执行顺序选卡，至少两张", Modifier.padding(start = 4.dp, top = 4.dp), color = DockColors.Muted,
+                Text(when {
+                    missing >= 0 && eligible.none { it.id !in steps } -> "暂无其他任务卡，可移除空缺或先去创建任务卡"
+                    missing >= 0 -> "选一张卡补到第 ${missing + 1} 步，或点 × 移除空缺"
+                    original != null && steps != original.steps -> "步骤已变更，下次从第一步开始"
+                    else -> "按执行顺序选卡，至少两张"
+                }, Modifier.padding(start = 4.dp, top = 4.dp), color = DockColors.Muted,
                     style = MaterialTheme.typography.labelMedium)
                 DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                     Column {
                         // 顶部按执行顺序排列已选卡，其余卡保留原顺序。
-                        val ordered = steps.mapNotNull(byId::get) + eligible.filterNot { it.id in steps }
-                        ordered.forEachIndexed { idx, card ->
+                        val ordered = steps + eligible.map { it.id }.filterNot { it in steps }
+                        ordered.forEachIndexed { idx, id ->
                             if (idx > 0) HorizontalDivider(Modifier.padding(start = 62.dp, end = 14.dp), thickness = 0.5.dp, color = DockColors.Outline)
-                            key(card.id) {
-                                val index = steps.indexOf(card.id)
-                                WorkflowStepRow(card.title, card.kind, (index + 1).takeIf { index >= 0 }, choice = true) {
-                                    steps = if (index >= 0) steps - card.id else steps + card.id
+                            key(id) {
+                                val index = steps.indexOf(id)
+                                WorkflowStepRow(byId[id]?.takeIf { it.rule != null }, (index + 1).takeIf { index >= 0 }, choice = true) {
+                                    steps = when {
+                                        index >= 0 -> steps - id
+                                        missing >= 0 -> steps.toMutableList().apply { set(missing, id) }
+                                        else -> steps + id
+                                    }
                                 }
                             }
                         }
@@ -169,47 +218,45 @@ internal fun TaskSpace(
         SpaceCategories(
             scope = if (compare) "compare" else "tasks",
             items = items,
-            inlineHeader = if (currentSpace != null && onSelectSpace != null) {
-                { manageButton ->
-                    SpaceCompactTopBar(
-                        currentSpace = currentSpace,
-                        onSelectSpace = onSelectSpace,
-                        trailing = manageButton,
-                    )
-                }
+            inlineHeader = if (selector != null) {
+                { manageButton -> SpaceCompactTopBar(selector, trailing = manageButton) }
             } else null,
         ) { visible ->
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (compare) {
                     val visibleGroups = state.groups.filter { visible == null || it.id in visible }
-                    Button(onClick = onCreateCompare, modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
-                        shape = RoundedCornerShape(12.dp)) { Text("创建对比组") }
-                    OutlinedButton(
-                        onClick = { creating = true },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) { Text("选择卡片对比", fontWeight = FontWeight.SemiBold) }
-                    if (visibleGroups.isEmpty()) {
-                        DockCardFrame(shape = RoundedCornerShape(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(DockColors.SurfaceSubtle),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(DockIcons.AutoAwesomeMosaic, null, Modifier.size(20.dp), tint = DockColors.Muted)
-                                }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("还没有对比组", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
-                                    Text("把多张相关卡片放在一起并排查看", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                                }
+                    val canChooseCards = state.cards.size >= 2
+                    if (state.groups.isEmpty()) {
+                        SpaceIntroduction(
+                            "把常用的放在一起",
+                            if (canChooseCards) "在首页长按一张卡，拖到另一张卡上也能建组。"
+                            else "选几个常用应用，左右滑动就能切换。",
+                            PaperArt.Deck, "选择应用建组", onCreateAppGroup,
+                        ) {
+                            if (canChooseCards) OutlinedButton(onChooseCards, Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                                shape = RoundedCornerShape(14.dp)) { Text("选择卡片对比") }
+                            FilledTonalButton(onCreateCompare, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = DockColors.AccentSoft, contentColor = DockColors.Accent)) {
+                                PaperPicture(PaperArt.Messenger, Modifier.size(30.dp))
+                                Text("助手对比", Modifier.padding(start = 8.dp))
                             }
                         }
                     } else {
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PaperActionTile("新建卡组", PaperArt.Deck, Modifier.weight(1f).fillMaxHeight(), onClick = onCreateAppGroup)
+                            PaperActionTile("助手对比", PaperArt.Messenger, Modifier.weight(1f).fillMaxHeight(), onClick = onCreateCompare)
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("我的卡组", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = DockColors.Text)
+                            TextButton(onChooseCards) { Text("选择卡片对比", color = DockColors.Accent) }
+                        }
+                    }
+                    if (visibleGroups.isEmpty() && state.groups.isNotEmpty()) {
+                        Text("此分类下还没有卡组", style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
+                    }
+                    if (visibleGroups.isNotEmpty()) {
                         DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                             Column {
                                 visibleGroups.forEachIndexed { index, group ->
@@ -223,18 +270,28 @@ internal fun TaskSpace(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        Box(
-                                            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(DockColors.AccentSoft),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(DockIcons.AutoAwesomeMosaic, null, Modifier.size(18.dp), tint = DockColors.Mint)
+                                        GroupPortrait(group, byId, Modifier.size(48.dp))
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(group.name, style = MaterialTheme.typography.titleMedium, color = DockColors.Text,
+                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(groupSubtitle(group, byId, priceBook), style = MaterialTheme.typography.bodySmall,
+                                                color = DockColors.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         }
-                                        Text("${group.name} · ${group.memberCardIds.size} 张卡", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = DockColors.Text)
                                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = DockColors.Muted)
                                     }
                                 }
                             }
                         }
+                    }
+                } else if (flows.isEmpty() && eligible.size < 2) {
+                    SpaceIntroduction(
+                        "创建第一个流程",
+                        if (eligible.isEmpty()) "先查快递，再看外卖进度。添加两张任务卡，就能按顺序运行。"
+                        else "已有「${eligible.first().title}」。再加一张任务卡，就能按顺序运行。",
+                        PaperArt.Map, "从模板开始", onBrowseTemplates,
+                    ) {
+                        OutlinedButton(onCreateTask, Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                            shape = RoundedCornerShape(14.dp)) { Text("创建任务卡") }
                     }
                 } else {
                     val hasFlows = flows.isNotEmpty()
@@ -278,7 +335,7 @@ internal fun TaskSpace(
                             Column {
                                 eligible.forEachIndexed { idx, card ->
                                     if (idx > 0) HorizontalDivider(Modifier.padding(start = 62.dp, end = 14.dp), thickness = 0.5.dp, color = DockColors.Outline)
-                                    WorkflowStepRow(card.title, card.kind, null) { startFlow(card.id) }
+                                    WorkflowStepRow(card, null) { startFlow(card.id) }
                                 }
                             }
                         }
@@ -296,17 +353,20 @@ internal fun TaskSpace(
                                         Box {
                                             IconButton({ menu = true }, enabled = active == null) { Icon(DockIcons.MoreHoriz, "管理${flow.name}") }
                                             DropdownMenu(menu, { menu = false }, containerColor = DockColors.Surface) {
+                                            DropdownMenuItem(text = { Text("编辑流程") }, onClick = { menu = false; startFlow(edit = flow) })
                                                 DropdownMenuItem(text = { Text("移除流程", color = DockColors.Error) }, onClick = { menu = false; removing = flow })
                                             }
                                         }
                                     }
+                                    val needsRepair = flow.steps.any { byId[it]?.rule == null }
                                     flow.steps.forEachIndexed { index, id ->
-                                        val card = byId[id]
-                                        WorkflowStepRow(card?.title ?: "此卡已移除", card?.kind, index + 1,
+                                        val card = byId[id]?.takeIf { it.rule != null }
+                                        WorkflowStepRow(card, index + 1,
                                             enabled = card != null && active == null) { openCard(id) }
                                     }
                                     val pending = flow.next
-                                    val status = if (pending != null && (flow.message.isBlank() || active == flow.id)) {
+                                    val status = if (needsRepair) "流程缺少任务卡，补齐后可重新执行"
+                                    else if (pending != null && (flow.message.isBlank() || active == flow.id)) {
                                         val title = byId[flow.steps[pending]]?.title ?: "此卡已移除"
                                         if (active == flow.id) "正在核验第 ${pending + 1} 步 · $title" else "已暂停在第 ${pending + 1} 步 · $title"
                                     } else flow.message
@@ -319,10 +379,16 @@ internal fun TaskSpace(
                                             shape = RoundedCornerShape(12.dp),
                                             border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
                                         ) { Text("暂停流程", color = DockColors.Text) }
+                                    } else if (needsRepair && eligible.size >= 2) {
+                                        Button(
+                                            onClick = { startFlow(edit = flow) }, enabled = active == null,
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                        ) { Text("补齐步骤", fontWeight = FontWeight.SemiBold) }
                                     } else {
                                         Button(
                                             onClick = { runFlow(flow) },
-                                            enabled = active == null && flow.steps.all { it in byId },
+                                            enabled = active == null && !needsRepair,
                                             modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                                             shape = RoundedCornerShape(12.dp),
                                         ) { Text(if (pending != null) "继续执行" else "执行流程", fontWeight = FontWeight.SemiBold) }
@@ -334,9 +400,6 @@ internal fun TaskSpace(
                 }
             }
         }
-    }
-    if (creating && compare) {
-        GroupEditor(state, state.cards, actions) { creating = false }
     }
     removing?.let { flow ->
         DockDialog(
@@ -352,7 +415,7 @@ internal fun TaskSpace(
 
 /** 同一行用于挑选卡片和打开流程成员。已选卡以执行序号反馈先后顺序。 */
 @Composable
-private fun WorkflowStepRow(title: String, kind: TemplateKind?, number: Int?, choice: Boolean = false,
+private fun WorkflowStepRow(card: CardRecord?, number: Int?, choice: Boolean = false,
     enabled: Boolean = true, onClick: () -> Unit) {
     val action = if (choice) {
         Modifier.toggleable(value = number != null, enabled = enabled, role = Role.Checkbox) { onClick() }
@@ -361,16 +424,26 @@ private fun WorkflowStepRow(title: String, kind: TemplateKind?, number: Int?, ch
     Row(Modifier.fillMaxWidth().then(action)
         .heightIn(min = 54.dp).padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (number == null) KindIcon(kind) else Box(
-            modifier = Modifier.size(38.dp).clip(CircleShape).background(DockColors.AccentSoft),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(number.toString(), color = DockColors.Mint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+            if (card != null) CardPortrait(card, rememberAppCover(card), Modifier.size(42.dp))
+            if (number != null) Box(
+                Modifier.align(if (card == null) Alignment.Center else Alignment.BottomEnd)
+                    .clip(CircleShape).background(DockColors.Surface).padding(1.dp)
+                    .clip(CircleShape).background(DockColors.Accent).sizeIn(minWidth = 18.dp, minHeight = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(number.toString(), color = DockColors.OnAccent, fontSize = 11.sp, lineHeight = 14.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
         }
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
-            color = if (enabled) DockColors.Text else DockColors.Muted)
+        Column(Modifier.weight(1f)) {
+            Text(card?.title ?: "此卡已移除", style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium, color = if (enabled) DockColors.Text else DockColors.Muted)
+            if (card?.rule?.sourceId?.startsWith("demo.") == true)
+                Text("演示数据", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+        }
         val icon = if (!choice) Icons.AutoMirrored.Rounded.KeyboardArrowRight
             else if (number == null) Icons.Rounded.Add else Icons.Rounded.Close
-        Icon(icon, null, Modifier.size(18.dp), tint = DockColors.Muted)
+        if (enabled) Icon(icon, null, Modifier.size(18.dp), tint = DockColors.Muted)
     }
 }

@@ -28,8 +28,10 @@ import kotlinx.serialization.json.Json
  * 所以同一进程里按规范化路径共用一把锁，读和写都走它。
  * load 也要占这把锁：openRead 在正式文件还在时会删掉未完成的 .new。
  */
-class AtomicFileCardStore(context: Context, private val json: Json) : CardStore {
-    private val file = CollectionFile(File(context.applicationContext.filesDir, FILE_NAME))
+class AtomicFileCardStore internal constructor(context: Context, private val json: Json, space: LocalSpace) : CardStore {
+    constructor(context: Context, json: Json) : this(context, json, LocalSpace.Original)
+
+    private val file = CollectionFile(File(context.applicationContext.filesDir, space.name(FILE_NAME)))
     private val lock = lockFor(file.baseFile)
 
     /**

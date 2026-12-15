@@ -36,7 +36,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -51,7 +50,9 @@ import com.life0423.carddock.core.model.TemplateKind
 import com.life0423.carddock.ui.theme.DockColors
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -78,22 +79,6 @@ internal fun TemplateKind?.accent(): Color = when (this) {
     TemplateKind.DELIVERY -> DockColors.Mint
     TemplateKind.TRAVEL -> DockColors.Blue
     TemplateKind.READING, TemplateKind.PAGE, null -> DockColors.Mint
-}
-
-@Composable
-internal fun KindIcon(kind: TemplateKind?, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier.size(38.dp),
-        color = kind.accent().copy(alpha = if (DockColors.isDark) 0.18f else 0.11f),
-        shape = RoundedCornerShape(11.dp),
-    ) {
-        Icon(
-            imageVector = kind.icon(),
-            contentDescription = null,
-            tint = kind.accent(),
-            modifier = Modifier.padding(9.dp),
-        )
-    }
 }
 
 internal fun RunPhase.label(): String = when (this) {
@@ -174,6 +159,8 @@ internal fun SettingsField(
     type: KeyboardType,
     enabled: Boolean,
     hint: String? = null,
+    imeAction: ImeAction = ImeAction.Default,
+    onDone: (() -> Unit)? = null,
 ) {
     val password = type == KeyboardType.Password
     var reveal by remember(tag) { mutableStateOf(false) }
@@ -218,7 +205,9 @@ internal fun SettingsField(
                 cursorColor = DockColors.Text,
             ),
             visualTransformation = if (password && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(keyboardType = type),
+            keyboardOptions = KeyboardOptions(keyboardType = type, imeAction = imeAction,
+                autoCorrectEnabled = if (password) false else null),
+            keyboardActions = onDone?.let { submit -> KeyboardActions(onDone = { submit() }) } ?: KeyboardActions.Default,
         )
     }
 }
@@ -316,6 +305,8 @@ internal fun FullScreenDialog(
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     window.attributes = window.attributes.apply {
+                        // 让 Compose 统一避让系统栏。系统再扣一次导航栏会让横屏键盘盖住确认按钮。
+                        setFitInsetsTypes(0)
                         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                     }
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

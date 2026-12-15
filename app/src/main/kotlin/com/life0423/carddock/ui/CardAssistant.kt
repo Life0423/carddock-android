@@ -8,22 +8,18 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,55 +27,93 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.life0423.carddock.R
 import com.life0423.carddock.ai.ModelSettings
 import com.life0423.carddock.ai.modelText
 import com.life0423.carddock.core.model.CardRecord
+import com.life0423.carddock.data.textReadings
+import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.session.PrototypeActions
-import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 import com.life0423.carddock.ui.theme.DockDialog
 
+internal val CardRecord.pinActionTitle get() = if (pinOrder == null) "置顶卡片" else "取消置顶"
+
+/** 打开历史结果时取最新名称和成员。失效链接只保留原名，避免把同名新卡组当成旧卡组。 */
+private data class ReplyLink(val id: String, val title: String, val isGroup: Boolean)
+
+private fun CardMessage.replyLinks(cards: Map<String, CardRecord>, groups: Map<String, CompareGroup>) =
+    groupLinks.map { (id, saved) -> ReplyLink(id, groups[id]?.name ?: saved, true) } +
+        cardLinks.map { (id, saved) -> ReplyLink(id, cards[id]?.spaceTitle ?: saved, false) }
+
+private fun ReplyLink.matches(filter: String, cards: Map<String, CardRecord>, groups: Map<String, CompareGroup>): Boolean =
+    title.contains(filter, true) || if (isGroup) {
+        groups[id]?.memberCardIds?.any { cards[it]?.matchesCardName(filter) == true } == true
+    } else cards[id]?.matchesCardName(filter) == true
+
 @Composable
-private fun CardReplyLinks(message: CardMessage, cards: Map<String, CardRecord>, filter: String, modifier: Modifier, open: (String) -> Unit) {
+private fun CardReplyLinks(message: CardMessage, cards: Map<String, CardRecord>, groups: Map<String, CompareGroup>, book: PriceBook,
+    filter: String, modifier: Modifier, openGroup: (String) -> Unit, openCard: (String) -> Unit,
+    openChat: (String) -> Unit) {
     var expanded by rememberSaveable(message.time) { mutableStateOf(false) }
-    val titles = message.cardLinks.mapValues { (id, saved) -> cards[id]?.title ?: saved }
-    val matching = if (filter.isEmpty()) emptyMap() else titles.filterValues { it.contains(filter, true) }
-    val entries = matching.ifEmpty { titles }.entries
-    val nameCounts = titles.values.groupingBy { it }.eachCount()
+    val links = message.replyLinks(cards, groups)
+    val matching = if (filter.isEmpty()) emptyList() else links.filter { it.matches(filter, cards, groups) }
+    val entries = matching.ifEmpty { links }
+    val nameCounts = links.groupingBy { it.title }.eachCount()
     Column(modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-        val summary = if (matching.isEmpty()) message.text else "匹配 ${matching.size} 张卡片"
+        val groupCount = matching.count { it.isGroup }
+        val summary = if (matching.isEmpty()) message.text else "匹配 ${resultCounts(matching.size - groupCount, groupCount)}"
         Text(summary, Modifier.padding(vertical = 4.dp), color = DockColors.Muted, style = MaterialTheme.typography.labelLarge)
-        (if (expanded || matching.isNotEmpty()) entries else entries.take(3)).forEach { (id, title) ->
-            val card = cards[id]
-            Row(Modifier.fillMaxWidth().clickable(enabled = card != null) { open(id) }
-                .testTag("reply_card_$id").heightIn(min = 52.dp).padding(vertical = 4.dp),
+        (if (expanded || matching.isNotEmpty()) entries else entries.take(3)).forEach { (id, title, isGroup) ->
+            val card = if (isGroup) null else cards[id]
+            val group = if (isGroup) groups[id] else null
+            val available = card != null || group != null && group.memberCardIds.all { it in cards }
+            Row(Modifier.fillMaxWidth().clickable(enabled = available, role = Role.Button,
+                onClickLabel = if (isGroup) "打开卡组" else "进入卡片会话") {
+                if (isGroup) openGroup(id) else openChat(id)
+            }.testTag(if (isGroup) "reply_group_$id" else "reply_card_$id").heightIn(min = 52.dp).padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BotAvatar(id, Modifier.size(30.dp))
+                when {
+                    group != null -> GroupPortrait(group, cards, Modifier.size(40.dp))
+                    isGroup -> PaperPicture(PaperArt.Deck, Modifier.size(40.dp))
+                    card != null -> BotAvatar(card, Modifier.size(40.dp))
+                    else -> PaperPicture(PaperArt.Files, Modifier.size(40.dp))
+                }
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleMedium,
-                        color = if (card == null) DockColors.Muted else DockColors.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val detail = if (card == null) "已移除" else if (nameCounts[title] != 1) card.resultSource() else ""
+                        color = if (available) DockColors.Text else DockColors.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val detail = when {
+                        group != null -> groupSubtitle(group, cards, book)
+                        isGroup -> "卡组已解散"
+                        card == null -> "已移除"
+                        else -> card.routeSubtitle ?: if (nameCounts[title] != 1) card.resultSource() else ""
+                    }
                     if (detail.isNotBlank()) Text(detail, color = DockColors.Muted, style = MaterialTheme.typography.bodySmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (card != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = DockColors.Muted)
+                if (card != null) {
+                    TextButton(onClick = { openCard(id) }, modifier = Modifier.testTag("reply_open_$id"),
+                        contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("打开", color = DockColors.Accent)
+                    }
+                } else if (available) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = DockColors.Muted)
             }
         }
         if (matching.isEmpty() && entries.size > 3) TextButton(onClick = { expanded = !expanded }) {
-            Text(if (expanded) "收起" else "展开其余 ${entries.size - 3} 张")
+            val unit = if (message.groupLinks.isEmpty()) "张" else "项"
+            Text(if (expanded) "收起" else "展开其余 ${entries.size - 3} $unit")
         }
     }
 }
@@ -87,6 +121,7 @@ private fun CardReplyLinks(message: CardMessage, cards: Map<String, CardRecord>,
 @Composable
 internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, card: CardRecord?, browsing: Boolean,
     conversations: AssistantConversations, keyboardVisible: Boolean, onBrowse: () -> Unit, onSelect: (String?) -> Unit, onOpenCard: (String) -> Unit,
+    groups: List<CompareGroup>, priceBook: PriceBook, onOpenGroup: (String) -> Unit,
     onWorkspace: () -> Unit, onSettings: () -> Unit, onBrowseTemplates: () -> Unit,
     onCreationHistory: (() -> Unit)? = null) {
     val context = LocalContext.current
@@ -151,24 +186,14 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
             val input = prompt.trim()
             if (input.isEmpty() || busy) return
             val command = input.trimEnd('？', '?', '。')
-            var cardLinks = emptyMap<String, String>()
-            val reply = if (card == null) {
-                when {
-                    command == "空间概览" -> "共 ${cards.size} 张卡片，其中 ${cards.count { it.rule != null || it.phoneRoute }} 张任务卡、${cards.count { it.pinOrder != null }} 张已置顶。"
-                    command == "列出卡片" || (command.startsWith("查找") && command.length > 2) -> {
-                        val matches = if (command == "列出卡片") cards else cards.filter { it.title.contains(command.removePrefix("查找").trim(), true) }
-                        cardLinks = matches.associate { it.id to it.title }
-                        if (matches.isEmpty()) "没有找到卡片。" else "找到 ${matches.size} 张卡片"
-                    }
-                    else -> null
-                }
-            } else when (command) {
+            val result = if (card == null) localSpaceAnswer(input, cards, groups, priceBook::hasRound) else null
+            val reply = if (card == null) result?.text else when (command) {
                 "查看近况", "卡片近况", "查看状态" -> buildString {
                     val snapshot = card.snapshot
                     val page = card.page
                     if (snapshot != null) {
                         append("上次核验 · ${formatShortTimestamp(snapshot.fetchedAt)}")
-                        snapshot.fields.forEach { append("\n${it.label} · ${it.value}") }
+                        card.textReadings.forEach { append("\n${it.label} · ${it.value}") }
                         if (snapshot.sourceLabel.isNotBlank()) append("\n来源 · ${snapshot.sourceLabel}")
                         if (card.latestPhase() != RunPhase.SUCCEEDED) append("\n当前状态 · ${card.latestPhase().label()}")
                     } else if ((page?.controlActivity ?: page?.embeddedActivity) != null) append("已保存应用入口。")
@@ -188,34 +213,41 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
             }
             if (reply != null) {
                 conversations.append(id, input, true)
-                conversations.append(id, reply, false, cardLinks = cardLinks)
+                conversations.append(id, reply, false, cardLinks = result?.cards.orEmpty(), groupLinks = result?.groups.orEmpty())
                 if (prompt == draft) updateDraft("")
                 return
             }
             if (!allowModel) { confirm = true; return }
-            val threadContext = messages.filter { it.modelTurn }.takeLast(12).joinToString("\n") {
-                (if (it.mine) "用户：" else "助手：") + modelText(it.text)
-            }
+            // 失败时只有用户问题带 modelTurn，紧跟的是本机错误。只回传完整问答，修改后再发不夹带旧问题。
+            val threadContext = messages.filter { it.modelTurn }.takeLast(12).zipWithNext()
+                .filter { (question, answer) -> question.mine && !answer.mine }
+                .joinToString("\n") { (question, answer) ->
+                    "用户：${modelText(question.text)}\n助手：${modelText(answer.text)}"
+                }
             val contextTitle = if (card == null) {
                 "空间中的卡片：" + cards.joinToString("、") { modelText(it.title) }
             } else "卡片：${modelText(card.title)}"
             conversations.ask(id, input, "$contextTitle\n$threadContext\n用户：${modelText(input)}")
             updateDraft("")
         }
-        val title = card?.title ?: "主对话"
+        val title = card?.spaceTitle ?: "主对话"
         var showingProfile by rememberSaveable { mutableStateOf(false) }
         var quickOpen by remember { mutableStateOf(false) }
         var searching by rememberSaveable { mutableStateOf(false) }
         var query by rememberSaveable { mutableStateOf("") }
         val filter = query.trim()
         val cardsById = remember(cards) { cards.associateBy { it.id } }
-        val matches = remember(searching, filter, messages, cardsById) {
+        val groupsById = remember(groups) { groups.associateBy { it.id } }
+        val matches = remember(searching, filter, messages, cardsById, groupsById) {
             if (!searching || filter.isEmpty()) null else messages.indices.filter { index ->
                 val msg = messages[index]
-                msg.text.contains(filter, true) || msg.cardLinks.any { (id, saved) -> (cardsById[id]?.title ?: saved).contains(filter, true) }
+                msg.text.contains(filter, true) || msg.replyLinks(cardsById, groupsById).any {
+                    it.matches(filter, cardsById, groupsById)
+                }
             }
         }
         val focus = LocalFocusManager.current
+        val composerFocus = remember { FocusRequester() }
         fun showContext(index: Int) {
             focus.clearFocus()
             searching = false
@@ -243,31 +275,17 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                 AssistantProfile(card, onBack = { showingProfile = false },
                     onOpen = { if (card == null) onWorkspace() else onOpenCard(card.id) },
                     onSettings = onSettings, onRename = actions.renameCard)
-            } else Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().imePadding()) {
-                // 集成式顶部栏：取代漂浮的白圈按钮，视觉干净利落
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+            } else Column(Modifier.fillMaxSize().spaceBackdrop().safeDrawingPadding()) {
+                if (searching || !compactChatInput()) Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Surface(
-                        onClick = { if (searching) { searching = false; query = "" } else if (card != null) leaveCard() else onBrowse() },
-                        modifier = Modifier.size(38.dp),
-                        shape = CircleShape,
-                        color = DockColors.Surface,
-                        border = BorderStroke(0.6.dp, DockColors.Outline),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (card != null || searching) Icons.AutoMirrored.Rounded.ArrowBack else DockIcons.Conversation,
-                                contentDescription = if (searching) "退出查找" else if (card == null) "卡片会话" else if (openedFromReply) "返回主对话" else "返回会话",
-                                modifier = Modifier.size(18.dp),
-                                tint = DockColors.Text,
-                            )
-                        }
+                    if (searching || card != null) IconButton(onClick = {
+                        if (searching) { searching = false; query = "" } else leaveCard()
+                    }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack,
+                            if (searching) "退出查找" else if (openedFromReply) "返回主对话" else "返回会话",
+                            tint = DockColors.Text)
                     }
                     if (searching) {
                         val focus = remember { FocusRequester() }
@@ -289,37 +307,33 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                             )
                         }
                     } else {
+                        val welcome = messages.isEmpty()
                         Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .clickable(role = Role.Button) { showingProfile = true }
-                                .padding(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                .clickable(role = Role.Button, onClickLabel = "查看资料") { showingProfile = true }
+                                .padding(start = if (card == null) 10.dp else 0.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            BotAvatar(id ?: "carddock:main", Modifier.size(28.dp), active = true, working = busy)
+                            if (!welcome) BotAvatar(card, Modifier.size(36.dp))
                             Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleMedium,
+                                text = if (!welcome) title else if (card == null) "卡坞助手" else "卡片会话",
+                                style = if (welcome) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = DockColors.Text,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        if (card == null) IconButton(onClick = onBrowse) {
+                            Icon(DockIcons.Conversation, "卡片会话", Modifier.size(23.dp), tint = DockColors.Text)
+                        } else if (!welcome) IconButton(onClick = { onOpenCard(card.id) }) {
+                            Icon(painterResource(R.drawable.ic_expand_card), "打开卡片详情", Modifier.size(19.dp), tint = DockColors.Text)
+                        }
                     }
                     Box {
-                        Surface(
-                            onClick = { menu = true },
-                            modifier = Modifier.size(38.dp),
-                            shape = CircleShape,
-                            color = DockColors.Surface,
-                            border = BorderStroke(0.6.dp, DockColors.Outline),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(DockIcons.MoreHoriz, "会话选项", Modifier.size(18.dp), tint = DockColors.Text)
-                            }
+                        IconButton(onClick = { menu = true }) {
+                            Icon(DockIcons.MoreHoriz, "会话选项", tint = DockColors.Text)
                         }
                         DropdownMenu(
                             expanded = menu,
@@ -348,79 +362,14 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                         }
                     }
                 }
-                HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline.copy(alpha = 0.45f))
-
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (messages.isEmpty() || matches?.isEmpty() == true) {
-                        Column(
-                            modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (searching) {
-                                Text("未找到消息", color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
-                            } else {
-                                BotAvatar(id ?: "carddock:main", Modifier.size(72.dp), active = true, working = busy)
-                                Text(
-                                    text = if (card == null) "卡坞助手" else title,
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = DockColors.Text,
-                                )
-                                val field = card?.snapshot?.fields?.firstOrNull()
-                                val summary = field?.let { "${it.label} · ${it.value}" } ?: card?.page?.route?.windowTitle
-                                if (card == null) {
-                                    Text(
-                                        text = "查卡片、做对比，或直接问我",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = DockColors.Muted,
-                                    )
-                                } else if (!summary.isNullOrBlank() && summary != title) {
-                                    Text(
-                                        text = summary,
-                                        color = DockColors.Muted,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (card == null && draft.isEmpty() && !keyboardVisible) {
-                                    Spacer(Modifier.height(6.dp))
-                                    val label = if (cards.isEmpty()) "从模板建卡" else "空间概览"
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Surface(
-                                            onClick = { if (cards.isEmpty()) onBrowseTemplates() else send(label) },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = DockColors.Surface,
-                                            border = BorderStroke(0.7.dp, DockColors.OutlineStrong),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.heightIn(min = 40.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            ) {
-                                                Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = DockColors.Text)
-                                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp), tint = DockColors.Muted)
-                                            }
-                                        }
-                                        if (cards.isNotEmpty()) {
-                                            Surface(
-                                                onClick = { send("列出卡片") },
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = DockColors.Surface,
-                                                border = BorderStroke(0.7.dp, DockColors.Outline),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier.heightIn(min = 40.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Text("列出卡片", style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        if (searching) {
+                            Text("未找到消息", Modifier.align(Alignment.Center), color = DockColors.Muted,
+                                style = MaterialTheme.typography.bodyMedium)
+                        } else {
+                            AssistantWelcome(card, cards.isNotEmpty(), keyboardVisible || draft.isNotEmpty(),
+                                Modifier.align(Alignment.Center), onBrowseTemplates, onOpenCard, ::send)
                         }
                     } else BoxWithConstraints(Modifier.fillMaxSize()) {
                         val bubbleWidth = maxWidth * .82f
@@ -436,10 +385,14 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            items(matches?.size ?: messages.size) { index ->
+                            items(matches?.size ?: messages.size, key = { matches?.get(it) ?: it }) { index ->
                                 val sourceIndex = matches?.get(index) ?: index
                                 val msg = messages[sourceIndex]
-                                Column(Modifier.fillMaxWidth()) {
+                                val latestAnswer = !searching && !msg.mine && sourceIndex == messages.lastIndex
+                                val entrance = if (latestAnswer) Modifier.animateItem(
+                                    fadeInSpec = tween(180), placementSpec = null, fadeOutSpec = null,
+                                ) else Modifier
+                                Column(Modifier.fillMaxWidth().then(entrance)) {
                                     if (index == 0 || msg.time - messages[matches?.get(index - 1) ?: (index - 1)].time >= 5 * 60_000L)
                                         Text(
                                             text = formatShortTimestamp(msg.time),
@@ -457,21 +410,22 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                                         } else if (!msg.mine) {
                                             BorderStroke(0.6.dp, DockColors.Outline)
                                         } else null,
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = if (msg.mine) DockColors.Text else DockColors.Surface,
+                                        shape = if (msg.mine) RoundedCornerShape(18.dp, 14.dp, 18.dp, 18.dp)
+                                            else RoundedCornerShape(14.dp, 18.dp, 18.dp, 18.dp),
+                                        color = if (msg.mine) DockColors.AccentSoft else DockColors.Surface,
                                     ) {
                                         Row(openResult, verticalAlignment = Alignment.CenterVertically) {
                                             Box(Modifier.weight(1f, fill = false)) {
-                                                if (msg.cardLinks.isNotEmpty()) {
-                                                    CardReplyLinks(msg, cardsById, filter, Modifier.width(bubbleWidth)) {
+                                                if (msg.cardLinks.isNotEmpty() || msg.groupLinks.isNotEmpty()) {
+                                                    CardReplyLinks(msg, cardsById, groupsById, priceBook, filter, Modifier.width(bubbleWidth), onOpenGroup, onOpenCard) {
                                                         openConversation(it, fromReply = true)
                                                     }
                                                 } else {
                                                     Text(
                                                         text = msg.text,
                                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = if (msg.mine) DockColors.OnAccent else DockColors.Text,
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = DockColors.Text,
                                                     )
                                                 }
                                             }
@@ -479,69 +433,57 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                                                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                                 "查看消息上下文",
                                                 Modifier.padding(end = 10.dp).size(18.dp),
-                                                tint = if (msg.mine) DockColors.OnAccent.copy(alpha = 0.7f) else DockColors.Muted,
+                                                tint = DockColors.Muted,
                                             )
+                                        }
+                                    }
+                                    if (latestAnswer && !msg.modelTurn && !busy && draft.isEmpty()) {
+                                        val question = messages.getOrNull(sourceIndex - 1)
+                                        if (question?.mine == true && question.modelTurn) {
+                                            TextButton(onClick = {
+                                                updateDraft(question.text)
+                                                composerFocus.requestFocus()
+                                            }) { Text("重新编辑", color = DockColors.Accent) }
                                         }
                                     }
                                 }
                             }
-                            if (busy && !searching) item {
-                                Text("正在回复…", color = DockColors.Muted, style = MaterialTheme.typography.bodySmall)
+                            if (busy && !searching) item(key = "request") {
+                                AssistantWorking()
                             }
                         }
                     }
                 }
-                if (!searching) Surface(
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
-                    color = DockColors.Surface,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(0.7.dp, DockColors.OutlineStrong),
+                if (!searching) AssistantComposer(
+                    value = draft,
+                    onValueChange = ::updateDraft,
+                    hint = "向${card?.spaceTitle ?: "助手"}提问",
+                    busy = busy,
+                    onSend = { send(draft) },
+                    fieldModifier = Modifier.focusRequester(composerFocus).testTag("card_chat_draft"),
+                    sendLabel = "发送",
+                    disclosure = if (allowModel) "继续向模型提问会附带卡名和最近的模型对话。" else null,
                 ) {
-                    Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box {
-                            IconButton({ quickOpen = true }, Modifier.size(40.dp)) {
-                                Icon(Icons.Rounded.Add, "快捷操作", Modifier.size(20.dp), tint = DockColors.Muted)
-                            }
-                            DropdownMenu(quickOpen, { quickOpen = false }, shape = RoundedCornerShape(16.dp), containerColor = DockColors.Surface) {
-                                if (card == null) DropdownMenuItem({ Text("跨卡整理") }, { quickOpen = false; onWorkspace() }, modifier = Modifier.testTag("assistant_workspace"))
-                                val quick = if (card == null) listOf("空间概览", "列出卡片") else listOfNotNull("查看近况", "刷新卡片".takeIf { card.rule != null || card.phoneRoute }, if (card.pinOrder == null) "置顶卡片" else "取消置顶")
-                                quick.forEach { label -> DropdownMenuItem({ Text(label) }, { quickOpen = false; send(label) }, enabled = !busy) }
-                            }
+                    Box {
+                        IconButton(onClick = { quickOpen = true }) {
+                            Icon(Icons.Rounded.Add, "快捷操作", Modifier.size(24.dp), tint = DockColors.Text)
                         }
-                        BasicTextField(
-                            value = draft,
-                            onValueChange = ::updateDraft,
-                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp).testTag("card_chat_draft"),
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, color = DockColors.Text),
-                            maxLines = 4,
-                            cursorBrush = SolidColor(DockColors.Text),
-                            decorationBox = { inner ->
-                                Box {
-                                    if (draft.isEmpty()) Text(
-                                        "向${card?.title ?: "助手"}提问",
-                                        color = DockColors.Muted,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    inner()
-                                }
-                            },
-                        )
-                        val canSend = draft.isNotBlank() && !busy
-                        IconButton({ send(draft) }, enabled = canSend, modifier = Modifier.size(40.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .background(if (canSend) DockColors.Text else DockColors.SurfaceSubtle, CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.Rounded.KeyboardArrowUp,
-                                    "发送",
-                                    Modifier.size(18.dp),
-                                    tint = if (canSend) DockColors.OnAccent else DockColors.Muted,
-                                )
+                        DropdownMenu(quickOpen, { quickOpen = false }, shape = RoundedCornerShape(16.dp), containerColor = DockColors.Surface) {
+                            if (card == null) DropdownMenuItem({ Text("跨卡整理") }, { quickOpen = false; onWorkspace() },
+                                leadingIcon = { PaperPicture(PaperArt.Files, Modifier.size(30.dp)) },
+                                modifier = Modifier.testTag("assistant_workspace"))
+                            val quick = if (card == null) listOfNotNull(
+                                "空间概览" to PaperArt.Portfolio, "列出卡片" to PaperArt.Deck,
+                                ("列出卡组" to PaperArt.Apps).takeIf { groups.isNotEmpty() },
+                                ("查看比价" to PaperArt.Calculator).takeIf { groups.any { priceBook.hasRound(it.id) } },
+                            ) else listOfNotNull(
+                                "查看近况" to PaperArt.Clock,
+                                ("刷新卡片" to PaperArt.Tools).takeIf { card.rule != null || card.phoneRoute },
+                                card.pinActionTitle to PaperArt.Clip,
+                            )
+                            quick.forEach { (label, art) ->
+                                DropdownMenuItem({ Text(label) }, { quickOpen = false; send(label) }, enabled = !busy,
+                                    leadingIcon = { PaperPicture(art, Modifier.size(30.dp)) })
                             }
                         }
                     }
@@ -561,6 +503,7 @@ internal fun CardAssistant(cards: List<CardRecord>, actions: PrototypeActions, c
                     title = if (configured) "使用已配置的模型？" else "配置模型",
                     message = when {
                         readError != null -> readError.orEmpty()
+                        !configured && card == null -> "问题已保留在草稿中。输入名称或关键词可在本机查找卡片和卡组，其他问题需先配置模型。"
                         !configured -> "配置模型后即可发送。你的问题已保留在草稿中。"
                         card == null -> "将发送空间中的卡名、你的问题和主对话最近的模型聊天记录。"
                         else -> "将发送卡名、你的问题和这张卡最近的模型对话。卡片读数仅在本机查看。"

@@ -18,8 +18,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.life0423.carddock.CardDockApplication
+import com.life0423.carddock.DockEntry
 import com.life0423.carddock.MainActivity
+import com.life0423.carddock.bindWorkspace
 import com.life0423.carddock.ui.theme.CardDockTheme
 import com.life0423.carddock.ui.theme.DockColors
 import com.wangzan101.mika.MikaApp
@@ -31,8 +35,6 @@ import com.wangzan101.mika.core.agent.TaskState
 import com.wangzan101.mika.core.remote.RemoteTask
 import com.wangzan101.mika.core.remote.RemoteTaskService
 import com.wangzan101.mika.core.remote.RunRecordExport
-import com.wangzan101.mika.core.run.RunId
-import com.wangzan101.mika.core.run.RunPhase
 import com.wangzan101.mika.record.RunStore
 import com.wangzan101.mika.takeover.Takeover
 import com.wangzan101.mika.task.*
@@ -41,6 +43,7 @@ import com.wangzan101.mika.ui.TimelineUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -64,9 +67,24 @@ internal class TaskDetailActivity : ComponentActivity() {
         val target = TaskNotice(intent.getStringExtra("thread"), intent.getStringExtra("run"),
             intent.getStringExtra("record"), intent.getStringExtra("task"), intent.getStringExtra("route"))
         val from = intent.getStringExtra("back")
+        // 通知可以先于主界面冷启动。先恢复空间，旧通知本身不能授予查看原回执的权限。
+        lifecycleScope.launch {
+            val container = (application as CardDockApplication).container
+            val entry = container.entry.first { it !is DockEntry.Loading }
+            if (entry !is DockEntry.Ready) {
+                if (isTaskRoot) startActivity(Intent(this@TaskDetailActivity, MainActivity::class.java))
+                finish()
+                return@launch
+            }
+            val active = bindWorkspace() ?: return@launch
+            showDetail(target, from, DockRoutes(application, active.space.prefix))
+        }
+    }
+
+    private fun showDetail(target: TaskNotice, from: String?, routes: DockRoutes) {
         setContent {
             CardDockTheme {
-                TaskDetail(target, from) { route ->
+                TaskDetail(target, from, routes) { route ->
                     if (from == null) {
                         if (isTaskRoot) startActivity(Intent(this, MainActivity::class.java))
                         if (route != null) openRoutes(id = route.id)
@@ -78,55 +96,33 @@ internal class TaskDetailActivity : ComponentActivity() {
     }
 }
 
-/** 三种可独立恢复的来源：本机提交回执、正在执行的服务任务、定时/中断任务已经落盘的结果。 */
+/** 先确认空间内的持久化回执，再为当前仍在执行的任务附加交互入口。 */
 private data class Detail(
     val title: String, val state: TaskState?, val recordId: String?, val live: TaskRun?, val receipt: RemoteTask?,
     val firstInTakeoverQueue: Boolean = true,
 )
 
-private fun MikaApp.loadDetail(target: TaskNotice): Detail? {
-    val receipt = target.taskId?.let { remoteTasks.localTasks.get(it) }
-    val live = taskState.runs.value.firstOrNull {
-        (target.taskId != null && it.mcpExternalId == target.taskId) || (target.runKey != null && it.key == target.runKey)
-    }
-    val record = receipt?.runId ?: live?.runId?.value ?: target.recordId
-    val goal = receipt?.goal ?: live?.goal
-    if (goal != null) return Detail(goal, receipt?.state ?: live?.state?.value, record, live, receipt,
+private fun MikaApp.loadDetail(target: TaskNotice, routes: DockRoutes): Detail? {
+    val receipt = remoteTasks.localNoticeTask(routes.prefix, target) ?: return null
+    val live = taskState.runs.value.firstOrNull { it.mcpExternalId == receipt.id }
+    val result = receipt.state ?: live?.state?.value
+    val state = if (result is TaskState.Failed && result.kind == FailKind.Interrupted)
+        TaskState.Failed("上次运行已中断，请回到卡片重试。", FailKind.Interrupted) else result
+    return Detail(receipt.goal, state, receipt.runId ?: live?.runId?.value, live, receipt,
         firstInTakeoverQueue = live?.takeover?.firstInQueue != false)
-
-    // 提醒、未启动及中断的轮次也有精确编号。旧通知绝不因同会话后来又跑过而改指另一轮。
-    val turn = if (record != null) target.threadId?.let { conversations.turns(it).lastOrNull { turn -> turn.runId == record } } else null
-    if (turn != null) {
-        val state = when (turn.status) {
-            "cancelled" -> TaskState.Cancelled
-            "failed" -> TaskState.Failed(turn.outcome, FailKind.Environment)
-            else -> TaskState.Succeeded(turn.outcome, verified = turn.verified == true, note = turn.note,
-                unconfirmed = turn.unconfirmed, reviewed = turn.verified != null || turn.status == "unverified")
-        }
-        return Detail(turn.userText, state, record, null, null)
-    }
-    val saved = target.runKey?.let { runStore.get(RunId(it)) } ?: return null
-    val reply = saved.reply
-    val state = when {
-        saved.runSucceeded == false -> TaskState.Failed(reply ?: "任务未完成。", FailKind.Environment)
-        reply != null -> TaskState.Succeeded(reply, reviewed = false)
-        saved.phase == RunPhase.Interrupted -> TaskState.Failed("运行已中断。", FailKind.Interrupted)
-        else -> null
-    }
-    return Detail(saved.userText ?: saved.goal, state, record, null, null)
 }
 
 /** 更新模板会移除编辑草稿，旧通知仍可用原任务编号找到接收这次复验的模板。 */
-private fun DockRoutes.findNoticeRoute(target: TaskNotice): DockRoute? {
+internal fun DockRoutes.findNoticeRoute(target: TaskNotice): DockRoute? {
     target.routeId?.let(::get)?.let { return it }
     val taskId = target.taskId ?: return null
     val rows = all()
     return rows.firstOrNull { it.taskId == taskId && !it.isTemplate }
-        ?: rows.firstOrNull { it.taskId == taskId || it.trialTaskId == taskId }
+        ?: rows.firstOrNull { it.taskId == taskId || it.trialTaskId == taskId || it.resultTaskId == taskId }
 }
 
 @Composable
-private fun TaskDetail(target: TaskNotice, from: String?, close: (DockRoute?) -> Unit) {
+private fun TaskDetail(target: TaskNotice, from: String?, routes: DockRoutes, close: (DockRoute?) -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as MikaApp
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -137,7 +133,6 @@ private fun TaskDetail(target: TaskNotice, from: String?, close: (DockRoute?) ->
     var issue by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
-    val routes = remember { DockRoutes(context) }
     val back = { close(if (from == null && loading) routes.findNoticeRoute(target) else route) }
     BackHandler(onBack = back)
 
@@ -145,8 +140,10 @@ private fun TaskDetail(target: TaskNotice, from: String?, close: (DockRoute?) ->
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
                 do {
-                    route = withContext(Dispatchers.IO) { routes.findNoticeRoute(target) }
-                    val next = withContext(Dispatchers.IO) { app.loadDetail(target) }
+                    val next = withContext(Dispatchers.IO) { app.loadDetail(target, routes) }
+                    route = next?.receipt?.let { receipt ->
+                        withContext(Dispatchers.IO) { routes.findNoticeRoute(target.copy(taskId = receipt.id)) }
+                    }
                     detail = next
                     loading = false
                     if (next == null || next.state is TaskState.Terminal || (next.live == null && next.receipt == null)) break
@@ -180,7 +177,7 @@ private fun TaskDetail(target: TaskNotice, from: String?, close: (DockRoute?) ->
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item { Text("执行过程", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
-                if (current == null) item { Text(if (loading) "正在读取任务…" else "没有找到这次运行的记录。") }
+                if (current == null) item { Text(if (loading) "正在读取任务…" else "当前空间里没有这次运行的记录。") }
                 else {
                     item {
                         var showGoal by rememberSaveable { mutableStateOf(false) }

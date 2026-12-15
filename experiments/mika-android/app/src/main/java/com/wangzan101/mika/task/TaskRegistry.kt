@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.task
 
 import com.wangzan101.mika.core.run.ChannelPeer
@@ -32,9 +33,12 @@ class TaskCenter<R : Any>(
     val store: RunStore = MemoryRunStore(),
     val resources: ResourceScheduler = ResourceScheduler(),
     /** 同对话下一件任务的持久队列;测试里换成内存实现。 */
-    val followUps: FollowUpQueue = FollowUpQueue(),
+    followUps: FollowUpQueue = FollowUpQueue(),
+    private val activeQueue: () -> FollowUpQueue = { followUps },
     private val create: (conversationId: String, goal: String) -> R,
 ) {
+    // 前台服务可能跨越登录切换，取消息时需要使用当前空间的队列。
+    val followUps get() = activeQueue()
     private val running = mutableListOf<R>()
     private val queued = mutableListOf<R>()
     /** 迁移中的调用方继续从这里拿资源，实际所有权归 [resources]。 */

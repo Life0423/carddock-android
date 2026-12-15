@@ -2,10 +2,13 @@ package com.life0423.carddock
 
 import android.app.Application
 import com.life0423.carddock.core.model.RunPhase
+import com.life0423.carddock.data.LocalSpace
 import com.life0423.carddock.ui.canCreateSpaceCard
+import com.life0423.carddock.ui.findNoticeRoute
 import com.wangzan101.mika.core.replay.Route
 import com.wangzan101.mika.task.DockRoute
 import com.wangzan101.mika.task.DockRoutes
+import com.wangzan101.mika.task.TaskNotice
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -24,6 +27,32 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class PersonalRoutesTest {
+    @Test
+    fun routeReceiptsAndOldNotificationsOnlyFollowTheirLocalSpace() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val other = LocalSpace.fresh()
+        val original = DockRoutes(context)
+        val account = DockRoutes(context, other.prefix)
+        val id = original.saveGoal("查看我的闹钟")
+        val row = requireNotNull(original.get(id)).copy(taskId = "task-a", resultTaskId = "old-a",
+            phase = DockRoute.Phase.Ready, saved = true)
+        assertTrue(original.prefs.edit().putString(id, Json.encodeToString(DockRoute.serializer(), row)).commit())
+        val notice = TaskNotice(taskId = "task-a", routeId = id)
+        assertEquals(row, original.findNoticeRoute(notice))
+        assertEquals(row, original.findNoticeRoute(TaskNotice(taskId = "old-a")))
+        assertNull(account.findNoticeRoute(notice))
+        assertNull(account.findNoticeRoute(TaskNotice(taskId = "task-a")))
+        assertTrue(phoneCardSource(context, other).cards.first().isEmpty())
+        val draft = account.saveGoal("查看日历")
+        assertNull(original.get(draft))
+        assertEquals("查看日历", DockRoutes(context, other.prefix).get(draft)?.goal)
+        // 重开旧格式的路线卡会补齐模板 ID，旧卡与新拆出的模板都必须留在原空间。
+        val reopened = DockRoutes(context, LocalSpace.Original.prefix)
+        assertEquals(row.copy(templateId = "template:$id"), reopened.get(id))
+        assertTrue(requireNotNull(reopened.get("template:$id")).isTemplate)
+        assertNull(account.get("template:$id"))
+    }
+
     @Test
     fun onlyPublishedRouteCreatesCardsWithIndependentParametersAndReceipts() = runBlocking {
         val context = RuntimeEnvironment.getApplication()

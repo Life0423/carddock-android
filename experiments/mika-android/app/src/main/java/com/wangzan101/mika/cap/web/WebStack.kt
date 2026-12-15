@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.cap.web
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -25,6 +26,7 @@ class WebStack private constructor(
     val taskId: String,
     val host: WebHost,
     val pool: WebTabPool,
+    private val registry: SiteRegistry,
     workspace: Workspace?,
     /** 任务结束后留下一页时交给它;为 null 时不能留页(web_keep_open 报不可用)。 */
     private val keeper: PageKeeper?,
@@ -40,7 +42,7 @@ class WebStack private constructor(
 
     /** 下载与上传;没有工作区时为空(两者都报不可用)。 */
     val files: WebFiles? = workspace?.let { w ->
-        val downloads = WebDownloads(w.dir, w.gate, w.tree, NetProxy.shared.client(), cookies = { url -> WebTab.cookieManager().getCookie(url) }, scope = transfers)
+        val downloads = WebDownloads(w.dir, w.gate, w.tree, NetProxy.shared.client(), cookies = { url -> WebTab.cookieManager(pool.profile).getCookie(url) }, scope = transfers)
         WebFiles(context, w.dir, downloads, w.gate, transfers)
     }
 
@@ -146,7 +148,7 @@ class WebStack private constructor(
         if (shown) handedTab = tab else pool.unlock(tab.id)
         // 人机验证或访问拦截真把任务拦住了(要交给用户):把任务所在的网站记为碰到过拦截
         if (shown && reason in SiteRegistry.CHALLENGE_KINDS) {
-            tab.view.url?.takeIf { it.startsWith("http") }?.let(WebUrlPolicy::host)?.let { WebSites.registry(context).challenged(it, reason) }
+            tab.view.url?.takeIf { it.startsWith("http") }?.let(WebUrlPolicy::host)?.let { registry.challenged(it, reason) }
         }
         return shown
     }
@@ -157,10 +159,10 @@ class WebStack private constructor(
         handedTab = null
         if (pool.isExternal(tab.id)) {
             pool.unlock(tab.id)
-            if (loggedIn && !tab.destroyed) LoginProbe.probe(tab) { host, state -> if (state == LoginState.SignedIn) WebSites.registry(context).markLoggedIn(host) }
+            if (loggedIn && !tab.destroyed) LoginProbe.probe(tab) { host, state -> if (state == LoginState.SignedIn) registry.markLoggedIn(host) }
             return HandoverActivity(borrowedTouches?.invoke(tab) ?: 0, tab.view.title?.takeIf { it.isNotBlank() })
         }
-        val r = WebHandover.end(loggedIn, WebSites.registry(context), tab)
+        val r = WebHandover.end(loggedIn, registry, tab)
         pool.unlock(tab.id)
         return r
     }
@@ -200,11 +202,14 @@ class WebStack private constructor(
             assetLoaders: List<WebViewAssetLoader> = emptyList(),
             workspace: Workspace? = null,
             keeper: PageKeeper? = WebOwner.of(context).pageKeeper,
+            profile: String = WebTab.PROFILE,
         ): WebStack {
             val host = WebHost(context, widthPx, heightPx, densityDpi)
             return try {
-                val pool = WebTabPool(context, host, assetLoaders = assetLoaders, registry = WebSites.registry(context))
-                WebStack(context.applicationContext, taskId, host, pool, workspace, keeper)
+                val registry = WebSites.registry(context, profile)
+                val pool = WebTabPool(context, host, assetLoaders = assetLoaders, registry = registry, profile = profile)
+                // 全局留页只供独立助手使用，切换空间后不能接手别人的标签。
+                WebStack(context.applicationContext, taskId, host, pool, registry, workspace, keeper.takeIf { profile == WebTab.PROFILE })
             } catch (e: Exception) {
                 host.close()
                 throw e

@@ -20,10 +20,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/**
- * 卡坞（CardDock）精细化语义色板定义。
- * 遵循精密极简工艺：低饱和温润石白/纯邃暗石基底、克制发丝边线、高辨识深墨主操作与沉稳钴蓝语义焦点。
- */
+/** 卡片、导航和系统浮层共用的明暗语义色。 */
+
 @Immutable
 data class DockPalette(
     val isDark: Boolean,
@@ -50,57 +48,58 @@ data class DockPalette(
     val heroDarkEnd: Color,
 )
 
-/** 浅色主视觉：清朗中性灰白画布 + 纯白精密卡面 + 发丝冷灰边 + 克制现代钴蓝与翡翠强调。 */
+/** 暖白纸面和墨色字，保留品牌蓝作为交互焦点。 */
 val LightDockPalette = DockPalette(
     isDark = false,
-    background = Color(0xFFF2F4F7),
-    surface = Color(0xFFFFFFFF),
-    surfaceSubtle = Color(0xFFF6F7F9),
-    raised = Color(0xFFEBEEF3),
-    outline = Color(0x10111827),
-    outlineStrong = Color(0x1F111827),
-    ink = Color(0xFF111827),
-    muted = Color(0xFF6B7280),
-    accent = Color(0xFF2563EB),
-    accentSoft = Color(0xFFEFF6FF),
-    amber = Color(0xFFD97706),
-    amberSoft = Color(0xFFFFFBEB),
-    blue = Color(0xFF2563EB),
-    success = Color(0xFF10B981),
-    successSoft = Color(0xFFECFDF5),
-    error = Color(0xFFDC2626),
-    errorSoft = Color(0xFFFEF2F2),
-    floatingDock = Color(0xFAFFFFFF),
-    cardTopHighlight = Color(0x00FFFFFF),
-    heroDarkStart = Color(0xFF141824),
-    heroDarkEnd = Color(0xFF1E2538),
+    background = Color(0xFFF6F4F0),
+    surface = Color(0xFFFFFEFC),
+    surfaceSubtle = Color(0xFFF7F5F1),
+    raised = Color(0xFFEDEBE6),
+    outline = Color(0x142D2923),
+    outlineStrong = Color(0x302D2923),
+    ink = Color(0xFF20232A),
+    muted = Color(0xFF63646A),
+    accent = Color(0xFF315AC7),
+    accentSoft = Color(0xFFE8EFFE),
+    amber = Color(0xFFA24D1A),
+    amberSoft = Color(0xFFFFEEDB),
+    blue = Color(0xFF315AC7),
+    success = Color(0xFF237355),
+    successSoft = Color(0xFFE2F3EA),
+    error = Color(0xFFB53532),
+    errorSoft = Color(0xFFFFECE9),
+    floatingDock = Color(0xFCFFFEFC),
+    cardTopHighlight = Color(0xC0FFFFFF),
+    heroDarkStart = Color(0xFF192331),
+    heroDarkEnd = Color(0xFF314455),
 )
 
-/** 深色 OLED 视觉：纯邃深墨黑底 + 精密暗石浮起卡面 + 细腻冷白微光边。 */
+/** 深色下用明度区分纸张层次，减轻深灰表面的高反差边线。 */
 val DarkDockPalette = DockPalette(
     isDark = true,
-    background = Color(0xFF0B0D12),
-    surface = Color(0xFF161920),
-    surfaceSubtle = Color(0xFF1E222B),
-    raised = Color(0xFF272C38),
-    outline = Color(0x14FFFFFF),
-    outlineStrong = Color(0x26FFFFFF),
-    ink = Color(0xFFF3F4F6),
-    muted = Color(0xFF9CA3AF),
-    accent = Color(0xFF60A5FA),
-    accentSoft = Color(0x2460A5FA),
-    amber = Color(0xFFFBBF24),
-    amberSoft = Color(0x26FBBF24),
-    blue = Color(0xFF60A5FA),
-    success = Color(0xFF34D399),
-    successSoft = Color(0x2434D399),
-    error = Color(0xFFF87171),
-    errorSoft = Color(0x24F87171),
-    floatingDock = Color(0xFA12141A),
-    cardTopHighlight = Color(0x1AFFFFFF),
-    heroDarkStart = Color(0xFF111520),
-    heroDarkEnd = Color(0xFF1A2030),
+    background = Color(0xFF141518),
+    surface = Color(0xFF212327),
+    surfaceSubtle = Color(0xFF282A2E),
+    raised = Color(0xFF303238),
+    outline = Color(0x17FFFAEF),
+    outlineStrong = Color(0x37FFFAEF),
+    ink = Color(0xFFF5F2EC),
+    muted = Color(0xFFB9BAC1),
+    accent = Color(0xFFA8C3FF),
+    accentSoft = Color(0xFF28364F),
+    amber = Color(0xFFFFBF83),
+    amberSoft = Color(0xFF423126),
+    blue = Color(0xFFA8C3FF),
+    success = Color(0xFF7DDDB2),
+    successSoft = Color(0xFF1E3A31),
+    error = Color(0xFFFF9D94),
+    errorSoft = Color(0xFF452B2A),
+    floatingDock = Color(0xFC1D1F23),
+    cardTopHighlight = Color(0x18FFFFFF),
+    heroDarkStart = Color(0xFF181E28),
+    heroDarkEnd = Color(0xFF253140),
 )
+
 
 val LocalDockPalette = staticCompositionLocalOf { LightDockPalette }
 

@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.wechat
 
 import android.app.Notification
@@ -13,14 +14,22 @@ import com.wangzan101.mika.R
 import com.wangzan101.mika.i18n.tr
 import com.wangzan101.mika.settings.FeatureFlags
 import com.wangzan101.mika.task.TaskService
+import com.wangzan101.mika.task.belongsToAssistant
+import com.wangzan101.mika.task.forAssistant
 
 /** 只保活微信长轮询；任务执行仍由 TaskService 管理。 */
 class WechatService : Service() {
-    private val runtime get() = (application as MikaApp).wechat
+    private var listening: WechatRuntime? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.belongsToAssistant(this) == false) {
+            if (listening == null) stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        val runtime = (application as MikaApp).wechat
+        listening = runtime
         TaskService.ensureChannels(this)
         if (intent?.action == ACTION_TURN_OFF && !FeatureFlags.get(this).quitRequested()) runtime.setEnabled(false)
         val foreground = runCatching {
@@ -38,12 +47,12 @@ class WechatService : Service() {
     }
 
     override fun onDestroy() {
-        runtime.stop()
+        listening?.stop()
         super.onDestroy()
     }
 
     private fun notification(): Notification {
-        val off = PendingIntent.getService(this, 1, Intent(this, WechatService::class.java).setAction(ACTION_TURN_OFF),
+        val off = PendingIntent.getService(this, 1, Intent(this, WechatService::class.java).setAction(ACTION_TURN_OFF).forAssistant(this),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this, TaskService.CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_notification)

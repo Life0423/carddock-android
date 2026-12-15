@@ -1,5 +1,7 @@
 # Third-party notices
 
+CardDock 更新了内嵌运行环境的文件路径。
+
 ## scrcpy
 
 - Project: https://github.com/Genymobile/scrcpy
@@ -156,7 +158,7 @@ The Apache Software Foundation (https://www.apache.org/).
 - Version: 5.4.0
 - SHA-256 (source archive): 29248aac2a7ce10c3bd5ee5602742ec33b2532310ff9cf73b79f3c133e5a5f68
 - Usage: 独立可执行程序。由 `tools/sandbox/build-native.sh` 从上述源码编译为
-  `app/src/main/jniLibs/arm64-v8a/libproot.so` 与其载入器 `libproot_loader.so`,随 APK 发布;
+  `embedded/src/main/jniLibs/arm64-v8a/libproot.so` 与其载入器 `libproot_loader.so`,随 APK 发布;
   Mika 只以子进程方式运行它,不链接它。源码地址、版本与校验值同时记录在 `tools/sandbox/sources.lock`。
   `libproot.so` 不内嵌载入器(只嵌空占位),运行时经 `PROOT_LOADER` 使用 `libproot_loader.so`。
 - Modifications: 打了四个补丁,同样以 GPL-2.0-or-later 发布:
@@ -189,7 +191,7 @@ The Apache Software Foundation (https://www.apache.org/).
 - Version: 3.22.7(aarch64 最小根文件系统),外加 Python 3.12、Node 22、Pillow、pypdf 及其依赖
 - License: 各软件包各自的许可证(GPL、LGPL、MIT、BSD、MPL 等);逐个软件包的名称、版本与许可证见
   `app/src/main/assets/runtime/packages.json`,App 的「开源许可」页也逐个列出
-- Usage: **随 APK 发布**,文件 `app/src/main/assets/runtime/rootfs.tar.xz`,由 `tools/sandbox/build-runtime.py`
+- Usage: **随 APK 发布**,文件 `embedded/src/main/assets/runtime/rootfs.tar.xz`,由 `tools/sandbox/build-runtime.py`
   按 `tools/sandbox/runtime/sources.lock` 从 Alpine 官方源取得并核对签名后生成;Mika 只以子进程方式运行其中的程序,不链接它们。
   GPL/LGPL/MPL 软件包的对应源码(Alpine 的构建配方与上游源码)随每个版本放进 `mika-<版本>-gpl-sources.tar.gz`,
   做法见 `tools/sandbox/README.md`。

@@ -148,13 +148,34 @@ class SquareHandler(BaseHTTPRequestHandler):
 
     def handle_api(self):
         try:
-            with closing(sqlite3.connect(self.server.database)) as db, db:
-                db.execute("PRAGMA foreign_keys=ON")
-                db.row_factory = sqlite3.Row
-                data = self.dispatch(db)
-            self.reply(200, data)
+            request = SquareRequest(self.command, urlsplit(self.path), self.headers, self.rfile, self.server.accounts)
+            self.reply(200, request.execute(self.server.database))
         except RequestError as error:
             self.reply(error.status, {"message": error.message})
+
+    def reply(self, status, data):
+        payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+class SquareRequest:
+    """本机联调和内测共用同一份业务逻辑、鉴权与事务边界。"""
+    def __init__(self, method, endpoint, headers, stream, accounts, before_login=None):
+        self.command, self.endpoint = method, endpoint
+        self.headers, self.rfile = headers, stream
+        self.accounts = accounts
+        self.before_login = before_login
+
+    def execute(self, database):
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.row_factory = sqlite3.Row
+            return self.dispatch(db)
 
     def read_body(self, max_bytes=4096):
         try:
@@ -169,12 +190,14 @@ class SquareHandler(BaseHTTPRequestHandler):
             raise RequestError(400, "请求内容格式无效。") from None
 
     def dispatch(self, db):
-        endpoint = urlsplit(self.path)
+        endpoint = self.endpoint
         if self.command == "POST" and endpoint.path in ("/account/register", "/account/login"):
             body = self.read_body()
             name, password = body.get("name"), check_password_format(body.get("password"))
             if not isinstance(name, str) or not re.fullmatch(r"[\w-]{1,32}", name):
                 raise RequestError(400, "用户名限 1 至 32 个汉字、字母、数字、横线或下划线。")
+            if self.before_login:
+                self.before_login(name)
             db.execute("BEGIN IMMEDIATE")
             user = db.execute("SELECT * FROM accounts WHERE name = ?", (name,)).fetchone()
             if endpoint.path.endswith("/register"):
@@ -201,7 +224,7 @@ class SquareHandler(BaseHTTPRequestHandler):
         account = user["name"] if user else None
         # 旧邀请码仅供旧客户端过渡，管理员迁移该账号后立即失效。
         if not account and credential:
-            legacy = next((name for name, token in self.server.accounts.items()
+            legacy = next((name for name, token in self.accounts.items()
                            if hmac.compare_digest(credential.encode(), token.encode())), None)
             if legacy and not db.execute("SELECT 1 FROM retired_invites WHERE token_hash=?", (digest,)).fetchone() and not db.execute("SELECT 1 FROM accounts WHERE name=? AND salt IS NOT NULL",
                                          (legacy,)).fetchone():
@@ -249,7 +272,7 @@ class SquareHandler(BaseHTTPRequestHandler):
                     hash_password(current, user["salt"]), user["password_hash"]):
                 raise RequestError(403, "当前密码错误。")
             if endpoint.path == "/account/delete":
-                invite = self.server.accounts.get(account)
+                invite = self.accounts.get(account)
                 if invite:
                     db.execute("INSERT OR IGNORE INTO retired_invites VALUES (?)", (hashlib.sha256(invite.encode()).digest(),))
                 db.execute("DELETE FROM downloads WHERE account=? OR listing_id IN (SELECT id FROM listings WHERE author=?)", (account, account))
@@ -297,14 +320,6 @@ class SquareHandler(BaseHTTPRequestHandler):
         db.execute("INSERT OR IGNORE INTO downloads VALUES (?, ?)", (account, listing_id))
         row = db.execute(f"SELECT {LISTING_FIELDS} FROM listings WHERE id = ?", (listing_id,)).fetchone()
         return listing(row, show_theme)
-
-    def reply(self, status, data):
-        payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
 
 
 def initialize_database(connection, legacy_names=()):

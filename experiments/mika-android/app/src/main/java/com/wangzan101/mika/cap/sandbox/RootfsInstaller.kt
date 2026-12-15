@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.cap.sandbox
 
 import com.wangzan101.mika.R
@@ -106,12 +107,17 @@ class RootfsInstaller(
         }
     }
 
-    /** 删除整个 `files/sandbox/`(只读目录先改成可写,不跟随符号链接),回到未安装。 */
+    /** 重置运行环境与本空间的工作区。卡坞升级前没有归属记录的旧工作区原样保留。 */
     suspend fun reset() = dirs.exclusiveWrite {
         state.resetting()
         try {
             // 这些目录沙箱里的命令碰得到:按句柄删,不跟进中途换成的链接
-            deleteReachable(dirs.root)
+            if (dirs.work.parentFile == dirs.root) {
+                deleteReachable(dirs.root)
+            } else {
+                // state.resetting 已清除安装记录。不能递归删除包含旧版 work/ 的根目录。
+                listOf(dirs.rootfs, fresh, old, dirs.procStandIns, dirs.skills, dirs.work).forEach(::deleteReachable)
+            }
             deleteReachable(dirs.tmp)
         } finally {
             state.cleared()

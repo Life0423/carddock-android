@@ -8,8 +8,6 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +38,7 @@ internal fun CardAttachments(card: CardRecord, actions: PrototypeActions) {
     val context = LocalContext.current
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
+    val widgets = LocalCoverWidgets.current
     var current by rememberSaveable(card.id) { mutableStateOf<String?>(null) }
     var message by remember(card.id) { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -71,14 +70,14 @@ internal fun CardAttachments(card: CardRecord, actions: PrototypeActions) {
     }
     card.attachments.forEach { file ->
         ProfileSettingRow(
-            icon = DockIcons.Folder,
+            art = PaperArt.Files,
             title = file.name,
             subtitle = file.mime.substringBefore('/'),
             tag = "attachment_file",
             onClick = { current = file.uri },
         )
     }
-    ProfileSettingRow(Icons.Rounded.Add, "关联文件或截图", null, "attach_document", { pick.launch(arrayOf("*/*")) })
+    ProfileSettingRow(PaperArt.Clip, "关联文件或截图", null, "attach_document", { pick.launch(arrayOf("*/*")) })
     message?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
     val file = card.attachments.firstOrNull { it.uri == current } ?: return
     val image = file.mime.startsWith("image/")
@@ -127,7 +126,14 @@ internal fun CardAttachments(card: CardRecord, actions: PrototypeActions) {
                     try { context.startActivity(intent) } catch (_: ActivityNotFoundException) { attempted = true }
                     catch (_: SecurityException) { attempted = true }
                 }) { Text("用其他应用打开", color = DockColors.Mint) }
-                if (bitmap != null) TextButton({ actions.setCover(card.id, file.uri); current = null }) { Text("用作封面", color = DockColors.Text) }
+                if (bitmap != null) TextButton({
+                    scope.launch {
+                        val saved = card.coverUri == file.uri || actions.saveCover(card.id, file.uri)
+                        if (saved && card.page?.widget == null) widgets?.remove(card.id)
+                        message = if (saved) null else "封面未保存，请重试。"
+                        current = null
+                    }
+                }) { Text("用作封面", color = DockColors.Text) }
             }
             TextButton({ actions.removeAttachment(card.id, file.uri); current = null }) { Text("解除关联", color = DockColors.Error) }
         }
@@ -139,7 +145,7 @@ internal fun CardAttachments(card: CardRecord, actions: PrototypeActions) {
 internal fun CardCategorySetting(card: CardRecord, actions: PrototypeActions) {
     var editing by rememberSaveable(card.id) { mutableStateOf(false) }
     var name by rememberSaveable(card.id) { mutableStateOf("") }
-    ProfileSettingRow(DockIcons.Layers, "卡片分类", card.category ?: "未分类", "edit_category", {
+    ProfileSettingRow(PaperArt.Deck, "卡片分类", card.category ?: "未分类", "edit_category", {
         name = card.category.orEmpty()
         editing = true
     })

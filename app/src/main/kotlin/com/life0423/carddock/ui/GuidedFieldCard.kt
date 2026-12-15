@@ -10,7 +10,7 @@ import com.life0423.carddock.platform.routes.PageFieldTarget
 internal suspend fun saveGuidedField(actions: PrototypeActions, conversationId: String, title: String, demand: String,
                                      target: PageFieldTarget, value: String, observedAt: Long,
                                      comparison: GuidedComparison): String? {
-    val label = if (comparison == GuidedComparison.LATEST_CHAPTER) "最新章" else target.resourceId.substringAfterLast('/')
+    val label = if (comparison == GuidedComparison.LATEST_CHAPTER) "最新章" else "所选内容"
     val snapshot = CardSnapshot(listOf(FieldValue("value", label, value)), observedAt,
         "${target.route.appName} · ${target.route.targetLabel}")
     return actions.saveGuidedTask(conversationId, title, demand, target.template().rule, snapshot, comparison)

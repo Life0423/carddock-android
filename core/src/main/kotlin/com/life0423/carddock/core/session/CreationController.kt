@@ -9,6 +9,7 @@ import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.port.CompileResult
 import com.life0423.carddock.core.port.RuleCompiler
+import com.life0423.carddock.core.port.trimTaskPrompt
 import com.life0423.carddock.core.rule.RuleStep
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,7 +62,7 @@ internal class CreationController(
         val kind = card.kind ?: return
         val prompt = card.originalPrompt.ifBlank { card.title }
         open(TemplateDefinition(rule.id, card.title, "", kind, prompt, rule))
-        mutableDraft.value = draft.value?.copy(editingCardId = card.id)
+        mutableDraft.value = draft.value?.copy(editingCardId = card.id, hasCustomTitle = true)
     }
 
     /** 代际加一并取消任务，然后丢掉草稿。已经进集合提交段的保存仍可能写完，但不会再改当前草稿。 */
@@ -76,9 +77,11 @@ internal class CreationController(
     fun changePrompt(prompt: String) {
         val current = draft.value ?: return
         if (current.phase.isBusy()) return
+        val text = prompt.take(500)
         mutableDraft.value = current.copy(
-            prompt = prompt.take(500),
-            template = null,
+            prompt = text,
+            template = current.template?.takeIf { text.trimTaskPrompt() == current.prompt.trimTaskPrompt() },
+            needsModelApproval = false,
             phase = RunPhase.IDLE,
             preview = null,
             message = "",
@@ -89,7 +92,8 @@ internal class CreationController(
     fun applyRule(template: TemplateDefinition, replacePrompt: Boolean = false) {
         val current = draft.value ?: return
         if (current.phase.isBusy()) return
-        mutableDraft.value = current.copy(template = template, title = current.title.ifBlank { template.title },
+        mutableDraft.value = current.copy(template = template, title = if (current.hasCustomTitle) current.title else template.title,
+            needsModelApproval = false,
             prompt = if (replacePrompt) template.examplePrompt.take(500) else current.prompt,
             phase = RunPhase.IDLE, preview = null, requiresPageReading = false,
             message = if (current.preview != null || current.editingCardId != null) "规则已更新，请重新试运行" else "")
@@ -110,31 +114,45 @@ internal class CreationController(
     /** 标题不参与规则。试运行成功后仍可改标题，不必重新核验；忙碌时丢掉修改。 */
     fun changeTitle(title: String) {
         val current = draft.value ?: return
-        if (!current.phase.isBusy()) mutableDraft.value = current.copy(title = title.take(40))
+        if (!current.phase.isBusy()) mutableDraft.value = current.copy(title = title.take(40), hasCustomTitle = title.take(40).isNotBlank())
     }
 
     /** 已有仍活跃的试运行或保存时直接返回。取消收尾中 isActive 为 false，这道检查让开。空白提示词不改阶段。 */
-    fun trial(preparedTemplate: TemplateDefinition? = draft.value?.template) {
+    fun trial(preparedTemplate: TemplateDefinition? = draft.value?.template, approvedPrompt: String? = null) {
         val current = draft.value ?: return
+        if (approvedPrompt != null && (!current.needsModelApproval || current.prompt != approvedPrompt)) return
         if (work?.isActive == true || (preparedTemplate == null && current.prompt.isBlank())) return
         val token = generation
         mutableDraft.value = current.copy(
-            phase = RunPhase.QUEUED, preview = null, template = null, requiresPageReading = false,
+            phase = RunPhase.QUEUED, preview = null, template = preparedTemplate, requiresPageReading = false,
+            needsModelApproval = false,
             message = if (preparedTemplate == null) "正在匹配模板…" else "等待设备操作通道",
         )
         work = scope.launch {
             try {
                 // 编译放在通道锁外，匹配模板时不堵住正在刷新的卡片。
-                when (val compiled = preparedTemplate?.let(CompileResult::Success) ?: compiler.compile(current.prompt.trim())) {
+                val compiled = when {
+                    preparedTemplate != null -> CompileResult.Success(preparedTemplate)
+                    approvedPrompt != null -> compiler.compileWithModel(approvedPrompt.trim())
+                    else -> compiler.compile(current.prompt.trim())
+                }
+                when (compiled) {
+                    CompileResult.NeedsModel -> edit(token) {
+                        it.copy(phase = RunPhase.IDLE, needsModelApproval = true, message = "")
+                    }
                     is CompileResult.Unsupported -> edit(token) {
                         it.copy(phase = RunPhase.FAILED, message = compiled.message)
                     }
                     is CompileResult.Success -> {
+                        // 本次授权只用于匹配。先展示候选模板，由用户决定是否读取设备。
+                        val matched = approvedPrompt != null
                         edit(token) { it.copy(
                             template = compiled.template,
-                            title = it.title.ifBlank { compiled.template.title },
-                            message = "等待设备操作通道",
+                            title = if (it.hasCustomTitle) it.title else compiled.template.title,
+                            phase = if (matched) RunPhase.IDLE else it.phase,
+                            message = if (matched) "已匹配「${compiled.template.title}」，请核对后试运行。" else "等待设备操作通道",
                         ) }
+                        if (matched) return@launch
                         lane.withLock {
                             // 排队等锁期间可能已被关闭。拿到锁后再检查，避免把取消写成一次读取。
                             ensureActive()
@@ -211,7 +229,7 @@ internal class CreationController(
                     generation += 1
                     mutableDraft.value = null
                 }
-                notify(if (current.editingCardId == null) "“${card.title}”已加入空间" else "“${card.title}”的规则已更新")
+                notify(if (current.editingCardId == null) "「${card.title}」已添加到卡坞" else "“${card.title}”的规则已更新")
             } else {
                 // 写回的是保存前抓住的草稿，不是现在这份 RUNNING。阶段因此回到试运行成功，预览还在。
                 edit(token) { current.copy(message = "保存失败，预览仍保留，可以重试。") }

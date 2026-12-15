@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.task
 
 import com.wangzan101.mika.i18n.tr
@@ -92,8 +93,9 @@ class TaskService : Service() {
     /** 最近一次 start 时读到的开关;关着时登记处上限恒为 1。 */
     @Volatile private var parallel = false
     private val center by lazy {
-        TaskCenter<TaskRun>(::limit, { it.conversationId }, { it.key }, (application as com.wangzan101.mika.MikaApp).runStore,
-            (application as com.wangzan101.mika.MikaApp).resources, (application as com.wangzan101.mika.MikaApp).followUpQueue) { c, g ->
+        val app = application as com.wangzan101.mika.MikaApp
+        TaskCenter<TaskRun>(::limit, { it.conversationId }, { it.key }, app.runStore,
+            app.resources, activeQueue = { app.followUpQueue }) { c, g ->
             TaskRun(c, g, this, scope, freeSlot(), parallel)
         }
     }
@@ -239,6 +241,11 @@ class TaskService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        // 系统延迟交付的私有指令只在发起它的空间执行。远端任务在 claimStart 时另行检查所属空间。
+        if (intent != null && intent.action in scopedStarts && !intent.belongsToAssistant(this)) {
+            if (!taskState._busy.value && keeper.page.value == null) stopSelf(startId)
+            return START_NOT_STICKY
+        }
         // 通知按钮带着任务编号,只作用于那个任务(它已结束就不起作用);应用内的按钮作用于显示中的任务
         val run = if (intent?.hasExtra(EXTRA_RUN) == true) intent.getStringExtra(EXTRA_RUN)?.let(center::byKey) else taskState.shownRun
         when (intent?.action) {
@@ -260,9 +267,10 @@ class TaskService : Service() {
                 triggerThreadId = intent.getStringExtra(EXTRA_TRIGGER_THREAD),
                 triggerCondition = intent.getStringExtra(EXTRA_TRIGGER_CONDITION))
             ACTION_START_MCP -> intent.getStringExtra(EXTRA_MCP_ID)?.let { id ->
-                if ((application as com.wangzan101.mika.MikaApp).remoteTasks.claimStart(id)) {
+                val local = intent.getBooleanExtra(EXTRA_LOCAL_UI, false)
+                if ((application as com.wangzan101.mika.MikaApp).remoteTasks.claimStart(id, local)) {
                     begin(intent.getStringExtra(EXTRA_GOAL).orEmpty(), intent.getStringExtra(EXTRA_CONVERSATION),
-                        provenance = RunProvenance(if (intent.getBooleanExtra(EXTRA_LOCAL_UI, false)) RunOrigin.Ui else RunOrigin.Mcp,
+                        provenance = RunProvenance(if (local) RunOrigin.Ui else RunOrigin.Mcp,
                             Attendance.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_ATTENDANCE) } ?: Attendance.Unattended),
                         mcpExternalId = id)
                 }
@@ -304,7 +312,7 @@ class TaskService : Service() {
         channelPeer: ChannelPeer? = null, channelMessageId: String? = null, triggerCondition: String? = null) {
         parallel = FeatureFlags.get(this).speedFlags().parallelTasks
         // 同一对话里正在执行或排队的任务收到新原话时，交给它的 Inbox。
-        requestedConversation?.let(center::byConversation)?.let { existing ->
+        requestedConversation?.let(center::byConversation)?.takeIf { it.attached }?.let { existing ->
             if (provenance.origin == RunOrigin.Ui && mcpExternalId == null) {
                 if (messageId != null) existing.steer(newGoal, messageId) else existing.steer(newGoal)
                 keepForeground()
@@ -401,13 +409,15 @@ class TaskService : Service() {
                     foreground = run
                     startInForeground(run, progressNotification(run, run.state.value))
                 }
-                launch(run, store)
+                launch(run)
             }
         }
     }
 
     /** 用户(或电脑)在新对话里交来的第一句话:后台请模型起一个标题记下(只起一次,起不出来就不记)。 */
     private fun nameConversation(store: ConversationStore, id: String, first: String, provenance: RunProvenance) {
+        // 卡坞的浮窗可直接显示首句，避免为自动起名再传一次任务内容。
+        if (application is DockRoutes.Host) return
         if (provenance.origin != RunOrigin.Ui && provenance.origin != RunOrigin.Mcp && provenance.origin != RunOrigin.Channel) return
         scope.launch(Dispatchers.IO) {
             runCatching {
@@ -428,7 +438,8 @@ class TaskService : Service() {
         else startInForeground(null, preparingNotification())
     }
 
-    private fun launch(run: TaskRun, store: ConversationStore) {
+    private fun launch(run: TaskRun) {
+        val store = run.conversations
         run.job = scope.launch {
             center.markRunning(run)
             val result = try {
@@ -452,24 +463,35 @@ class TaskService : Service() {
                 TaskState.Failed(tr(R.string.task_error, e.message ?: e::class.simpleName), FailKind.Environment)
             }
             // shell 进程没了,虚拟屏和上面的 App 一起没了;任务没法接着做
-            val end = if (run.shellDied && result !is TaskState.Succeeded) TaskState.Failed(SHELL_DIED, FailKind.Environment) else result
+            val end = when {
+                !run.attached -> TaskState.Cancelled
+                run.shellDied && result !is TaskState.Succeeded -> TaskState.Failed(SHELL_DIED, FailKind.Environment)
+                else -> result
+            }
             // 停下了:界面当场显示已停止,交代随后补上(先登记「正在整理」,界面收到终态时就知道还有话要来)
             val draft = if (end == TaskState.Cancelled) run.draftText() else null
-            val stopRunId = run.runId.value?.takeIf { end == TaskState.Cancelled && !run.conditionCheck && run.hasStopMaterial(draft) }
+            val stopRunId = run.runId.value?.takeIf {
+                end == TaskState.Cancelled && run.attached && !run.conditionCheck && run.hasStopMaterial(draft)
+            }
             stopRunId?.let { id -> taskState._summarizing.update { it + id } }
             if (run.dockRoute != null) recordTurn(store, run, end, run.runId.value, run.sharedFiles.value, run.joinedSteers(), run.usedGroups, run.joinedInterrupted(), run.joinedFinished())
             // 卡片的核对和下一阶段交接由当前前台服务持有，不依赖通知权限或结果页存活。
             val dockJudgment = if (run.dockRoute != null && end is TaskState.Succeeded) {
                 runCatching { run.settleOutcome(end, store) }.onFailure { Log.w(TAG, "route check failed", it) }.getOrNull()
-                    .also { if (it == null) DockRoutes(this@TaskService).settled(requireNotNull(run.mcpExternalId), end.answer, false, null, emptyList(), "路线核对中断，可从本次记录重新提取。") }
+                    .also { if (it == null) run.dockRoutes.settled(requireNotNull(run.mcpExternalId), end.answer, false, null, emptyList(), "路线核对中断，可从本次记录重新提取。") }
             } else null
             run.mcpExternalId?.let { (application as com.wangzan101.mika.MikaApp).remoteTasks.ended(it, end, run.steers.value, run.runId.value, run.sharedFiles.value) }
             run.end(end)
             if (run.dockRoute != null && end !is TaskState.Succeeded)
-                DockRoutes(this@TaskService).fail(requireNotNull(run.mcpExternalId), (end as? TaskState.Failed)?.reason ?: "任务已停止。", cancelled = end == TaskState.Cancelled)
+                run.dockRoutes.fail(requireNotNull(run.mcpExternalId), (end as? TaskState.Failed)?.reason ?: "任务已停止。", cancelled = end == TaskState.Cancelled)
             if (!run.conditionCheck && run.dockRoute == null) recordTurn(store, run, end, run.runId.value, run.sharedFiles.value, run.joinedSteers(), run.usedGroups, run.joinedInterrupted(), run.joinedFinished())
             stopRunId?.let { summarizeStop(run, it, draft, store) }
             if (run.conditionCheck) {
+                if (!run.attached) {
+                    center.markDelivered(run)
+                    onRunEnded(run)
+                    return@launch
+                }
                 val outcome = if (end is TaskState.Succeeded) ConditionOutcome.parse(end.answer)
                     else ConditionOutcome.Error((end as? TaskState.Failed)?.reason ?: tr(R.string.task_condition_interrupted))
                 TriggerRuntime.checked(this@TaskService, run.triggerWindowKey.orEmpty(), run.triggerActionGoal.orEmpty(),
@@ -481,7 +503,7 @@ class TaskService : Service() {
                         .onFailure { Log.w(TAG, "condition failure notification failed", it) }
                 }
                 center.markDelivered(run)
-                onRunEnded(run, store)
+                onRunEnded(run)
                 return@launch
             }
             val deliveryId = "result:${run.key}"
@@ -493,9 +515,9 @@ class TaskService : Service() {
             val app = applicationContext
             runCatching {
                 RunLearning.launchAfter(MemoryRuntime.of(this@TaskService).scope, {
-                    delivered = notifyResult(run, end, deliveryId) == DeliveryState.Delivered
+                    delivered = !run.attached || notifyResult(run, end, deliveryId) == DeliveryState.Delivered
                     // 定时任务的结果当场按结局记(和以前一样),判下来没办成再改记;不靠服务一直在
-                    if (delivered) run.triggerWindowKey?.let { key ->
+                    if (delivered && run.attached) run.triggerWindowKey?.let { key ->
                         runCatching {
                             if (end is TaskState.Succeeded) TriggerRuntime.delivered(app, key)
                             else TriggerRuntime.actionFailed(app, key, describe(end).second)
@@ -506,16 +528,16 @@ class TaskService : Service() {
                     val judged = if (run.dockRoute != null) dockJudgment else runCatching { run.settleOutcome(end, store) }.onFailure { Log.w(TAG, "outcome judging failed", it) }.getOrNull()
                     // 回答如实说没办成、只办了一部分的,和放弃一样记成没办成;没判成的照交出算
                     val notDone = judged?.outcome == RunOutcome.Partial || judged?.outcome == RunOutcome.NotPossible
-                    if (delivered && notDone && end is TaskState.Succeeded) run.triggerWindowKey?.let { key ->
+                    if (delivered && run.attached && notDone && end is TaskState.Succeeded) run.triggerWindowKey?.let { key ->
                         runCatching { TriggerRuntime.actionFailed(app, key, judged?.reason?.ifBlank { null } ?: describe(end).second) }
                             .onFailure { Log.w(TAG, "could not downgrade trigger result", it) }
                     }
-                    if (run.provenance.origin == RunOrigin.Ui) runCatching { run.learnAfter(end, judged?.outcome, store) }
+                    if (run.attached && run.provenance.origin == RunOrigin.Ui) runCatching { run.learnAfter(end, judged?.outcome, store) }
                         .onFailure { Log.w(TAG, "learning after run failed", it) }
                 }
             }.onFailure { Log.w(TAG, "result notification failed", it) }
             if (delivered) center.markDelivered(run)
-            onRunEnded(run, store)
+            onRunEnded(run)
         }
         // 收尾前被取消(服务退出)、放出来还没跑就被停掉时,替它拿着的屏幕锁没交出去也没放开:这里放开
         run.job?.invokeOnCompletion { run.wakeHandoff?.release(); run.wakeHandoff = null }
@@ -540,7 +562,7 @@ class TaskService : Service() {
     }
 
     /** 任务收尾之后:都结束了就退出前台;还有别的任务就把前台交给它们,并放出排队的任务。 */
-    private fun onRunEnded(run: TaskRun, store: ConversationStore) {
+    private fun onRunEnded(run: TaskRun) {
         val wasShown = taskState.shownRun === run
         val started = center.onEnded(run)
         // 收尾时替接班的拿着的屏幕锁交给第一个放出来的;没有放出来的(排着的被取消、同一对话还有任务在跑)就放开
@@ -551,7 +573,7 @@ class TaskService : Service() {
         publishRuns()
         if (wasShown) started.firstOrNull { it.conversationId == run.conversationId }?.show()
         // 对话空出来就开始留给它的下一件,不等别的对话的任务
-        val ready = center.takeReady(run.conversationId)
+        val ready = if (run.attached) center.takeReady(run.conversationId) else emptyList()
         if (center.runs().isEmpty()) {
             if (ready.isNotEmpty()) {
                 ready.forEach(::startFollowUp)
@@ -583,7 +605,7 @@ class TaskService : Service() {
         }
         synchronized(notifyLock) { getSystemService(NotificationManager::class.java).cancel(id(ID_PROGRESS, run)) }
         started.forEach {
-            launch(it, store)
+            launch(it)
             refreshNotifications(it)
         }
         center.queued().forEachIndexed { i, q -> q.queue(i + 1) }
@@ -596,10 +618,11 @@ class TaskService : Service() {
         run.handoffUnconsumed(cancelled = true)
         run.mcpExternalId?.let { (application as com.wangzan101.mika.MikaApp).remoteTasks.ended(it, TaskState.Cancelled, run.steers.value, run.runId.value, run.sharedFiles.value) }
         run.end(TaskState.Cancelled)
-        recordTurn(ConversationStore.shared(this), run, TaskState.Cancelled, null)
+        if (run.dockRoute != null) run.dockRoutes.fail(requireNotNull(run.mcpExternalId), "任务已停止。", cancelled = true)
+        recordTurn(run.conversations, run, TaskState.Cancelled, null)
         publishRuns()
         center.queued().forEachIndexed { i, q -> q.queue(i + 1) }
-        drainReady(run.conversationId)
+        if (run.attached) drainReady(run.conversationId)
     }
 
     /**
@@ -1027,7 +1050,7 @@ class TaskService : Service() {
         fun start(context: Context, goal: String, conversationId: String? = null, messageId: String? = null) {
             if (FeatureFlags.get(context).quitRequested()) return
             context.startForegroundService(
-                Intent(context, TaskService::class.java).setAction(ACTION_START).putExtra(EXTRA_GOAL, goal)
+                Intent(context, TaskService::class.java).setAction(ACTION_START).forAssistant(context).putExtra(EXTRA_GOAL, goal)
                     .apply { if (conversationId != null) putExtra(EXTRA_CONVERSATION, conversationId) }
                     .apply { if (messageId != null) putExtra(EXTRA_MESSAGE_ID, messageId) },
             )
@@ -1046,7 +1069,7 @@ class TaskService : Service() {
             if (!app.followUpQueue.add(item)) return false
             if (startIfIdle) runCatching {
                 context.startService(
-                    Intent(context, TaskService::class.java).setAction(ACTION_ENQUEUE_FOLLOWUP)
+                    Intent(context, TaskService::class.java).setAction(ACTION_ENQUEUE_FOLLOWUP).forAssistant(context)
                         .putExtra(EXTRA_GOAL, text).putExtra(EXTRA_CONVERSATION, conversationId)
                         .putExtra(EXTRA_MESSAGE_ID, messageId).putExtra(EXTRA_SOURCE, source.name),
                 )
@@ -1061,7 +1084,7 @@ class TaskService : Service() {
             if (!app.followUpQueue.contains(conversationId)) return
             runCatching {
                 context.startService(
-                    Intent(context, TaskService::class.java).setAction(ACTION_DRAIN_FOLLOWUPS)
+                    Intent(context, TaskService::class.java).setAction(ACTION_DRAIN_FOLLOWUPS).forAssistant(context)
                         .putExtra(EXTRA_CONVERSATION, conversationId),
                 )
             }
@@ -1072,21 +1095,25 @@ class TaskService : Service() {
             checkGoal: String? = null, condition: String? = null) {
             if (FeatureFlags.get(context).quitRequested()) return
             val checking = checkGoal != null
-            context.startForegroundService(Intent(context, TaskService::class.java).setAction(ACTION_START_TRIGGER)
+            context.startForegroundService(Intent(context, TaskService::class.java).setAction(ACTION_START_TRIGGER).forAssistant(context)
                 .putExtra(EXTRA_GOAL, checkGoal ?: goal).putExtra(EXTRA_CONVERSATION, threadId)
                 .putExtra(EXTRA_TRIGGER_KEY, windowKey).putExtra(EXTRA_TRIGGER_THREAD, threadId)
                 .apply { if (checking) putExtra(EXTRA_TRIGGER_ACTION, goal).putExtra(EXTRA_TRIGGER_CONDITION, condition) })
         }
 
         /** 渠道交来的任务保留回复地址；消息编号由登记处持久化去重。 */
-        fun startChannel(context: Context, peer: ChannelPeer, messageId: String, goal: String) {
+        fun startChannel(context: Context, peer: ChannelPeer, messageId: String, goal: String,
+            profile: String? = context.assistantProfile) {
             if (FeatureFlags.get(context).quitRequested()) return
             context.startForegroundService(Intent(context, TaskService::class.java).setAction(ACTION_START_CHANNEL)
+                .forAssistant(context, profile)
                 .putExtra(EXTRA_GOAL, goal).putExtra(EXTRA_CONVERSATION, peer.threadId)
                 .putExtra(EXTRA_CHANNEL_ID, peer.channelId).putExtra(EXTRA_PEER_ID, peer.peerId)
                 .putExtra(EXTRA_CHANNEL_MESSAGE_ID, messageId))
         }
 
+        private val scopedStarts = setOf(ACTION_START, ACTION_START_TRIGGER, ACTION_START_CHANNEL,
+            ACTION_ENQUEUE_FOLLOWUP, ACTION_DRAIN_FOLLOWUPS)
         private const val EXTRA_LOCAL_UI = "local_ui"
         /** 持久化收件完成后启动服务，本机界面与电脑连接分别沿用各自的执行权限。 */
         fun startReceipted(context: Context, goal: String, conversation: String, externalId: String, attendance: Attendance, local: Boolean) {

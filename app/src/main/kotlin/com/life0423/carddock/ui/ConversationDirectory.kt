@@ -2,7 +2,6 @@ package com.life0423.carddock.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -49,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.statusBarsPadding
 import com.life0423.carddock.ui.theme.DockColors
+import com.life0423.carddock.ui.theme.DockCardFrame
+import com.life0423.carddock.ui.theme.dockPressable
 import com.life0423.carddock.ui.theme.DockDialog
 import com.life0423.carddock.core.model.CardRecord
 import kotlinx.serialization.Serializable
@@ -107,7 +108,7 @@ internal fun ConversationDirectory(
     val titleHeight = with(LocalDensity.current) { titleLine.toDp() }
     val previewHeight = with(LocalDensity.current) { previewLine.toDp() }
 
-    val prefs = remember(context) { context.getSharedPreferences("assistant-directory", Context.MODE_PRIVATE) }
+    val prefs = rememberSpacePreferences("assistant-directory")
     var layout by remember(prefs) {
         mutableStateOf(Json.decodeFromString<DirectoryLayout>(prefs.getString("layout", null) ?: "{}"))
     }
@@ -149,7 +150,7 @@ internal fun ConversationDirectory(
                 for (card in candidates) {
                     val preview = previews[card.id].orEmpty()
                     val excerpt = preview.matchingExcerpt(filter)
-                    if (excerpt != null || card.reviewedPhoneTitle.contains(filter, ignoreCase = true) || card.title.contains(filter, ignoreCase = true)) {
+                    if (excerpt != null || card.matchesCardName(filter)) {
                         put(card.id, DirectoryMatch(excerpt ?: preview))
                         continue
                     }
@@ -182,7 +183,7 @@ internal fun ConversationDirectory(
             else -> unreadFilter = false
         }
     }
-    Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().spaceBackdrop().statusBarsPadding().imePadding()) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -205,13 +206,18 @@ internal fun ConversationDirectory(
                         }
                     }
                 }
-                if (!hiddenView) {
-                    if (!filtering) Box(Modifier.fillMaxWidth().padding(bottom = 20.dp), contentAlignment = Alignment.Center) {
-                        Column(Modifier.clip(RoundedCornerShape(24.dp)).clickable(onClick = onMain)
-                            .padding(horizontal = 24.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            BotAvatar("carddock:main", Modifier.size((width * .30f).dp), active = selected == null)
-                            Text("主对话", Modifier.padding(top = 3.dp), color = DockColors.Text,
-                                fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
+                if (!hiddenView && !filtering) {
+                    val press = remember { MutableInteractionSource() }
+                    DockCardFrame(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp).dockPressable(press)
+                        .clickable(press, indication = null, role = Role.Button, onClick = onMain), shape = RoundedCornerShape(20.dp)) {
+                        Row(Modifier.fillMaxWidth().paperWash(PaperArt.Messenger.ink).padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            BotAvatar(null, Modifier.size(68.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("主对话", color = DockColors.Text, style = MaterialTheme.typography.titleLarge)
+                                Text("查找卡片和卡组", color = DockColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                            }
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(20.dp), tint = DockColors.Muted)
                         }
                     }
                 }
@@ -259,7 +265,7 @@ internal fun ConversationDirectory(
                     val match = matches[card.id]
                     val preview = match?.excerpt ?: previews[card.id].orEmpty()
                     val pinnedGroup = if (card.id in layout.pinned && !hiddenView && filter.isEmpty()) layout.membership[card.id] else null
-                    val subtitle = listOfNotNull(pinnedGroup, preview.takeIf { it.isNotBlank() }).joinToString(" · ")
+                    val subtitle = listOfNotNull(pinnedGroup, preview.takeIf { it.isNotBlank() } ?: card.routeSubtitle).joinToString(" · ")
                     val isUnread = card.id in unread
                     val hasSecondLine = subtitle.isNotBlank() || isUnread
                     val active = selected == card.id
@@ -267,17 +273,17 @@ internal fun ConversationDirectory(
                     val pressed by touch.collectIsPressedAsState()
                     val scale by animateFloatAsState(if (pressed) .976f else 1f, tween(if (pressed) 80 else 160), label = "会话按压")
                     Row(Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale }.testTag("thread_${card.id}").clip(RoundedCornerShape(16.dp))
-                        .background(if (active) DockColors.Raised else Color.Transparent)
+                        .background(if (active) DockColors.AccentSoft else Color.Transparent)
                         .combinedClickable(interactionSource = touch, indication = androidx.compose.foundation.LocalIndication.current,
                             onClick = {
                                 val index = match?.messageIndex
                                 if (index == null) onSelect(card.id) else onHistoryMatch(card.id, index)
                             }, onLongClickLabel = "管理会话", onLongClick = ::openMenu)
                         .padding(start = 11.dp, end = 1.dp).heightIn(min = (width * .214f).dp), verticalAlignment = Alignment.CenterVertically) {
-                        BotAvatar(card.id, Modifier.size((width * .145f).dp), active = active)
+                        BotAvatar(card, Modifier.size((width * .145f).dp))
                         Column(Modifier.weight(1f).padding(start = 14.dp, top = 9.dp, bottom = 9.dp)) {
                             Box(Modifier.heightIn(min = titleHeight), contentAlignment = Alignment.CenterStart) {
-                                Text(card.reviewedPhoneTitle, color = DockColors.Text, fontSize = (width * .046f).sp, lineHeight = titleLine,
+                                Text(card.spaceTitle, color = DockColors.Text, fontSize = (width * .046f).sp, lineHeight = titleLine,
                                     fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (hasSecondLine) Box(Modifier.padding(top = 3.dp).heightIn(min = previewHeight), contentAlignment = Alignment.CenterStart) {
@@ -288,7 +294,7 @@ internal fun ConversationDirectory(
                         Box {
                             val time = recentTimes[card.id]
                             Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = ::openMenu)
-                                .semantics { contentDescription = "管理${card.title}" }.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { contentDescription = "管理${card.spaceTitle}" }.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .padding(horizontal = 8.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
                                 Box(Modifier.heightIn(min = titleHeight), contentAlignment = Alignment.CenterEnd) {
                                     if (time == null) Icon(DockIcons.MoreHoriz, null, Modifier.size(20.dp), tint = DockColors.Muted)
@@ -357,7 +363,7 @@ internal fun ConversationDirectory(
             }
             if (!hiddenView && unreadCount > 0) Surface(selected = onlyUnread, onClick = { unreadFilter = !onlyUnread },
                 shape = CircleShape, color = if (onlyUnread) DockColors.Mint else DockColors.Raised,
-                contentColor = if (onlyUnread) Color.White else DockColors.Mint) {
+                contentColor = if (onlyUnread) DockColors.OnAccent else DockColors.Mint) {
                 Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (onlyUnread) Icon(Icons.Rounded.Check, null, Modifier.size(16.dp))
@@ -401,7 +407,7 @@ internal fun ConversationDirectory(
                 editTitle = null
             },
         ) {
-            OutlinedTextField(
+            TextField(
                 value = field,
                 onValueChange = { field = it },
                 modifier = Modifier.fillMaxWidth(),
@@ -413,13 +419,8 @@ internal fun ConversationDirectory(
                     duplicate -> ({ Text("已有同名分组") })
                     else -> null
                 },
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = DockColors.SurfaceSubtle,
-                    focusedContainerColor = DockColors.Surface,
-                    unfocusedBorderColor = DockColors.Outline,
-                    focusedBorderColor = DockColors.Text,
-                ),
+                shape = RoundedCornerShape(16.dp),
+                colors = pickerFieldColors(),
             )
         }
     }

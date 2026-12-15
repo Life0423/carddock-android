@@ -3,20 +3,23 @@ package com.life0423.carddock.ui
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,7 +39,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -55,10 +58,15 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,14 +76,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.life0423.carddock.ai.ComparisonMetric
 import com.life0423.carddock.ai.comparisonMetrics
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.PageRoute
@@ -98,6 +109,7 @@ import com.life0423.carddock.ui.theme.DockSegmentedToggle
 import com.life0423.carddock.ui.theme.DockSheetHeader
 import com.life0423.carddock.ui.theme.DockSwitch
 import com.life0423.carddock.ui.theme.dockSharedContainer
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
@@ -106,157 +118,208 @@ import kotlinx.serialization.json.Json
  * - 支持 `sharedBounds` 共享元素边界衔接首页卡片；
  * - 顶部握把与标题栏支持顺滑下拉手势收起（跟手缩放 + 超过阈值关闭，否则物理弹簧回弹）。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PreviewWindow(
     title: String,
     onBack: () -> Unit,
+    modifier: Modifier = Modifier,
     trailing: @Composable () -> Unit = {},
     closeLabel: String = "返回",
-    sharedKey: String? = null,
-    content: @Composable ColumnScope.() -> Unit,
+    titleLines: Int = 1,
+    content: @Composable ColumnScope.(Dp) -> Unit,
 ) {
     BackHandler(onBack = onBack)
-    val dragOffset = remember { Animatable(0f) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    var rebound by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
+    val close by rememberUpdatedState(onBack)
     val dismissThresholdPx = with(LocalDensity.current) { 112.dp.toPx() }
-    val sharedMod = if (sharedKey != null) Modifier.dockSharedContainer(sharedKey) else Modifier
+    fun springBack() {
+        rebound = scope.launch {
+            animate(dragOffset, 0f, animationSpec = DockMotion.DismissSpring) { value, _ ->
+                dragOffset = value.coerceAtLeast(0f)
+            }
+        }
+    }
 
-    val dragScale = (1f - (dragOffset.value / 1600f).coerceIn(0f, 0.08f))
-    val dragCorner = (dragOffset.value / 12f).coerceIn(0f, 28f).dp
-
-    Column(
+    // 在图层读取位移，避免每个触摸事件都重排整页内容。
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .then(sharedMod)
+            .then(modifier)
             .graphicsLayer {
-                translationY = dragOffset.value
-                scaleX = dragScale
-                scaleY = dragScale
+                val progress = (dragOffset / dismissThresholdPx).coerceIn(0f, 1f)
+                translationY = dragOffset
+                scaleX = 1f - .075f * progress
+                scaleY = scaleX
+                clip = progress > 0f
+                shape = RoundedCornerShape(24.dp * progress)
             }
-            .clip(RoundedCornerShape(dragCorner))
             .background(DockColors.Background)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
-        // 顶部下拉手势区（极简握把 + 标题栏）
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .pointerInput(onBack) {
-                    detectVerticalDragGestures(
-                        onVerticalDrag = { _, amount ->
-                            val next = (dragOffset.value + amount).coerceAtLeast(0f)
-                            scope.launch { dragOffset.snapTo(next) }
-                        },
-                        onDragEnd = {
-                            if (dragOffset.value >= dismissThresholdPx) {
-                                onBack()
-                            } else {
-                                scope.launch { dragOffset.animateTo(0f, DockMotion.DismissSpring) }
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch { dragOffset.animateTo(0f, DockMotion.DismissSpring) }
-                        },
-                    )
-                },
-        ) {
-            Box(
+        val showHandle = maxHeight >= 168.dp || !WindowInsets.isImeVisible
+        Column(Modifier.fillMaxSize()) {
+            // 横屏输入时给当前编辑行留足空间，收起键盘后恢复下拉手柄。
+            if (showHandle) Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 2.dp),
-                contentAlignment = Alignment.Center,
+                    .testTag("preview_handle")
+                    .pointerInput(dismissThresholdPx) {
+                        detectVerticalDragGestures(
+                            onDragStart = { rebound?.cancel() },
+                            onVerticalDrag = { _, amount -> dragOffset = (dragOffset + amount).coerceAtLeast(0f) },
+                            onDragEnd = { if (dragOffset >= dismissThresholdPx) close() else springBack() },
+                            onDragCancel = { springBack() },
+                        )
+                    },
             ) {
                 Box(
                     modifier = Modifier
-                        .width(34.dp)
-                        .height(3.5.dp)
-                        .clip(CircleShape)
-                        .background(DockColors.OutlineStrong),
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Surface(
-                    onClick = onBack,
-                    modifier = Modifier.size(36.dp).testTag("preview_back"),
-                    shape = CircleShape,
-                    color = DockColors.Surface,
-                    border = BorderStroke(0.6.dp, DockColors.Outline),
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 2.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, closeLabel, Modifier.size(18.dp), tint = DockColors.Text)
-                    }
+                    Box(
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(3.5.dp)
+                            .clip(CircleShape)
+                            .background(DockColors.OutlineStrong),
+                    )
                 }
-                Text(
-                    text = title,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = DockColors.Text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                trailing()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        onClick = onBack,
+                        modifier = Modifier.size(36.dp).testTag("preview_back"),
+                        shape = CircleShape,
+                        color = DockColors.Surface,
+                        border = BorderStroke(0.6.dp, DockColors.Outline),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, closeLabel, Modifier.size(18.dp), tint = DockColors.Text)
+                        }
+                    }
+                    Text(
+                        text = title,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DockColors.Text,
+                        maxLines = titleLines,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    trailing()
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
             }
-            HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline.copy(alpha = 0.65f))
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                val viewport = maxHeight
+                Column(
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) { content(viewport) }
+            }
         }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            content = content,
-        )
     }
 }
 
-/** 应用卡直接打开来源小窗；只有选择具体编辑操作时才显示相应工具。 */
 @Composable
-internal fun CardWindow(card: CardRecord, actions: PrototypeActions, onBack: () -> Unit, sharedKey: String? = null,
-                        onCreationChat: (() -> Unit)? = null) {
-    val page = card.page
+internal fun rememberWindowTarget(card: CardRecord): ComponentName? {
     val context = LocalContext.current
-    val target = remember(page) {
-        (page?.controlActivity ?: page?.embeddedActivity)?.let(ComponentName::unflattenFromString)
+    val page = card.page
+    return remember(page, card.rule, card.phoneRoute, context) {
+        if (card.rule != null || card.phoneRoute) null
+        else (page?.controlActivity ?: page?.embeddedActivity)?.let(ComponentName::unflattenFromString)
             ?: page?.route?.packageName?.let { context.packageManager.getLaunchIntentForPackage(it)?.component }
     }
-    if (target != null && card.rule == null && !card.phoneRoute) {
-        val scope = rememberCoroutineScope()
-        var launched by rememberSaveable(card.id) { mutableStateOf(false) }
-        val record = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val encoded = result.data?.getStringExtra(PageRouteActivity.ROUTE)
-            scope.launch {
-                if (result.resultCode == Activity.RESULT_OK && encoded != null &&
-                    !actions.setAppCardRoute(card.id, Json.decodeFromString<PageRoute>(encoded))) {
-                    android.widget.Toast.makeText(context, "直达页面未保存", android.widget.Toast.LENGTH_SHORT).show()
-                }
-                launched = false
+}
+
+/**
+ * 从卡片或卡组设置直达时固定来源和卡片 ID。验证器需排除应用的通用窗口标题，
+ * 所以使用系统应用名，不把用户起的卡名当成页面特征。
+ */
+@Composable
+private fun rememberRouteRecorder(
+    actions: PrototypeActions,
+    onFinished: () -> Unit = {},
+): (String, ComponentName) -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var recordingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val id = recordingId
+        recordingId = null
+        val encoded = result.data?.getStringExtra(PageRouteActivity.ROUTE)
+        scope.launch {
+            if (id != null && result.resultCode == Activity.RESULT_OK && encoded != null) {
+                val saved = actions.setAppCardRoute(id, Json.decodeFromString<PageRoute>(encoded))
+                if (!saved) android.widget.Toast.makeText(context, "直达页面未保存", android.widget.Toast.LENGTH_SHORT).show()
             }
+            onFinished()
+        }
+    }
+    return { id, target ->
+        val pm = context.packageManager
+        val label = try {
+            @Suppress("DEPRECATION")
+            pm.getApplicationInfo(target.packageName, 0).loadLabel(pm).toString()
+        } catch (_: PackageManager.NameNotFoundException) {
+            target.packageName
+        }
+        recordingId = id
+        launcher.launch(Intent(context, PageRouteActivity::class.java)
+            .putExtra(Intent.EXTRA_PACKAGE_NAME, target.packageName).putExtra(Intent.EXTRA_TITLE, label))
+    }
+}
+
+/** 应用卡尝试进入原生小窗，已保存的直达路线随卡片传入。 */
+@Composable
+internal fun CardWindow(card: CardRecord, actions: PrototypeActions, onBack: () -> Unit, sharedKey: String? = null,
+                        target: ComponentName? = rememberWindowTarget(card), onCreationChat: (() -> Unit)? = null) {
+    val page = card.page
+    val context = LocalContext.current
+    if (target != null) {
+        val album = LocalAlbum.current
+        val origins = LocalCardOrigins.current
+        val view = LocalView.current
+        var launched by rememberSaveable(card.id) { mutableStateOf(false) }
+        val record = rememberRouteRecorder(actions) { launched = false }
+        androidx.compose.runtime.DisposableEffect(card.id) {
+            onDispose { if (origins.active == card.id) origins.active = null }
         }
         val host = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            origins.active = null
             when (result.resultCode) {
-                CardActivityHost.RESULT_RECORD_ROUTE -> record.launch(Intent(context, PageRouteActivity::class.java)
-                    .putExtra(Intent.EXTRA_PACKAGE_NAME, target.packageName).putExtra(Intent.EXTRA_TITLE, card.title))
+                Activity.RESULT_OK, CardActivityHost.RESULT_OPENED_EXTERNALLY -> {
+                    album?.used(card.id)
+                    onBack()
+                }
+                CardActivityHost.RESULT_RECORD_ROUTE -> record(card.id, target)
                 else -> onBack()
             }
         }
         LaunchedEffect(card.id, launched) {
             if (!launched) {
                 launched = true
-                host.launch(CardActivityHost.openIntent(context, target, card.title, cardId = card.id, route = page?.route))
+                origins.active = card.id
+                host.launch(CardActivityHost.openIntent(context, target, card.title, cardId = card.id, route = page?.route),
+                    origins.animation(card.id, view))
             }
         }
     } else {
         PreviewWindow(
-            title = card.title, onBack = onBack, closeLabel = "收起", sharedKey = sharedKey,
+            title = card.title, onBack = onBack, closeLabel = "收起", modifier = Modifier.dockSharedContainer(sharedKey),
             trailing = { if (card.rule != null || card.phoneRoute) TaskRefreshSettings(card, actions, onCreationChat) },
         ) { CardDetail(card, actions) }
     }
@@ -265,6 +328,27 @@ internal fun CardWindow(card: CardRecord, actions: PrototypeActions, onBack: () 
 internal val CardRecord.reviewedPhoneResult: Boolean
     get() = PhoneTools.available && phoneRoute && latestPhase() == RunPhase.SUCCEEDED &&
         snapshot?.fields?.any { it.key == "result" } == true
+
+/** 保留个人命名。仍沿用应用名的卡优先显示直达页面，避免几个入口看起来完全相同。 */
+internal val CardRecord.spaceTitle: String
+    get() {
+        val route = page?.route
+        return if (route != null && title == route.appName && route.targetLabel.isNotBlank()) route.targetLabel
+        else reviewedPhoneTitle
+    }
+
+/** 首页和助手仅在本机按个人命名、来源应用和目标页匹配，查询不改变发给模型的字段。 */
+internal fun CardRecord.matchesCardName(term: String): Boolean {
+    val route = page?.route
+    return title.contains(term, ignoreCase = true) || spaceTitle.contains(term, ignoreCase = true) ||
+        route?.appName?.contains(term, ignoreCase = true) == true ||
+        route?.targetLabel?.contains(term, ignoreCase = true) == true
+}
+
+internal val CardRecord.routeSubtitle: String?
+    get() = page?.route?.let { route ->
+        if (spaceTitle == route.targetLabel) route.appName else route.targetLabel
+    }?.takeIf { it.isNotBlank() && it != spaceTitle }
 
 internal val CardRecord.reviewedPhoneTitle: String
     get() {
@@ -276,6 +360,33 @@ internal val CardRecord.reviewedPhoneTitle: String
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
+    val album = LocalAlbum.current
+    // 记录本次打开时是否已检查，即使打开时没有结果，旋屏也不能把后台刷新算作主动查看。
+    var checkedOnEntry by rememberSaveable(card.id) { mutableStateOf(false) }
+    var requestedAfter by rememberSaveable(card.id) { mutableStateOf<String?>(null) }
+    var pendingAtRequest by rememberSaveable(card.id) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(card.id, card.run, card.refreshPendingAt) {
+        val success = card.snapshot != null && card.latestPhase() == RunPhase.SUCCEEDED
+        if (!checkedOnEntry) {
+            checkedOnEntry = true
+            if (success) album?.used(card.id)
+        }
+        val previous = requestedAfter ?: return@LaunchedEffect
+        // 旧定时检查标记会一直保留到重新核验成功。只有新到期的检查才取消手动归因。
+        if (card.refreshPendingAt != null && card.refreshPendingAt != pendingAtRequest) {
+            requestedAfter = null
+            return@LaunchedEffect
+        }
+        val run = card.run ?: return@LaunchedEffect
+        if (run.id == previous || run.phase == RunPhase.QUEUED || run.phase == RunPhase.RUNNING) return@LaunchedEffect
+        if (success && card.refreshPendingAt == null) album?.used(card.id)
+        requestedAfter = null
+    }
+    fun request(action: (String) -> Unit) {
+        requestedAfter = card.run?.id.orEmpty()
+        pendingAtRequest = card.refreshPendingAt
+        action(card.id)
+    }
     var showRule by rememberSaveable(card.id) { mutableStateOf(false) }
     val rule = card.rule
     val page = card.page
@@ -287,12 +398,15 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
     val appPackage = route?.packageName ?: card.livePackage()
     val nativeUnavailable = nativePreviewUnavailableReason()
     val canCropViewport = card.coverUri != null ||
-        card.page?.url != null ||
+        card.page?.url != null && LocalPageSession.current.value != null ||
         (nativeUnavailable == null && appPackage != null) ||
         card.rule?.sourceId?.startsWith("demo.") == true
 
     if (page != null && page.controlActivity == null && page.embeddedActivity == null) {
-        PageCardContent(card.id, page) { actions.setCover(card.id, it) }
+        val scope = rememberCoroutineScope()
+        PageCardContent(card.id, page, webCrop = currentCrop.takeIf { card.coverUri == null }) {
+            scope.launch { actions.saveCover(card.id, it) }
+        }
     }
     if (card.comparisonReadings.isNotEmpty()) {
         CompareEvidenceTable(card.comparisonReadings.map { CompareGroupField(it.field) }, listOf(card))
@@ -317,16 +431,16 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
             }
         }
         Button(
-            onClick = { actions.refreshCard(card.id) },
+            onClick = { request(actions.refreshCard) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("refresh_${card.id}"),
             shape = RoundedCornerShape(12.dp),
         ) { Text("刷新卡片", fontWeight = FontWeight.SemiBold) }
     } else if (rule != null || card.phoneRoute) {
         FunctionCard(
             card = card,
-            onRefresh = { actions.refreshCard(card.id) },
-            onCancel = { actions.cancelCard(card.id) },
-            onResume = { actions.resumeCard(card.id) },
+            onRefresh = { request(actions.refreshCard) },
+            onCancel = { requestedAfter = null; actions.cancelCard(card.id) },
+            onResume = { request(actions.resumeCard) },
             onDelete = { actions.deleteCard(card.id) },
         )
         if (card.phoneRoute && PhoneTools.available) {
@@ -451,12 +565,14 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
     }
 
     if (editingCrop && cropStore != null) {
+        val cropUrl = card.page?.url?.takeIf { card.coverUri == null }
         InWindowFullScreenOverlay(
             onDismissRequest = { editingCrop = false },
             darkSystemBars = true,
         ) {
             LiveCropEditorOverlay(
                 initialCrop = currentCrop,
+                webPage = cropUrl != null,
                 onCancel = { editingCrop = false },
                 onApply = { updated ->
                     cropStore.set(card.id, updated)
@@ -466,8 +582,9 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
                 when {
                     card.coverUri == null && nativeUnavailable == null && appPackage != null ->
                         NativeLiveCover(card.id, route, Modifier.fillMaxSize(), appPackage, expanded = true)
-                    card.coverUri == null && card.page?.url != null ->
-                        WebLiveCover(card.page!!.url!!, Modifier.fillMaxSize(), scrollPage = false)
+                    cropUrl != null ->
+                        WebLiveCover(cropUrl, Modifier.fillMaxSize(), scrollPage = false,
+                            cardPreview = true, crop = ViewportCrop.FULL)
                     else -> CardFace(card)
                 }
             }
@@ -501,7 +618,7 @@ internal fun CardMaterialsSheet(card: CardRecord, actions: PrototypeActions, onC
                     .padding(top = 14.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                CardCoverSettings(card) { actions.setCover(card.id, it) }
+                CardCoverSettings(card) { actions.saveCover(card.id, it) }
                 HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
                 CardCategorySetting(card, actions)
                 CardAttachments(card, actions)
@@ -513,12 +630,12 @@ internal fun CardMaterialsSheet(card: CardRecord, actions: PrototypeActions, onC
                         modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(0.8.dp, DockColors.Error.copy(alpha = 0.45f)),
-                    ) { Text("移除页面卡", color = DockColors.Error, fontWeight = FontWeight.Medium) }
+                    ) { Text("移除卡片", color = DockColors.Error, fontWeight = FontWeight.Medium) }
                     if (confirmRemoval) {
                         DockDialog(
                             onDismissRequest = { confirmRemoval = false },
-                            title = "移除这张页面卡？",
-                            message = "「${card.title}」会从空间移除。",
+                            title = "移除这张卡片？",
+                            message = cardRemovalMessage(card),
                             confirmText = "移除",
                             confirmDestructive = true,
                             dismissText = "保留",
@@ -531,35 +648,93 @@ internal fun CardMaterialsSheet(card: CardRecord, actions: PrototypeActions, onC
     }
 }
 
+internal val LocalCardGroups = compositionLocalOf { emptyList<CompareGroup>() }
+
+@Composable
+internal fun cardRemovalMessage(card: CardRecord): String {
+    val book = PriceBook(LocalContext.current, LocalDockSpace.current)
+    val affected = LocalCardGroups.current.filter { card.id in it.memberCardIds }
+    val dissolved = affected.filter { it.memberCardIds.size == 2 }
+    val count = affected.sumOf { book.removedCount(it, card.id) }
+    val workflows = workflowRemovalWarning(card)
+    return buildString {
+        append("「${card.title}」将从卡坞和卡册移除，卡面进度也会清除。")
+        if (dissolved.isNotEmpty()) {
+            append(dissolved.take(2).joinToString("、") { "「${it.name}」" })
+            if (dissolved.size > 2) append("等 ${dissolved.size} 个卡组")
+            append("将解散，其他卡片保留。")
+        }
+        append(priceRemovalWarning(count))
+        append(workflows)
+    }
+}
+
+private fun priceRemovalWarning(count: Int) = if (count > 0) "还会清除 $count 笔比价记录，无法恢复。" else ""
+
 /** 阅读、查看成员与组管理是独立页面，返回阅读页时保留字段和滚动位置。 */
 @Composable
 internal fun GroupPreview(
     group: CompareGroup,
+    priceBook: PriceBook,
     cards: List<CardRecord>,
     notice: String?,
     actions: PrototypeActions,
     sharedKey: String? = null,
+    initialPage: Int = 0,
+    readingState: SaveableStateHolder,
+    initialPrices: Boolean?,
+    onBuildComparison: (Int, Boolean) -> Unit,
     onClose: () -> Unit,
 ) {
     val members = group.memberCardIds.map(cards.associateBy { it.id }::getValue)
-    var assistant by rememberSaveable(group.id) { mutableStateOf(false) }
-    val comparisonState = rememberSaveableStateHolder()
+    var focusedId by rememberSaveable(group.id) { mutableStateOf(members.getOrNull(initialPage)?.id) }
+    val focused = members.indexOfFirst { it.id == focusedId }.coerceAtLeast(0)
+    val context = LocalContext.current
+    val plain = group.fields.isEmpty() && members.none { it.snapshot != null || it.rule != null }
+    val compact = plain && context.findActivity()?.isInMultiWindowMode == true
+    var prices by rememberSaveable(group.id) { mutableStateOf(plain && (initialPrices ?: priceBook.hasRound(group.id))) }
+    val adjacent = if (plain) members.getOrNull(focused)?.adjacentTarget() else null
+
     var memberId by rememberSaveable(group.id) { mutableStateOf<String?>(null) }
+    // 在卡组中切换来源也要同步封面、组件和后续并排操作。只在已分屏时接续另一侧。
+    fun openSource(selected: CardRecord) {
+        focusedId = selected.id
+        val target = if (compact) selected.adjacentTarget() else null
+        if (target != null) context.openAlongside(target) else memberId = selected.id
+    }
     var managing by rememberSaveable(group.id) { mutableStateOf(false) }
     var renaming by rememberSaveable(group.name) { mutableStateOf(false) }
     var dissolving by rememberSaveable(group.id) { mutableStateOf(false) }
+    var removing by rememberSaveable(group.id) { mutableStateOf<String?>(null) }
     var name by rememberSaveable(group.name) { mutableStateOf(group.name) }
     val pages = rememberSaveableStateHolder()
     val active = members.firstOrNull { it.id == memberId }
+    // 来源窗口由透明 Activity 承载。保持其下方的组内页面和焦点，避免出现空白底。
     if (active != null) {
-        CardWindow(active, actions, { memberId = null })
-    } else if (!managing) {
+        val target = rememberWindowTarget(active)
+        CardWindow(active, actions, { memberId = null }, target = target)
+        if (target == null) return
+    }
+    if (!managing) {
         pages.SaveableStateProvider("comparison") {
             PreviewWindow(
                 title = group.name,
                 onBack = onClose,
-                sharedKey = sharedKey,
+                // 大字下保留组名和操作文字。分屏时优先为组内卡片留出高度。
+                titleLines = if (compact) 1 else 2,
+                modifier = Modifier.dockSharedContainer(sharedKey, deck = true),
                 trailing = {
+                    if (compact && prices) {
+                        TextButton({ prices = false }, Modifier.testTag("compact_close_prices")) { Text("收起比价") }
+                    } else if (!compact && adjacent != null) {
+                        TextButton({ context.openAlongside(adjacent) }, Modifier.testTag("group_alongside")) {
+                            if (LocalDensity.current.fontScale <= 1.2f) {
+                                Icon(DockIcons.SplitScreen, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(5.dp))
+                            }
+                            Text("并排")
+                        }
+                    }
                     Surface(
                         onClick = { managing = true },
                         modifier = Modifier.testTag("manage_group"),
@@ -576,28 +751,63 @@ internal fun GroupPreview(
                         )
                     }
                 },
-            ) {
+            ) { availableHeight ->
+                val entries = members.map { DeckEntry(it.id, it.spaceTitle, it) }
+                if (!compact) {
+                    // Pager 会自行记住旧下标。成员变化时按同一张卡重新定位。
+                    key(group.memberCardIds) {
+                        DeckStage(entries, focused, onFocused = { focusedId = members[it].id }) { id ->
+                            openSource(members.first { it.id == id })
+                        }
+                    }
+                    // 从管理页恢复时，旧成员的放大状态只能回到原卡。
+                    members.getOrNull(focused)?.let { selected ->
+                        key(selected.id) { FocusedWidget(selected, availableHeight) }
+                    }
+                    ComparePagePreviews(members)
+                } else if (!prices) {
+                    // 分屏只留应用坞。拖动只改变焦点，明确点按才切换到另一侧的真实应用。
+                    DeckRail(entries, focused, Modifier.padding(top = 8.dp),
+                        onSelect = { focusedId = members[it].id }, onTap = { openSource(members[it]) })
+                    Text(if (adjacent == null) "点按卡片，沿原来的方式打开。" else "轻点图标在另一侧打开，滑动只切换焦点。",
+                        color = DockColors.Muted, style = MaterialTheme.typography.bodySmall)
+                }
                 if (group.fields.isNotEmpty()) {
                     SavedCompareTable(group, members)
-                    MemberLinks(members) { memberId = it }
                 } else {
-                ComparePagePreviews(members)
-                DockSegmentedToggle(
-                    options = listOf("全部字段", "按目标对比"),
-                    selectedIndex = if (assistant) 1 else 0,
-                    onSelect = { assistant = it == 1 },
-                )
-                if (assistant) {
-                    MemberLinks(members) { memberId = it }
-                    comparisonState.SaveableStateProvider("assistant") { CompareWithAssistant(members, initiallyExpanded = true) }
-                } else {
-                    ComparisonFields(members) { memberId = it }
-                }
+                    if (!plain) {
+                        // 仅保存阅读状态。再次点封面时，分页焦点由这次按下的成员决定。
+                        readingState.SaveableStateProvider("comparison_${group.id}") {
+                            var assistant by rememberSaveable { mutableStateOf(false) }
+                            val modes = rememberSaveableStateHolder()
+                            DockSegmentedToggle(
+                                options = listOf("卡片概览", "按目标对比"),
+                                selectedIndex = if (assistant) 1 else 0,
+                                onSelect = { assistant = it == 1 },
+                            )
+                            if (assistant) {
+                                modes.SaveableStateProvider("assistant") {
+                                    CompareWithAssistant(members, initiallyExpanded = true)
+                                }
+                            } else {
+                                ComparisonFields(members, focused, ::openSource)
+                            }
+                        }
+                    } else {
+                        GroupComparisonTools(
+                            group, members, priceBook, focused,
+                            revealInitially = initialPrices == true,
+                            compact = compact, expanded = prices, togglePrices = { prices = !prices },
+                            record = rememberRouteRecorder(actions),
+                            openMember = ::openSource,
+                            onPlan = { onBuildComparison(focused, prices) },
+                        )
+                    }
                 }
             }
         }
     } else {
-        PreviewWindow("管理对比组", { managing = false }) {
+        PreviewWindow("管理卡组", { managing = false }) {
             notice?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
             DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                 Row(
@@ -608,7 +818,7 @@ internal fun GroupPreview(
                     TextButton({ name = group.name; renaming = true }) { Text("重命名", color = DockColors.Mint) }
                 }
             }
-            Text("成员 · ${members.size} 张", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
+            GroupMemberTools(group, members, cards, actions)
             DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.fillMaxWidth()) {
                     members.forEachIndexed { index, member ->
@@ -618,9 +828,12 @@ internal fun GroupPreview(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            KindIcon(member.kind, Modifier.size(34.dp))
-                            Text(member.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = DockColors.Text)
-                            TextButton({ actions.removeGroupMember(group.id, member.id) }, Modifier.testTag("ungroup_${member.id}")) {
+                            CardSourceIcon(member, 34.dp)
+                            Text(member.spaceTitle, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = DockColors.Text)
+                            TextButton({
+                                if (members.size == 2 || priceBook.removedCount(group, member.id) > 0) removing = member.id
+                                else actions.removeGroupMember(group.id, member.id)
+                            }, Modifier.testTag("ungroup_${member.id}")) {
                                 Text("移出", color = DockColors.Error)
                             }
                         }
@@ -629,7 +842,7 @@ internal fun GroupPreview(
             }
             if (members.size == 2) {
                 Text(
-                    text = "移出任一卡片会解散此组，两张卡片都将留在空间里。",
+                    text = "移出任一卡片会解散此组。两张卡片和卡面进度都会保留。",
                     color = DockColors.Muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -645,7 +858,7 @@ internal fun GroupPreview(
     if (renaming) {
         DockDialog(
             onDismissRequest = { renaming = false },
-            title = "重命名对比组",
+            title = "重命名卡组",
             confirmText = "保存",
             confirmEnabled = name.trim().length in 1..30,
             onConfirm = { if (name.trim() == group.name) renaming = false else actions.renameGroup(group.id, name) },
@@ -667,62 +880,101 @@ internal fun GroupPreview(
             notice?.let { Text(it, color = DockColors.Error, style = MaterialTheme.typography.bodySmall) }
         }
     }
-    if (dissolving) {
+    members.firstOrNull { it.id == removing }?.let { member ->
         DockDialog(
-            onDismissRequest = { dissolving = false },
-            title = "解散「${group.name}」？",
-            message = "全部 ${members.size} 张卡片会保留在空间中。",
-            confirmText = "确认解散",
+            onDismissRequest = { removing = null },
+            title = "移出「${member.spaceTitle}」？",
+            message = (if (members.size == 2) "移出后卡组会解散，两张卡片和卡面进度都会保留。" else "卡片和卡面进度都会保留。") +
+                priceRemovalWarning(priceBook.removedCount(group, member.id)),
+            confirmText = "确认移出",
             confirmDestructive = true,
-            confirmTag = "confirm_dissolve",
+            confirmTag = "confirm_ungroup",
             dismissText = "保留",
             onConfirm = {
-                dissolving = false
-                actions.dissolveGroup(group.id)
+                removing = null
+                actions.removeGroupMember(group.id, member.id)
             },
         )
     }
+    if (dissolving) {
+        ConfirmDissolve(group, priceBook, { dissolving = false }, actions.dissolveGroup)
+    }
 }
 
-/** 指标按键和含义共同匹配。缺值保留空缺，点成员可以查看该卡的来源和刷新。 */
 @Composable
-private fun ComparisonFields(members: List<CardRecord>, onOpen: (String) -> Unit) {
-    val metrics = comparisonMetrics(members)
-    MemberLinks(members, onOpen)
-    if (metrics.isEmpty()) Text("暂无已核验字段", color = DockColors.Muted)
-    metrics.forEach { metric ->
-        DockCardFrame(shape = RoundedCornerShape(18.dp)) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(metric.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                members.chunked(2).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { card ->
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(card.title, color = DockColors.Muted, style = MaterialTheme.typography.labelMedium)
-                                ComparisonValue(card, metric, Modifier.fillMaxWidth())
+internal fun ConfirmDissolve(group: CompareGroup, book: PriceBook, dismiss: () -> Unit, dissolve: (String) -> Unit) {
+    DockDialog(
+        onDismissRequest = dismiss,
+        title = "解散「${group.name}」？",
+        message = "全部 ${group.memberCardIds.size} 张卡片和卡面进度都会保留。" +
+            priceRemovalWarning(book.removedCount(group)),
+        confirmText = "确认解散",
+        confirmDestructive = true,
+        confirmTag = "confirm_dissolve",
+        dismissText = "保留",
+        onConfirm = { dismiss(); dissolve(group.id) },
+    )
+}
+
+/** 概览只并排展示多张卡共有的指标。各卡特有的信息随卡展示，保留原始读数的核验入口。 */
+@Composable
+private fun ComparisonFields(members: List<CardRecord>, focused: Int, open: (CardRecord) -> Unit) {
+    val metrics = members.associate { it.id to comparisonMetrics(listOf(it)) }
+    val shared = metrics.values.flatten().groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+    shared.forEach { metric ->
+        val sources = members.filter { metric in metrics.getValue(it.id) }
+        key(metric.id) {
+            DockCardFrame {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(metric.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    sources.chunked(2).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            row.forEach { card ->
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(card.spaceTitle, color = DockColors.Muted, style = MaterialTheme.typography.labelMedium)
+                                    ComparisonValue(card, metric, Modifier.fillMaxWidth())
+                                }
                             }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
         }
     }
+    // 滑到哪张卡，先读哪张。没有快照的应用或尚未运行的任务也能从这里打开。
+    members.sortedByDescending { it.id == members[focused].id }.forEach { card ->
+        val all = metrics.getValue(card.id)
+        val own = all - shared
+        if (own.isNotEmpty() || all.isEmpty()) key(card.id) { MemberReadings(card, own, open) }
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** 概览传入该成员的特有指标，按目标对比则传入统一的手选指标，包括需要保留的缺值。 */
 @Composable
-private fun MemberLinks(members: List<CardRecord>, onOpen: (String) -> Unit) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        members.forEach { card ->
-            OutlinedButton(
-                onClick = { onOpen(card.id) },
-                modifier = Modifier.testTag("member_${card.id}"),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
-            ) {
-                Text(card.title, color = DockColors.Text, style = MaterialTheme.typography.labelLarge)
-                Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.padding(start = 4.dp).size(15.dp), tint = DockColors.Muted)
+internal fun MemberReadings(card: CardRecord, metrics: List<ComparisonMetric>, open: ((CardRecord) -> Unit)? = null) {
+    DockCardFrame(containerColor = if (open != null) DockColors.Surface else DockColors.SurfaceSubtle) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CardSourceIcon(card, 36.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(card.spaceTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    val source = if (card.rule?.sourceId?.startsWith("demo.") == true) "演示" else card.resultSource()
+                    val time = card.snapshot?.let { formatShortTimestamp(it.fetchedAt) }
+                    val caption = listOfNotNull(source.takeIf { it.isNotBlank() }, time).joinToString(" · ")
+                    if (caption.isNotEmpty()) Text(caption, style = MaterialTheme.typography.bodySmall,
+                        color = DockColors.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (open != null) TextButton({ open(card) }, Modifier.testTag("overview_open_${card.id}")) { Text("打开") }
+            }
+            metrics.forEach { metric ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(metric.label, Modifier.weight(.37f), style = MaterialTheme.typography.bodyMedium,
+                        color = DockColors.Muted)
+                    ComparisonValue(card, metric, Modifier.weight(.63f).heightIn(min = 36.dp))
+                }
             }
         }
     }

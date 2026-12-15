@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
+import com.life0423.carddock.data.LocalSpace
 import android.content.Intent
 import android.os.Build
 import android.util.SizeF
@@ -26,14 +27,14 @@ import com.life0423.carddock.platform.embedding.CARD_WIDGET_HOST_ID
 import kotlin.math.roundToInt
 
 // Android 分配的组件 ID 只在当前安装内有效，单独保存在本机。
-internal class CoverWidgets(context: Context) {
+internal class CoverWidgets(context: Context, space: LocalSpace = LocalSpace.Original) {
     var providerRevision by mutableIntStateOf(0)
         private set
     val host: AppWidgetHost = object : AppWidgetHost(context.applicationContext, CARD_WIDGET_HOST_ID) {
         override fun onProvidersChanged() { providerRevision++ }
     }
     val manager = AppWidgetManager.getInstance(context)
-    private val prefs = context.getSharedPreferences("cover_widgets", Context.MODE_PRIVATE)
+    private val prefs = space.preferences(context, "cover_widgets")
     val ids = mutableStateMapOf<String, Int>().apply {
         prefs.all.forEach { (card, id) -> if (id is Int) put(card, id) }
     }

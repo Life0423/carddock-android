@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.task
 
 import com.wangzan101.mika.core.uistate.lastObservedScreen
@@ -116,6 +117,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import com.wangzan101.mika.core.knowledge.ChannelFacts
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.wangzan101.mika.cap.web.LazyWebPort
 import com.wangzan101.mika.cap.web.WebHandover
 import com.wangzan101.mika.cap.web.WebSites
@@ -208,8 +210,20 @@ class TaskRun(
     private val phoneServices = PhoneServices.of(service)
     private val memoryRuntime = MemoryRuntime.of(service)
     private val routeStore = FileRouteStore.shared(service)
-    private val dockRoutes by lazy { DockRoutes(service) }
+    // 服务领取回执和创建 TaskRun 均在主线程。必须在排队前捕获空间，之后不能随登录状态重新取值。
+    private val dockPrefix = (service.application as? DockRoutes.Host)?.routePrefix
+    internal val conversations = ConversationStore.shared(service)
+    internal val attached get() = dockPrefix == null ||
+        (dockPrefix != DockRoutes.Host.DETACHED && conversations === ConversationStore.shared(service))
+    private val dockWebProfile = (service.application as? DockRoutes.Host)?.serviceProfile?.let { "assistant_$it" }
+    private val isDockTask get() = dockPrefix != null && provenance.origin == RunOrigin.Ui && mcpExternalId != null
+    internal val dockRoutes by lazy { DockRoutes(service, dockPrefix.orEmpty()) }
     internal val dockRoute by lazy { dockRoutes.forTask(mcpExternalId) }
+
+    /** 由宿主在空间移除时调用。排队中的任务也必须通过服务取消，从队列移除并写回执。 */
+    fun cancelIfDetached() {
+        if (!attached) TaskService.cancel(service, key)
+    }
     private val recovery = TaskRecovery.of(service)
 
     private inner class Mirrored<T>(initial: T, private val shown: MutableStateFlow<T>) {
@@ -412,7 +426,7 @@ class TaskRun(
     }
 
     /** 手机插话可转下一任务;远程插话只能用于当前任务,未消费的一律作废,不改变来源和权限。 */
-    fun handoffUnconsumed(cancelled: Boolean = stopPressed) {
+    fun handoffUnconsumed(cancelled: Boolean = stopPressed || !attached) {
         val left = inbox.handoffUnconsumed()
         val (discard, next) = left.partition { cancelled || it.currentTaskOnly }
         markSteers(discard.map { it.messageId }.toSet(), SteerState.Cancelled)
@@ -539,7 +553,7 @@ class TaskRun(
                 val task = p.shell.topTaskId(display.displayId)
                 if (task < 0 || expected == null || p.shell.packageOfTask(task) != expected ||
                     (codeScreen == null && !LearnGate.verifiedRead(checked))) return@withContext false
-                if (!p.shell.moveTask(task, Display.DEFAULT_DISPLAY)) return@withContext false
+                if (stopPressed || !dockRoutes.attached || !p.shell.moveTask(task, Display.DEFAULT_DISPLAY)) return@withContext false
                 withTimeoutOrNull(3000L) {
                     while (p.shell.topTaskId(Display.DEFAULT_DISPLAY) != task) delay(100)
                     true
@@ -564,6 +578,8 @@ class TaskRun(
     }
 
     suspend fun execute(priorTurns: List<Turn>): TaskState {
+        // 卡片被移除或切号后出队，禁止降级成没有路线约束的通用任务。
+        if (!attached || (isDockTask && dockRoute == null)) return TaskState.Cancelled
         // 手机一侧(内置助手、无障碍、虚拟屏)第一次 launch_app 时才接上:只用网页、沙箱的任务不需要它们
         var connection: com.wangzan101.mika.cap.phone.shell.ShellBinding? = null
         phone = null
@@ -603,9 +619,10 @@ class TaskRun(
             // 前一个任务替这个拿着的那份,自己的拿上了就放开
             wakeHandoff?.release()
             wakeHandoff = null
+            if (!attached) return TaskState.Cancelled
             val model = env.modelFactory(service, session) ?: return TaskState.Failed(tr(R.string.fail_no_main_model), FailKind.Environment)
             // 用户在浏览器页上对着一页问的:那一页借给这个任务当当前网页标签(见 PageLoans);开跑时页面还开着才借得到
-            val pageLoan = if (provenance.origin == RunOrigin.Ui) withContext(Dispatchers.Main) { UserBrowser.existing()?.claim(conversationId, key) } else null
+            val pageLoan = if (dockPrefix == null && provenance.origin == RunOrigin.Ui) withContext(Dispatchers.Main) { UserBrowser.existing()?.claim(conversationId, key) } else null
             val light = env.lightModelFactory(service, session)
             // 同一模型分成两个实例并不会更便宜或更快;禁止它给批量/收尾工具反而只会增加改派和逐步操作。
             // 这只跳过逐步分工,轻量角色仍可用于意图判断、标题和收尾等辅助调用。
@@ -613,8 +630,10 @@ class TaskRun(
                 !ProviderStore.get(service).roles.value.sameModel(ModelRole.Main, ModelRole.Light)
             }
             val vision = env.visionModelFactory(service, session)
+            if (!attached) return TaskState.Cancelled
 
             val (knowledge, skills) = withContext(Dispatchers.IO) {
+                if (dockPrefix != null) return@withContext KnowledgeStore(KnowledgeStore.loadBundled()) to GuideCatalog.loadBundled()
                 // 用户对某个 App/站点的补充放在私有目录 personal/apps、personal/sites 下
                 val userNotes = KnowledgeStore.loadNotes(File(service.filesDir, "personal"))
                 // 自学的 App 知识里改名前写下的工具名换成现在的
@@ -748,6 +767,7 @@ class TaskRun(
             afterTask = phoneScreen.afterTask
             // 挪回虚拟屏后等窗口出现,Agent 接下来读屏才读得到
             suspend fun moveTask(taskId: Int, to: Int): Boolean {
+                if (to == Display.DEFAULT_DISPLAY && !attached) return false
                 val p = phone ?: return false
                 val moved = withContext(Dispatchers.IO) { runCatching { p.shell.moveTask(taskId, to) }.getOrDefault(false) }
                 if (moved && to == p.display.current?.displayId) p.screen.awaitContent()
@@ -797,7 +817,7 @@ class TaskRun(
             val switches = memoryRuntime.settings().switches.value.let { sw ->
                 sw.copy(learnSkills = env.evalHooks.learnSkills ?: sw.learnSkills, autoRemember = env.evalHooks.rememberMemory ?: sw.autoRemember)
             }
-            val isolated = identityCode || dockRoute?.isolated == true
+            val isolated = dockPrefix != null || identityCode || dockRoute?.isolated == true
             val memory = if (switches.useMemory && !isolated) withContext(Dispatchers.IO) { memoryRuntime.store() } else null
             val profileSnapshot = if (switches.useMemory && !isolated) withContext(Dispatchers.IO) {
                 runCatching { memoryRuntime.profile().snapshot() }.onFailure { Log.w(TAG, "profile unavailable", it) }.getOrDefault(emptyList())
@@ -808,12 +828,17 @@ class TaskRun(
             val catalog = if (isolated) skills else GuideCatalog.withPersonal(skills, memoryRuntime.skills(), legacyNames()::rewrite)
             // 内置浏览器:每个任务自己的后台网页显示、标签池和脚本引擎,第一次打开网址时才建(只用手机的任务不建);
             // 系统里没有 WebView 时不提供网页工具
-            val webInstalled = runCatching { WebViewCompat.getCurrentWebViewPackage(service) != null }.getOrDefault(false)
+            val webProfile = if (dockPrefix != null) dockWebProfile else WebTab.PROFILE
+            val webInstalled = webProfile != null && runCatching {
+                WebViewCompat.getCurrentWebViewPackage(service) != null &&
+                    (dockPrefix == null || WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+            }.getOrDefault(false)
             val web = if (!webInstalled) null else LazyWebPort {
                 val stack = resources.acquire(Dispatchers.Main, WebStack::close) { WebStack.create(
                         service, key, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi,
                         // 下载、上传走本对话的工作区:只是 App 私有目录里的文件夹,不要求沙箱已装好
                         workspace = SandboxDirs(service).let { d -> WebStack.Workspace(d.workspace(conversationId), d.gate, d.tree) },
+                        profile = checkNotNull(webProfile),
                     ) }
                 webStack = stack
                 // 模型用 web_keep_open 标过的那一页,任务结束时留在后台,记在这一轮名下(对话里那一轮下面显示、关了补一句)
@@ -886,7 +911,7 @@ class TaskRun(
                 provenance, if (dockRoute != null || identityCode) setOf("phone") else if (conditionCheck) setOf("web", "sandbox") else null, readOnly = conditionCheck,
                 stepBudget = stepLimit, browseRoute = dockRoute != null || identityCode)
             // 外部 MCP server 只在主任务接;子任务/条件检查/评测不接,避免绕过父任务审批、影响评测可复现
-            if (!conditionCheck && dockRoute == null) {
+            if (!conditionCheck && dockPrefix == null && dockRoute == null) {
                 // 连上的当场归 resources:收尾(含取消、失败、连到一半被停)关作用域时一起关,stdio server 的进程和沙箱租约跟着放掉
                 mcpConnections = (service.application as MikaApp).mcpServers.connectionsFor(
                     resources,
@@ -954,7 +979,10 @@ class TaskRun(
                 onSandboxScript = { sandboxNote(StatusCopy.sandboxScript(sandboxOnline())) },
                 imageOps = BitmapImageOps, runSpec = runSpec,
                 userScreens = userScreens,
-                scheduleTrigger = if (provenance.origin == RunOrigin.Ui) { trigger -> TriggerRuntime.schedule(service, trigger) } else null,
+                scheduleTrigger = if (provenance.origin == RunOrigin.Ui) { trigger ->
+                    check(attached)
+                    TriggerRuntime.schedule(service, trigger)
+                } else null,
                 scheduleAdmin = if (provenance.origin == RunOrigin.Ui) LocalScheduleAdmin(service) else null,
                 childHost = childRunner,
                 // 用户要求时写下或改写个人技能(和自学收下的放在同一处,设置里立刻能看到)
@@ -984,12 +1012,14 @@ class TaskRun(
                 }, knowledge = knowledge.takeUnless { isolated }, sink = agentSink, trace = trace, installedApps = { apps },
                 // 选渠道用的事实:装了哪些 App、在 Mika 里登录过哪些网站、有没有内置浏览器
                 channelFacts = {
-                    val registry = WebSites.registry(service)
+                    val registry = if (webInstalled) withContext(Dispatchers.IO) {
+                        WebSites.registry(service, checkNotNull(webProfile))
+                    } else null
                     ChannelFacts(
                         installed = apps.map { it.first }.toSet(),
-                        loggedInSites = withContext(Dispatchers.IO) { registry.list().filter { it.loggedInByUser }.map { it.host }.toSet() },
+                        loggedInSites = registry?.list().orEmpty().filter { it.loggedInByUser }.map { it.host }.toSet(),
                         webAvailable = web != null,
-                        challengedSites = withContext(Dispatchers.IO) { registry.challengedSites() },
+                        challengedSites = registry?.challengedSites().orEmpty(),
                     )
                 },
                 maxSteps = env.evalHooks.maxSteps ?: runSpec.stepBudget ?: AgentLoop.UNLIMITED_STEPS,
@@ -1026,7 +1056,7 @@ class TaskRun(
                     val validated = if (!route.requireLiveTabEvidence && (route.navigationTabIndex != null || route.steps.size <= 3)) route else withContext(Dispatchers.IO) {
                         val template = row.templateId?.let(dockRoutes::get)
                         if (template?.route?.id == route.id && template.isTemplate && template.phase == DockRoute.Phase.Ready) {
-                            val verifiedRun = (service.application as MikaApp).remoteTasks.localTasks.get(template.taskId)?.runId
+                            val verifiedRun = (service.application as MikaApp).remoteTasks.localTasksFor(dockRoutes.prefix).get(template.taskId)?.runId
                             val events = verifiedRun?.let { runStore?.events(it) }
                             if (events != null) {
                                 val enriched = RouteRecorder.withReadCheckpoints(route, events, template.slots)
@@ -1034,7 +1064,7 @@ class TaskRun(
                             }
                         }
                         val id = row.templateId?.removePrefix("template:") ?: row.id
-                        val source = (service.application as MikaApp).remoteTasks.localTasks.get(id)?.runId
+                        val source = (service.application as MikaApp).remoteTasks.localTasksFor(dockRoutes.prefix).get(id)?.runId
                         val stored = source?.let { runStore?.events(it) }
                         val recorded = stored?.let { RouteRecorder.record(row.goal, it, 0, tools.index, trimBrowseDetours = true) }
                         if (recorded != null && recorded.steps == route.steps && recorded.packages == route.packages)
@@ -1044,7 +1074,7 @@ class TaskRun(
                     }
                     RouteMatcher(light ?: model, routeStore, knowledge, com.wangzan101.mika.core.replay.RouteChoice(
                         validated, row.slots, row.scope.ifBlank { row.clarifiedGoal ?: row.goal }))
-                } } ?: if (dockRoute == null && speed.replay) RouteMatcher(light ?: model, routeStore, knowledge) else null,
+                } } ?: if (!isolated && dockRoute == null && speed.replay) RouteMatcher(light ?: model, routeStore, knowledge) else null,
                 skills = catalog,
                 memory = memory,
                 interaction = service.interaction(conversationId, channelPeer),
@@ -1389,6 +1419,7 @@ class TaskRun(
      * 轻量模型优先,没配用主模型;没模型、出错、超时就按记录直接拼。没什么可交代的为 null。
      */
     suspend fun stopSummary(draft: String?): String? {
+        if (!attached) return null
         val k = kit
         val runId = _runId.value
         val recorded = withContext(Dispatchers.IO) { runId?.let { id -> runCatching { k?.runStore?.events(id) }.getOrNull() } }
@@ -1399,6 +1430,7 @@ class TaskRun(
             runCatching { env.modelFactory(service, session) }.getOrNull() to runCatching { env.lightModelFactory(service, session) }.getOrNull()
         }
         val labels = ToolLabels(knownTools())
+        if (!attached) return null
         return StopSummary(light ?: main, main).summarize(k?.agent?.taskText ?: goal, events, draft, labels::label) {
             ConfirmationNotifier.appLabel(service, it)
         }
@@ -1410,6 +1442,7 @@ class TaskRun(
      * 放弃、失败、取消的不判(结局已经清楚),返回 null;判不成是 [RunOutcome.Unknown]。
      */
     suspend fun settleOutcome(end: TaskState, conversations: ConversationStore): JudgedOutcome? {
+        if (!attached) return null
         val k = kit ?: return null
         if (end !is TaskState.Succeeded) return null
         val runId = _runId.value
@@ -1489,6 +1522,8 @@ class TaskRun(
      * 在进程级的作用域里跑,服务退出也不中断。
      */
     suspend fun learnAfter(end: TaskState, outcome: RunOutcome?, conversations: ConversationStore) {
+        // 卡坞只保留本空间已核验的卡片路线，不向手机端共享记忆库写入试查信息。
+        if (dockPrefix != null) return
         val k = kit ?: return
         val runId = _runId.value
         val learning = RunLearning(

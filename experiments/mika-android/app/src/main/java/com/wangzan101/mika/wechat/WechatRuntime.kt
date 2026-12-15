@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.wechat
 
 import android.content.Context
@@ -19,6 +20,9 @@ import com.wangzan101.mika.core.wechat.WechatHttpException
 import com.wangzan101.mika.core.wechat.WechatQrStart
 import com.wangzan101.mika.settings.FeatureFlags
 import com.wangzan101.mika.task.TaskService
+import com.wangzan101.mika.task.DockRoutes
+import com.wangzan101.mika.task.assistantProfile
+import com.wangzan101.mika.task.forAssistant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +53,9 @@ class WechatRuntime(
     private val context: Context,
     val store: WechatStore,
     client: OkHttpClient? = null,
+    private val profile: String? = context.assistantProfile,
 ) {
+    private val attached get() = profile != DockRoutes.Host.DETACHED && profile == context.assistantProfile
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val http = client ?: NetProxy.shared.client(OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS).writeTimeout(20, TimeUnit.SECONDS)
@@ -58,24 +64,28 @@ class WechatRuntime(
     private val owners = MemoryOwnerIdentity()
     private val app get() = context.applicationContext as MikaApp
     private val gateway = ChannelGateway(owners,
-        { threadId -> app.taskState.run(threadId)?.activeAsk },
+        { threadId -> if (attached) app.taskState.run(threadId)?.activeAsk else null },
         object : ChannelGateway.Route {
-            override suspend fun newTask(peer: ChannelPeer, messageId: String, text: String) =
-                TaskService.startChannel(context, peer, messageId, text)
+            override suspend fun newTask(peer: ChannelPeer, messageId: String, text: String) {
+                if (attached) TaskService.startChannel(context, peer, messageId, text, profile)
+            }
 
             override suspend fun answer(threadId: String, askId: String, text: String): Boolean =
-                app.taskState.run(threadId)?.answerFromChannel(text, askId) == true
+                attached && app.taskState.run(threadId)?.answerFromChannel(text, askId) == true
 
             override suspend fun confirm(threadId: String, askId: String, choice: ConfirmChoice) = false
-            override suspend fun stop(runId: RunId) = TaskService.cancel(context, runId.value)
+            override suspend fun stop(runId: RunId) {
+                if (attached) TaskService.cancel(context, runId.value)
+            }
             override suspend fun cancelAsk(threadId: String) {
+                if (!attached) return
                 val run = app.taskState.run(threadId) ?: return
                 run.activeAsk?.askId?.let(run::cancelAsk)
             }
         })
 
     val channel = WechatChannel(store, api,
-        activeAsk = { threadId -> app.taskState.run(threadId)?.activeAsk })
+        activeAsk = { threadId -> if (attached) app.taskState.run(threadId)?.activeAsk else null })
     private var registration: AutoCloseable? = null
     private var monitor: Job? = null
     private val network = WechatNetwork(context) { restartMonitor() }
@@ -83,11 +93,11 @@ class WechatRuntime(
         if (store.account() == null) WechatConnectionState.NeedsBinding else WechatConnectionState.Off)
     val state: StateFlow<WechatConnectionState> = _state.asStateFlow()
 
-    fun channelFor(id: String) = channel.takeIf { id == WechatChannel.ID }
+    fun channelFor(id: String) = channel.takeIf { attached && id == WechatChannel.ID }
     fun acknowledge(messageId: String) = store.acknowledge(messageId)
 
     @Synchronized fun sync(): Boolean {
-        if (FeatureFlags.get(context).quitRequested()) return false
+        if (!attached || FeatureFlags.get(context).quitRequested()) return false
         val account = store.account()
         if (!store.enabled() || account == null) {
             _state.value = WechatConnectionState.NeedsBinding.takeIf { account == null } ?: WechatConnectionState.Off
@@ -114,14 +124,20 @@ class WechatRuntime(
         _state.value = if (store.account() == null) WechatConnectionState.NeedsBinding else WechatConnectionState.Off
     }
 
+    @Synchronized internal fun detach() {
+        if (registration != null) context.stopService(Intent(context, WechatService::class.java))
+        stop()
+    }
+
     fun ensureRunning() {
-        if (FeatureFlags.get(context).quitRequested() || !store.enabled() || store.account() == null) return
+        if (!attached || FeatureFlags.get(context).quitRequested() || !store.enabled() || store.account() == null) return
         _state.value = WechatConnectionState.Connecting
-        runCatching { context.startForegroundService(Intent(context, WechatService::class.java)) }
+        runCatching { context.startForegroundService(Intent(context, WechatService::class.java).forAssistant(context, profile)) }
             .onFailure { _state.value = WechatConnectionState.Failed(it.message ?: it::class.simpleName.orEmpty()) }
     }
 
     fun setEnabled(enabled: Boolean) {
+        if (!attached) return
         if (enabled) check(store.account() != null) { "Bind WeChat before enabling it" }
         store.setEnabled(enabled)
         if (enabled) ensureRunning() else {
@@ -135,8 +151,9 @@ class WechatRuntime(
     /** 调用方取消时只停止本次扫码等待，不影响已绑定账号的监听。 */
     suspend fun awaitLogin(qrcode: String): WechatAccount? {
         require(qrcode.isNotBlank()) { "Missing QR code key" }
-        while (currentCoroutineContext().isActive) {
+        while (attached && currentCoroutineContext().isActive) {
             val status = withContext(Dispatchers.IO) { api.pollLogin(qrcode) }
+            if (!attached) return null
             status.account()?.let { account ->
                 store.account()?.let { old -> owners.unbind(ChannelPeer(WechatChannel.ID, old.ownerId, "")) }
                 store.saveAccount(account)
@@ -155,6 +172,7 @@ class WechatRuntime(
     }
 
     fun unbind() {
+        if (!attached) return
         context.stopService(Intent(context, WechatService::class.java))
         store.account()?.let { old -> owners.unbind(ChannelPeer(WechatChannel.ID, old.ownerId, "")) }
         stop()
@@ -163,14 +181,14 @@ class WechatRuntime(
     }
 
     @Synchronized private fun restartMonitor() {
-        if (registration == null || !store.enabled()) return
+        if (!attached || registration == null || !store.enabled()) return
         monitor?.cancel()
         monitor = scope.launch { monitorLoop() }
     }
 
     private suspend fun monitorLoop() {
         var failures = 0
-        while (currentCoroutineContext().isActive && store.enabled()) {
+        while (attached && currentCoroutineContext().isActive && store.enabled()) {
             try {
                 channel.pollOnce()
                 failures = 0
@@ -178,6 +196,7 @@ class WechatRuntime(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: WechatHttpException) {
+                if (!attached) return
                 if (e.httpCode == 401 || e.httpCode == 403) {
                     store.setEnabled(false)
                     _state.value = WechatConnectionState.NeedsBinding

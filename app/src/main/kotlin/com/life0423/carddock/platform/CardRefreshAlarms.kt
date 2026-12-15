@@ -12,6 +12,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import com.life0423.carddock.CardDockApplication
+import com.life0423.carddock.DockEntry
+import com.life0423.carddock.data.LocalSpace
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CardRefreshSchedule
 import java.time.ZonedDateTime
@@ -27,14 +29,24 @@ private const val FIRE = "com.life0423.carddock.REFRESH_DUE_CARDS"
 object CardRefreshAlarms {
     private var armedAt: Long? = null
 
-    fun sync(context: Context, cards: List<CardRecord>) {
-        reconcile(context, cards)
+    internal fun sync(context: Context, cards: List<CardRecord>, space: LocalSpace) {
+        reconcile(context, cards, space = space)
+    }
+
+    private fun pending(context: Context) = PendingIntent.getBroadcast(context, 0,
+        Intent(context, CardRefreshReceiver::class.java).setAction(FIRE), PendingIntent.FLAG_IMMUTABLE)
+
+    /** 只解除系统唤醒，保留原空间的到期账本。 */
+    internal fun disarm(context: Context) {
+        context.getSystemService(AlarmManager::class.java).cancel(pending(context))
+        armedAt = null
     }
 
     internal fun reconcile(context: Context, cards: List<CardRecord>, action: String? = null,
-                           now: ZonedDateTime = ZonedDateTime.now(), completed: String? = null): Map<String, CardRefreshSchedule> {
+                           now: ZonedDateTime = ZonedDateTime.now(), completed: String? = null,
+                           space: LocalSpace = LocalSpace.Original): Map<String, CardRefreshSchedule> {
         // 卡片文件决定哪些计划有效。这里只记已排时段，防止冷启动把迟到的闹钟推到明天。
-        val ledger = context.getSharedPreferences("card_refresh_occurrences", Context.MODE_PRIVATE)
+        val ledger = space.preferences(context, "card_refresh_occurrences")
         val stale = ledger.all.keys.toMutableSet()
         val updates = ledger.edit()
         val due = mutableMapOf<String, CardRefreshSchedule>()
@@ -60,8 +72,7 @@ object CardRefreshAlarms {
 
         if (due.isEmpty() && (action != null || earliest != armedAt || stale.isNotEmpty())) {
             val alarms = context.getSystemService(AlarmManager::class.java)
-            val alarm = PendingIntent.getBroadcast(context, 0,
-                Intent(context, CardRefreshReceiver::class.java).setAction(FIRE), PendingIntent.FLAG_IMMUTABLE)
+            val alarm = pending(context)
             if (earliest == null) alarms.cancel(alarm)
             else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, earliest, alarm)
             armedAt = earliest
@@ -84,17 +95,26 @@ class CardRefreshJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         work = CoroutineScope(Dispatchers.Main).launch {
-            val controller = (application as CardDockApplication).container.controller
+            val container = (application as CardDockApplication).container
             while (true) {
                 val item = params.dequeueWork() ?: break
-                val ready = controller.state.first { !it.loading }
-                var due = CardRefreshAlarms.reconcile(this@CardRefreshJob, ready.cards, item.intent.action)
-                while (due.isNotEmpty()) {
-                    val (id, schedule) = due.entries.first()
-                    controller.scheduledRefresh(id, schedule)
-                    // 逐卡确认；系统中途停止作业时，余下时段随未完成的 work item 重投。
-                    due = CardRefreshAlarms.reconcile(this@CardRefreshJob, controller.state.value.cards, item.intent.action,
-                        completed = id)
+                val entry = container.entry.first { it !is DockEntry.Loading }
+                if (entry is DockEntry.Ready) {
+                    val active = entry.workspace
+                    val controller = active.controller
+                    // 切换空间即取消等待和检查，不可将旧闹钟结果写入新账号。
+                    val refresh = active.scope.launch {
+                        val ready = controller.state.first { !it.loading }
+                        var due = CardRefreshAlarms.reconcile(this@CardRefreshJob, ready.cards, item.intent.action,
+                            space = active.space)
+                        while (due.isNotEmpty()) {
+                            val (id, schedule) = due.entries.first()
+                            controller.scheduledRefresh(id, schedule)
+                            due = CardRefreshAlarms.reconcile(this@CardRefreshJob, controller.state.value.cards,
+                                item.intent.action, completed = id, space = active.space)
+                        }
+                    }
+                    try { refresh.join() } finally { refresh.cancel() }
                 }
                 params.completeWork(item)
             }

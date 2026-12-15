@@ -5,6 +5,7 @@ import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.FieldValue
 import com.life0423.carddock.core.model.TemplateKind
 import com.life0423.carddock.core.rule.RuleSpec
+import com.life0423.carddock.core.rule.RuleStep
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -69,6 +70,20 @@ class WorkspaceModelTest {
         assertEquals(WorkspaceProposal("外出", listOf(selected.id, trip.id)),
             explicitGroup("把「餐单」和「行程」建成外出", cards, names))
         assertNull(explicitGroup("把「餐单」和「行程」建成外出", listOf(replacement, trip), names))
+    }
+
+    @Test
+    fun comparisonsNeverTreatPhotosOrDocumentLocationsAsReadings() {
+        val live = withField("order", FieldValue("result", "结果", "已取件"))
+        val photo = withField("image", FieldValue("photo", "照片", "https://sample.invalid/a.jpg"))
+        val file = withField("file", FieldValue("result", "结果", "content://local/42"))
+        val inline = withField("data", FieldValue("image", "图片", "data:image/png;base64,test"))
+        val renamed = withField("renamed", FieldValue("cover", "图", "https://sample.invalid/b.png"))
+            .copy(rule = requireNotNull(photo.rule).copy(steps = listOf(RuleStep.ReadField("photo", "cover", "图"))))
+        val metrics = comparisonMetrics(listOf(live, photo, file, inline, renamed))
+        assertEquals(listOf("结果"), metrics.map { it.label })
+        assertNull(metrics.single().value(file))
+        assertEquals("已取件", metrics.single().value(live))
     }
 
     @Test

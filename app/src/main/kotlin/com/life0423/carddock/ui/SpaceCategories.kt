@@ -1,6 +1,5 @@
 package com.life0423.carddock.ui
 
-import android.content.Context
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -51,7 +50,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -82,7 +80,7 @@ internal fun SpaceCategories(
     inlineHeader: (@Composable (manageButton: @Composable () -> Unit) -> Unit)? = null,
     content: @Composable (Set<String>?) -> Unit,
 ) = key(scope) {
-    val prefs = LocalContext.current.getSharedPreferences("space-categories", Context.MODE_PRIVATE)
+    val prefs = rememberSpacePreferences("space-categories")
     var stored by remember {
         mutableStateOf(
             Json.decodeFromString<Map<String, List<String>>>(
@@ -179,7 +177,7 @@ internal fun SpaceCategories(
                 }
             }
         }
-    } else {
+    } else if (items.isNotEmpty() || names.isNotEmpty()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

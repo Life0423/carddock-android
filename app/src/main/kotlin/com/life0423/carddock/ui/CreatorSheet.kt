@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -45,7 +45,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,16 +69,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.platform.CardDockAccessibilityService
 import com.life0423.carddock.MEITUAN_HISTORY
 import com.life0423.carddock.MEITUAN_DELIVERY
+import com.life0423.carddock.cainiaoSummaryTemplate
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateDefinition
-import com.life0423.carddock.core.model.TemplateKind
+import com.life0423.carddock.data.textReadings
+import com.life0423.carddock.ai.ModelSettings
 import com.life0423.carddock.core.session.CreationDraft
 import com.life0423.carddock.core.session.PrototypeActions
 import com.life0423.carddock.meituanOrderTemplate
@@ -98,6 +98,9 @@ import com.life0423.carddock.ui.theme.DockSegmentedToggle
 import com.life0423.carddock.ui.theme.DockSheetHeader
 import kotlinx.coroutines.launch
 
+/** 无法打开来源时允许单独浏览演示，选中具体模板前不改动草稿。 */
+private enum class TemplateMenu { All, Examples }
+
 /** 先试运行并核对来源结果，再命名、保存卡片。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -111,19 +114,11 @@ internal fun CreatorSheet(
     val busy = draft.phase.isBusy()
     val canSave = draft.phase == RunPhase.SUCCEEDED && draft.preview != null && draft.title.isNotBlank()
     var showOptions by rememberSaveable { mutableStateOf(false) }
-    var choosing by rememberSaveable { mutableStateOf(false) }
+    var choosing by rememberSaveable { mutableStateOf<TemplateMenu?>(null) }
     var revising by rememberSaveable { mutableStateOf(false) }
     val preview = draft.preview?.takeIf { !revising && (draft.phase == RunPhase.SUCCEEDED || busy) }
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        unfocusedContainerColor = DockColors.SurfaceSubtle,
-        unfocusedBorderColor = DockColors.Outline,
-        focusedContainerColor = DockColors.Surface,
-        focusedBorderColor = DockColors.Text,
-        cursorColor = DockColors.Text,
-        focusedLabelColor = DockColors.Text,
-        unfocusedLabelColor = DockColors.Muted,
-    )
+    val fieldColors = pickerFieldColors()
     val savedOrder = remember {
         draft.template?.rule?.takeIf { it.sourceId == MEITUAN_PACKAGE }
             ?.let { MeituanOrderTarget.fromKey(it.targetKey) }
@@ -136,11 +131,18 @@ internal fun CreatorSheet(
     val orderType = if (delivery) MEITUAN_DELIVERY else MEITUAN_HISTORY
     var invalidOrderField by rememberSaveable { mutableStateOf<MeituanOrderTarget.Field?>(null) }
     val source = draft.template?.rule?.sourceId
+    val readiness = rememberTemplateReadiness()
+    val app = if (meituanSelected) readiness?.source(MEITUAN_PACKAGE, manualOrder = route.isBlank())
+        else readiness?.source(source)
+    val needsApp = !busy && app?.instruction != null
+    val installedSinceTrial = draft.phase == RunPhase.NEEDS_USER && app?.resolvesInstallRequest(draft.message) == true
     val widgets = LocalCoverWidgets.current
-    val parcelTemplate = draft.template?.takeIf { it.id == "cainiao-summary" && !meituanSelected &&
-        draft.editingCardId == null && draft.sourceKey == null && preview == null && !busy }
-    val logistics = if (parcelTemplate != null) remember(widgets, widgets?.providerRevision) { widgets?.smallLogisticsProvider() } else null
-    var preferWidget by rememberSaveable { mutableStateOf(true) }
+    val logistics = if (draft.canOfferLogisticsWidget && !meituanSelected && preview == null && !busy) {
+        remember(widgets, widgets?.providerRevision, readiness) { widgets?.smallLogisticsProvider() }
+    } else null
+    // 只有新选模板默认走组件。试运行后即使安装返回才出现组件，也先保留明细，仍允许手动切换。
+    val idle = draft.phase == RunPhase.IDLE
+    var preferWidget by rememberSaveable(idle) { mutableStateOf(idle) }
     val widgetMode = logistics != null && preferWidget
     val lunchTemplate = draft.template?.takeIf { it.rule.sourceId == LUNCH_SOURCE }
     val waitingForMenu = lunchTemplate != null && draft.phase == RunPhase.RUNNING && draft.preview == null
@@ -180,6 +182,7 @@ internal fun CreatorSheet(
         widgetMode -> "封面由菜鸟更新"
         preview != null -> "试运行通过"
         needsReadingSettings -> cover?.source
+        needsApp -> null
         cover == TemplateCover.Lunch -> "选好菜单后点「读取此页」"
         cover == TemplateCover.Books -> "番茄小说 · 试运行后 25 秒内打开书架"
         cover == TemplateCover.Order -> if (route.isBlank()) "试运行后，1 分钟内展开美团「订单信息」" else "试运行时将按编号打开美团订单"
@@ -201,11 +204,11 @@ internal fun CreatorSheet(
         ) {
             CreatorHeader(
                 title = taskTitle ?: if (draft.editingCardId == null) "创建任务卡" else "编辑规则",
-                subtitle = subtitle, cover = cover, kind = draft.template?.kind,
+                subtitle = subtitle, art = cover?.art ?: draft.template?.catalogArt ?: PaperArt.Checklist,
                 selectorLabel = if (preview != null) null else if (taskTitle == null) "选择模板" else "更换模板",
-                enabled = !busy, onSelect = { focusManager.clearFocus(); choosing = true }, onClose = actions.closeCreator,
+                enabled = !busy, onSelect = { focusManager.clearFocus(); choosing = TemplateMenu.All }, onClose = actions.closeCreator,
             )
-            HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline.copy(alpha = 0.7f))
+            HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                     .testTag("creator_sheet").padding(horizontal = 20.dp, vertical = 14.dp),
@@ -219,6 +222,14 @@ internal fun CreatorSheet(
                     )
                 }
                 if (preview == null && !widgetMode) {
+                    if (app != null && (idle || installedSinceTrial)) {
+                        Text(
+                            app.notice,
+                            modifier = Modifier.fillMaxWidth(),
+                            color = if (app.instruction != null) DockColors.Text else DockColors.Muted,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                     if (meituanSelected) {
                         DockSegmentedToggle(
                             options = listOf("历史订单", "配送进度"),
@@ -229,11 +240,10 @@ internal fun CreatorSheet(
                                 if (delivery != mode) {
                                     delivery = mode
                                     actions.changePrompt(if (mode) MEITUAN_DELIVERY else MEITUAN_HISTORY)
-                                    if (draft.title == orderType) actions.changeTitle("")
                                 }
                             },
                         )
-                        OutlinedTextField(orderNumber, { value ->
+                        TextField(orderNumber, { value ->
                             orderNumber = value.take(48)
                             if (invalidOrderField == MeituanOrderTarget.Field.ORDER_NUMBER) invalidOrderField = null
                             actions.changePrompt(orderType)
@@ -242,13 +252,13 @@ internal fun CreatorSheet(
                             supportingText = if (invalidOrderField == MeituanOrderTarget.Field.ORDER_NUMBER)
                                 { { Text("请填写订单详情里的 15 至 30 位数字") } } else null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            colors = fieldColors, shape = RoundedCornerShape(12.dp),
+                            colors = fieldColors, shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth().testTag("meituan_number"))
                         TextButton({ showRoute = !showRoute }, enabled = !busy) {
                             Text(if (showRoute) "收起路由编号" else if (route.isNotBlank()) "编辑路由编号" else "填写路由编号（选填）")
                         }
                         if (showRoute) {
-                            OutlinedTextField(route, { value ->
+                            TextField(route, { value ->
                                 route = value.take(32)
                                 if (invalidOrderField == MeituanOrderTarget.Field.ROUTE) invalidOrderField = null
                                 actions.changePrompt(orderType)
@@ -257,7 +267,7 @@ internal fun CreatorSheet(
                                 supportingText = if (invalidOrderField == MeituanOrderTarget.Field.ROUTE)
                                     { { Text("请输入 19 位数字，或留空后手动打开订单") } } else null,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                colors = fieldColors, shape = RoundedCornerShape(12.dp),
+                                colors = fieldColors, shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxWidth().testTag("meituan_route"))
                         }
                     } else if (savedLunch != null) {
@@ -323,14 +333,14 @@ internal fun CreatorSheet(
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(promptLabel, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelLarge, color = DockColors.Muted)
-                            OutlinedTextField(
+                            TextField(
                                 value = draft.prompt,
                                 onValueChange = actions.changePrompt,
                                 enabled = !busy,
                                 placeholder = { Text("例如，查看我的待取快递") },
                                 minLines = 2,
                                 maxLines = 4,
-                                colors = fieldColors, shape = RoundedCornerShape(12.dp),
+                                colors = fieldColors, shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxWidth().testTag("creator_prompt").semantics { contentDescription = promptLabel },
                             )
                         }
@@ -354,7 +364,8 @@ internal fun CreatorSheet(
                                     Text("读取字段 · ${fields.joinToString("、") { it.label }}", style = MaterialTheme.typography.bodyMedium)
                                 }
                                 if (draft.editingCardId != null) fields.forEach { field ->
-                                    OutlinedTextField(field.label, { actions.changeRuleFieldLabel(field.outputKey, it) },
+                                    TextField(field.label, { actions.changeRuleFieldLabel(field.outputKey, it) },
+                                        shape = RoundedCornerShape(16.dp),
                                         colors = fieldColors, enabled = !busy, singleLine = true, label = { Text("字段名 · ${field.sourceField}") },
                                         modifier = Modifier.fillMaxWidth().testTag("edit_field_${field.outputKey}"))
                                 }
@@ -363,7 +374,8 @@ internal fun CreatorSheet(
                         }
                     }
                 }
-                if (!widgetMode && lunchReady && !readingStep && !waitingForMenu && draft.message.isNotBlank() && preview == null) {
+                if (!widgetMode && !installedSinceTrial && lunchReady && !readingStep && !waitingForMenu &&
+                    draft.message.isNotBlank() && preview == null) {
                     Text(
                         draft.message,
                         style = MaterialTheme.typography.bodyMedium,
@@ -377,7 +389,7 @@ internal fun CreatorSheet(
                 }
                 if (preview != null) {
                     val lunch = draft.template?.rule?.sourceId == LUNCH_SOURCE
-                    val fields = if (lunch) preview.fields.filterNot { it.key == "photo" || it.key == "reviewSummary" } else preview.fields
+                    val fields = preview.textReadings(draft.template?.rule).filterNot { lunch && it.key == "reviewSummary" }
                     DockCardFrame(
                         shape = RoundedCornerShape(16.dp),
                         containerColor = DockColors.SurfaceSubtle,
@@ -409,14 +421,14 @@ internal fun CreatorSheet(
                             style = MaterialTheme.typography.labelMedium,
                             color = DockColors.Muted,
                         )
-                        OutlinedTextField(
+                        TextField(
                             value = draft.title,
                             onValueChange = actions.changeTitle,
                             enabled = !busy,
                             placeholder = { Text("输入卡片名称", color = DockColors.Muted.copy(alpha = 0.7f)) },
                             singleLine = true,
                             colors = fieldColors,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("creator_title")
@@ -430,7 +442,7 @@ internal fun CreatorSheet(
                     )
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline.copy(alpha = 0.7f))
+            HorizontalDivider(thickness = 0.5.dp, color = DockColors.Outline)
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val waitingSource = if (draft.phase == RunPhase.RUNNING && draft.preview == null) when (source) {
@@ -438,13 +450,13 @@ internal fun CreatorSheet(
                     FANQIE_PACKAGE -> FANQIE_PACKAGE to "打开番茄小说"
                     else -> null
                 } else null
-                if (widgetMode && widgets != null && logistics != null && parcelTemplate != null) {
+                if (widgetMode && widgets != null) {
                     val scope = rememberCoroutineScope()
                     var saving by remember { mutableStateOf(false) }
                     val add = rememberLogisticsWidgetRequest(widgets, logistics) { widgetId ->
                         saving = true
                         scope.launch {
-                            val id = actions.saveWidgetCard(parcelTemplate.id)
+                            val id = actions.saveWidgetCard(cainiaoSummaryTemplate.id)
                             if (id == null) {
                                 widgets.host.deleteAppWidgetId(widgetId)
                                 saving = false
@@ -460,7 +472,7 @@ internal fun CreatorSheet(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text(if (saving) "正在添加…" else "添加物流组件到空间", fontWeight = FontWeight.SemiBold)
+                        Text(if (saving) "正在添加…" else "添加物流组件到卡坞", fontWeight = FontWeight.SemiBold)
                     }
                 } else if (needsReadingSettings) {
                     val context = LocalContext.current
@@ -478,41 +490,58 @@ internal fun CreatorSheet(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) { Text(label, fontWeight = FontWeight.SemiBold) }
+                } else if (draft.needsModelApproval && !meituanSelected) {
+                    TemplateMatchChoice(
+                        onChoose = { focusManager.clearFocus(); choosing = TemplateMenu.All },
+                        onConfirm = { focusManager.clearFocus(); actions.confirmTemplateMatch(draft.prompt) },
+                    )
                 } else if (preview == null) {
-                    Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            revising = false
-                            if (meituanSelected) {
-                                val order = MeituanOrderTarget.parse(route, orderNumber, delivery) { field ->
-                                    invalidOrderField = field
-                                    if (field == MeituanOrderTarget.Field.ROUTE) showRoute = true
-                                } ?: return@Button
-                                val prepared = draft.template?.takeIf { template ->
-                                    template.rule.sourceId == MEITUAN_PACKAGE && template.rule.targetKey == order.key
-                                } ?: meituanOrderTemplate(order)
-                                actions.trialPreparedTemplate(prepared)
-                            } else actions.trialDraft()
-                        },
-                        enabled = !busy && lunchReady && (if (meituanSelected) orderNumber.isNotBlank() else draft.prompt.isNotBlank()),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("creator_trial"),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else if (lunchTemplate == null) Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
-                        Text(
-                            when {
-                                waitingForMenu -> "等你选择菜单"
-                                busy -> "正在试运行…"
-                                lunchTemplate != null -> "去美团选菜单"
-                                lunchReady && draft.phase == RunPhase.NEEDS_USER && !readingStep -> "完成操作后重新试运行"
-                                else -> "试运行并预览"
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (needsApp && draft.editingCardId == null && draft.sourceKey == null &&
+                            templates.any { it.rule.sourceId.startsWith("demo.") }) {
+                            TextButton(
+                                onClick = { focusManager.clearFocus(); choosing = TemplateMenu.Examples },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("missing_examples"),
+                            ) { Text("演示模板") }
+                        }
+                        Button(
+                            onClick = {
+                                focusManager.clearFocus()
+                                revising = false
+                                if (meituanSelected) {
+                                    val order = MeituanOrderTarget.parse(route, orderNumber, delivery) { field ->
+                                        invalidOrderField = field
+                                        if (field == MeituanOrderTarget.Field.ROUTE) showRoute = true
+                                    } ?: return@Button
+                                    val prepared = draft.template?.takeIf { template ->
+                                        template.rule.sourceId == MEITUAN_PACKAGE && template.rule.targetKey == order.key
+                                    } ?: meituanOrderTemplate(order)
+                                    actions.trialPreparedTemplate(prepared)
+                                } else actions.trialDraft()
                             },
-                            if (lunchTemplate == null || busy) Modifier.padding(start = 8.dp) else Modifier,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (lunchTemplate != null && !busy) Icon(Icons.AutoMirrored.Rounded.ArrowForward, null,
-                            Modifier.padding(start = 8.dp).size(18.dp))
+                            enabled = !busy && lunchReady && (if (meituanSelected) orderNumber.isNotBlank() else draft.prompt.isNotBlank()),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("creator_trial"),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else if (!needsApp && lunchTemplate == null) Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp))
+                            Text(
+                                when {
+                                    waitingForMenu -> "等你选择菜单"
+                                    busy -> "正在试运行…"
+                                    needsApp -> "检查并试运行"
+                                    lunchTemplate != null -> "去美团选菜单"
+                                    lunchReady && draft.phase == RunPhase.NEEDS_USER && !readingStep && !installedSinceTrial -> "完成操作后重新试运行"
+                                    else -> "试运行并预览"
+                                },
+                                if (!needsApp && (lunchTemplate == null || busy)) Modifier.padding(start = 8.dp) else Modifier,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (lunchTemplate != null && !busy && !needsApp) Icon(Icons.AutoMirrored.Rounded.ArrowForward, null,
+                                Modifier.padding(start = 8.dp).size(18.dp))
+                        }
                     }
                 } else {
                     Button(
@@ -526,7 +555,7 @@ internal fun CreatorSheet(
                     ) {
                         Text(when {
                             busy -> "正在保存…"
-                            draft.editingCardId == null -> "保存到空间"
+                            draft.editingCardId == null -> "添加到卡坞"
                             else -> "保存修改"
                         }, fontWeight = FontWeight.SemiBold)
                     }
@@ -534,8 +563,8 @@ internal fun CreatorSheet(
             }
         }
     }
-    val closePicker = { choosing = false }
-    if (choosing) ModalBottomSheet(
+    val closePicker = { choosing = null }
+    if (choosing != null) ModalBottomSheet(
         onDismissRequest = closePicker,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = DockColors.Surface,
@@ -543,39 +572,45 @@ internal fun CreatorSheet(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = screenHeight * .78f).navigationBarsPadding().padding(horizontal = 20.dp)) {
-            DockSheetHeader(title = "选择模板", onClose = closePicker, closeLabel = "关闭模板选择")
+            val examplesOnly = choosing == TemplateMenu.Examples
+            DockSheetHeader(title = if (examplesOnly) "演示模板" else "选择模板", onClose = closePicker, closeLabel = "关闭模板选择")
             Spacer(Modifier.height(10.dp))
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
-                    TemplateChoice("自定义任务", null, null, !meituanSelected && draft.template == null, onClose = closePicker) {
+                if (examplesOnly) {
+                    Text("仅使用演示数据，不会读取你的应用。", style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
+                } else DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
+                    TemplateChoice("自定义任务", PaperArt.Checklist, !meituanSelected && draft.template == null, onClose = closePicker) {
                         meituanSelected = false
                         actions.changePrompt("")
-                        if (draft.title == draft.template?.title || draft.title == orderType) actions.changeTitle("")
                     }
                 }
                 val (examples, sources) = templates.partition { it.rule.sourceId.startsWith("demo.") }
-                for ((label, group) in listOf("应用模板" to sources, "演示模板" to examples)) {
+                val sections = if (examplesOnly) listOf("演示模板" to examples)
+                    else listOf("应用模板" to sources, "演示模板" to examples)
+                for ((label, group) in sections) {
                     if (label == "演示模板" && group.isEmpty()) continue
-                    Text(label, Modifier.padding(start = 4.dp, top = 4.dp),
+                    if (!examplesOnly) Text(label, Modifier.padding(start = 4.dp, top = 4.dp),
                         style = MaterialTheme.typography.labelMedium, color = DockColors.Muted)
                     DockCardFrame(shape = RoundedCornerShape(16.dp), containerColor = DockColors.SurfaceSubtle) {
                         Column {
                             var rowIndex = 0
                             if (label == "应用模板") {
-                                TemplateChoice("美团订单", TemplateCover.Order, null, meituanSelected,
-                                    Modifier.testTag("creator_meituan"), closePicker) {
+                                TemplateChoice("美团订单", TemplateCover.Order.art, meituanSelected,
+                                    Modifier.testTag("creator_meituan"), closePicker,
+                                    caption = readiness?.source(MEITUAN_PACKAGE)?.caption ?: TemplateCover.Order.source) {
                                     meituanSelected = true
                                     actions.changePrompt(orderType)
-                                    if (draft.title == draft.template?.title) actions.changeTitle("")
                                 }
                                 rowIndex++
                             }
                             group.forEach { template ->
                                 if (rowIndex > 0) HorizontalDivider(Modifier.padding(start = 62.dp, end = 12.dp), thickness = 0.5.dp, color = DockColors.Outline)
-                                TemplateChoice(template.title, template.catalogCover, template.kind,
-                                    !meituanSelected && draft.template?.id == template.id, onClose = closePicker) {
+                                // 编辑字段和导入规则都可能保留模板 ID。重选原模板应能还原默认字段。
+                                val selected = draft.template == template
+                                TemplateChoice(template.title, template.catalogArt,
+                                    !meituanSelected && selected, onClose = closePicker,
+                                    caption = readiness?.source(template.rule.sourceId)?.caption ?: template.catalogCover?.source) {
                                     meituanSelected = false
-                                    if (draft.title == draft.template?.title || draft.title == orderType) actions.changeTitle("")
                                     actions.selectTemplate(template)
                                 }
                                 rowIndex++
@@ -589,8 +624,38 @@ internal fun CreatorSheet(
 }
 
 @Composable
-private fun TemplateChoice(title: String, cover: TemplateCover?, kind: TemplateKind?, selected: Boolean,
-    modifier: Modifier = Modifier, onClose: () -> Unit, onSelect: () -> Unit) {
+private fun TemplateMatchChoice(onChoose: () -> Unit, onConfirm: () -> Unit) {
+    val context = LocalContext.current
+    var configured by remember { mutableStateOf<Boolean?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(context) {
+        error = updateModelSettings { configured = ModelSettings(context).load() != null }
+    }
+    Text(
+        error ?: when (configured) {
+            true -> "本机没有完全匹配的模板。可将上面的任务描述和模板目录发送给已配置的模型，匹配后由你确认试运行。"
+            false -> "本机没有完全匹配的模板。描述已保留，可手动选择模板，或在「我的」配置模型。"
+            null -> "正在检查本机模型设置…"
+        },
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (error == null) DockColors.Muted else DockColors.Error,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (configured == true) {
+            TextButton(onClick = onChoose, modifier = Modifier.heightIn(min = 48.dp)) { Text("手动选择") }
+        }
+        Button(
+            onClick = if (configured == true) onConfirm else onChoose,
+            enabled = configured != null || error != null,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("template_match_choice"),
+            shape = RoundedCornerShape(12.dp),
+        ) { Text(if (configured == true) "发送给模型匹配" else "选择本机模板", fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+@Composable
+private fun TemplateChoice(title: String, art: PaperArt, selected: Boolean,
+    modifier: Modifier = Modifier, onClose: () -> Unit, caption: String? = null, onSelect: () -> Unit) {
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -600,12 +665,10 @@ private fun TemplateChoice(title: String, cover: TemplateCover?, kind: TemplateK
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (cover == null) KindIcon(kind, Modifier.size(38.dp)) else Surface(shape = RoundedCornerShape(10.dp), color = cover.paper) {
-            TemplateIllustration(cover, Modifier.size(38.dp).padding(5.dp))
-        }
+        PaperPicture(art, Modifier.size(38.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = DockColors.Text)
-            if (cover != null) Text(cover.source, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+            if (caption != null) Text(caption, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
         }
         DockCheckCircle(checked = selected)
     }
@@ -615,8 +678,7 @@ private fun TemplateChoice(title: String, cover: TemplateCover?, kind: TemplateK
 private fun CreatorHeader(
     title: String,
     subtitle: String?,
-    cover: TemplateCover?,
-    kind: TemplateKind?,
+    art: PaperArt,
     selectorLabel: String?,
     enabled: Boolean,
     onSelect: () -> Unit,
@@ -627,15 +689,7 @@ private fun CreatorHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (cover != null) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = cover.paper,
-                border = BorderStroke(0.6.dp, DockColors.Outline),
-            ) {
-                TemplateIllustration(cover, Modifier.size(44.dp).padding(5.dp))
-            }
-        } else KindIcon(kind, Modifier.size(40.dp))
+        PaperPicture(art, Modifier.size(44.dp))
         Box(Modifier.weight(1f)) {
             val trigger = if (selectorLabel == null) Modifier else Modifier.testTag("creator_templates")
                 .clickable(enabled = enabled, role = Role.Button, onClickLabel = selectorLabel, onClick = onSelect)
@@ -644,8 +698,6 @@ private fun CreatorHeader(
                     Text(
                         text = title,
                         modifier = Modifier.weight(1f, fill = false),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = DockColors.Text,

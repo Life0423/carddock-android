@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.task
 
 import android.content.ContentValues
@@ -70,6 +71,8 @@ internal class RemoteTaskReceipts(
 
     /** v1 没有令牌概念。首个读取旧任务的已授权电脑认领它;此后换令牌不能读取或导出。 */
     private fun claimLegacy(owner: String?) {
+        // 旧设备中无归属的收件不能让新建的本机账号认领。
+        if (owner != LOCAL_OWNER && owner?.startsWith(LOCAL_OWNER) == true) return
         if (owner != null) writableDatabase.update("receipts", ContentValues().apply { put("owner", owner) },
             "owner IS NULL", null)
     }
@@ -145,6 +148,14 @@ internal class RemoteTaskReceipts(
     fun files(id: String): List<SharedFile> = readableDatabase.rawQuery(
         "SELECT files FROM receipts WHERE id=? AND goal IS NOT NULL", arrayOf(id)
     ).use { if (it.moveToFirst()) decodeFiles(it.getString(0)) else emptyList() }
+
+    /** 卡坞为一次试查单开对话。只有唯一一条回执时，线程才足以反查精确任务。 */
+    fun uniqueLocalTaskId(thread: String, owner: String): String? = readableDatabase.rawQuery(
+        "SELECT id, owner, new_chat FROM receipts WHERE conversation=? AND goal IS NOT NULL LIMIT 2", arrayOf(thread)
+    ).use { rows ->
+        if (rows.count == 1 && rows.moveToFirst() && rows.getString(1) == owner && rows.getInt(2) == 1)
+            rows.getString(0) else null
+    }
 
     fun claimStart(id: String): Boolean = writableDatabase.update("receipts", ContentValues().apply { put("claimed", 1) },
         "id=? AND goal IS NOT NULL AND result IS NULL AND claimed=0", arrayOf(id)) == 1

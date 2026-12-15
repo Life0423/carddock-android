@@ -8,7 +8,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
@@ -22,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
@@ -34,8 +32,8 @@ import androidx.compose.ui.unit.sp
 import com.life0423.carddock.R
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.TemplateDefinition
-import com.life0423.carddock.core.model.TemplateKind
 import com.life0423.carddock.data.SkillFile
+import com.life0423.carddock.DockLanding
 import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -56,19 +54,28 @@ internal fun TemplatesScreen(
     onUseTemplate: (TemplateDefinition) -> Unit,
     onUseOrder: () -> Unit,
     onRoute: ((String, String) -> Unit)? = null,
+    onUseLocal: () -> Unit = {},
+    landing: DockLanding = DockLanding.Home,
 ) {
     val square = (LocalContext.current.applicationContext as? com.life0423.carddock.CardDockApplication)?.container?.square
-    var showSquare by rememberSaveable { mutableStateOf(false) }
+    var market by rememberSaveable { mutableStateOf(landing.takeIf {
+        it == DockLanding.Market || it == DockLanding.Favorites || it == DockLanding.Downloads
+    }) }
     var filter by rememberSaveable { mutableStateOf("全部") }
     var files by rememberSaveable { mutableStateOf(false) }
     var directions by rememberSaveable { mutableStateOf(false) }
     val catalogScroll = rememberLazyGridState()
     val filesScroll = rememberLazyGridState()
-    if (showSquare && square != null) {
-        SquareMarket(square, templates, cards, onUseTemplate) { showSquare = false }
+    val section = market
+    if (section != null && square != null) {
+        SquareMarket(square, templates, cards, onUseTemplate,
+            onUseLocal = { market = null; onUseLocal() },
+            back = { market = null }, landing = section,
+        )
         return
     }
     BackHandler(enabled = files) { files = false }
+    val readiness = rememberTemplateReadiness()
     val (examples, deviceTemplates) = templates.partition { it.rule.sourceId.startsWith("demo.") }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -103,7 +110,7 @@ internal fun TemplatesScreen(
               catch (_: SecurityException) { "无法写入所选位置，请重新选择" }
         }
     }
-    Column(Modifier.fillMaxSize().background(DockColors.Background).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().spaceBackdrop().statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(start = if (files) 8.dp else 18.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -120,13 +127,15 @@ internal fun TemplatesScreen(
                 color = DockColors.Text,
             )
             if (!files) {
-                if (PhoneTools.available) {
-                    TextButton({ PhoneTools.trial(context) }) { Text("新建试查", color = DockColors.Accent, style = MaterialTheme.typography.labelLarge) }
+                // 手机版多一个试查入口，收在工具菜单，避免大字号把「模板」挤成两行。
+                val useMenu = PhoneTools.available || LocalConfiguration.current.screenWidthDp.dp <
+                    with(LocalDensity.current) { 270.sp.toDp() }
+                if (!useMenu) {
+                    TextButton({ files = true }) { Text("规则文件", color = DockColors.Muted, style = MaterialTheme.typography.labelLarge) }
                 }
-                TextButton({ files = true }) { Text("规则文件", color = DockColors.Muted, style = MaterialTheme.typography.labelLarge) }
                 if (square != null) {
                     Surface(
-                        onClick = { showSquare = true },
+                        onClick = { market = DockLanding.Market },
                         modifier = Modifier.testTag("open_market"),
                         shape = RoundedCornerShape(10.dp),
                         color = DockColors.Surface,
@@ -144,6 +153,19 @@ internal fun TemplatesScreen(
                                 fontWeight = FontWeight.Medium,
                                 color = DockColors.Text,
                             )
+                        }
+                    }
+                }
+                if (useMenu) {
+                    var expanded by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton({ expanded = true }) { Icon(DockIcons.MoreHoriz, "模板工具", tint = DockColors.Text) }
+                        DropdownMenu(expanded, { expanded = false }, shape = RoundedCornerShape(16.dp),
+                            containerColor = DockColors.Surface) {
+                            if (PhoneTools.available) {
+                                DropdownMenuItem({ Text("新建试查") }, { expanded = false; PhoneTools.trial(context) })
+                            }
+                            DropdownMenuItem({ Text("规则文件") }, { expanded = false; files = true })
                         }
                     }
                 }
@@ -193,12 +215,19 @@ internal fun TemplatesScreen(
                 if (filter != "演示模板" || examples.isEmpty()) {
                     items(deviceTemplates, key = { it.id }) { template ->
                         Box(Modifier.animateItem()) {
-                            TemplateEntry(template.title, template.catalogCover, template.kind, singleColumn, "use_template_${template.id}") { onUseTemplate(template) }
+                            TemplateEntry(
+                                template.title, template.catalogArt, singleColumn, "use_template_${template.id}",
+                                source = readiness?.source(template.rule.sourceId)?.caption ?: template.catalogCover?.source ?: "应用模板",
+                            ) { onUseTemplate(template) }
                         }
                     }
                     item(key = "order_setup") {
                         Box(Modifier.animateItem()) {
-                            TemplateEntry(TemplateCover.Order.title, TemplateCover.Order, TemplateKind.DELIVERY, singleColumn, "use_template_meituan", onUse = onUseOrder)
+                            TemplateEntry(
+                                TemplateCover.Order.title, TemplateCover.Order.art, singleColumn, "use_template_meituan",
+                                source = readiness?.source(MEITUAN_PACKAGE)?.caption ?: TemplateCover.Order.source,
+                                onUse = onUseOrder,
+                            )
                         }
                     }
                     if (onRoute != null) {
@@ -206,11 +235,10 @@ internal fun TemplatesScreen(
                             Box(Modifier.animateItem()) {
                                 TemplateEntry(
                                     title = "出行路线",
-                                    cover = null,
-                                    kind = TemplateKind.TRAVEL,
+                                    art = PaperArt.Map,
                                     singleColumn = singleColumn,
                                     tag = "use_template_directions",
-                                    sourceOverride = "地图导航",
+                                    source = "地图导航",
                                     onUse = { directions = true },
                                 )
                             }
@@ -221,8 +249,8 @@ internal fun TemplatesScreen(
                     Box(Modifier.animateItem()) {
                         TemplateEntry(
                             title = template.title,
-                            cover = template.catalogCover,
-                            kind = template.kind,
+                            art = template.catalogArt,
+                            source = "演示",
                             singleColumn = singleColumn,
                             tag = "use_template_${template.id}",
                         ) { onUseTemplate(template) }
@@ -280,23 +308,21 @@ internal fun TemplatesScreen(
 }
 
 @Composable
-internal fun TemplateEntry(
+private fun TemplateEntry(
     title: String,
-    cover: TemplateCover?,
-    kind: TemplateKind? = null,
+    art: PaperArt,
     singleColumn: Boolean,
     tag: String,
-    sourceOverride: String? = null,
+    source: String,
     onUse: () -> Unit,
 ) {
-    val source = sourceOverride ?: cover?.source ?: "演示"
     val interaction = remember { MutableInteractionSource() }
     DockCardFrame(
         modifier = Modifier
             .fillMaxWidth()
             .dockPressable(interaction, pressedScale = 0.97f)
             .testTag(tag),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(19.dp),
     ) {
         Surface(
             onClick = onUse,
@@ -310,16 +336,7 @@ internal fun TemplateEntry(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (cover != null) {
-                        Box(
-                            Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(cover.paper),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            TemplateIllustration(cover, Modifier.size(26.dp))
-                        }
-                    } else {
-                        KindIcon(kind, Modifier.size(40.dp))
-                    }
+                    PaperPicture(art, Modifier.size(54.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = DockColors.Text)
                         Text(source, style = MaterialTheme.typography.labelMedium, color = DockColors.Muted)
@@ -327,38 +344,15 @@ internal fun TemplateEntry(
                 }
             } else {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        if (cover != null) {
-                            Box(
-                                Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(cover.paper),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                TemplateIllustration(cover, Modifier.size(24.dp))
-                            }
-                        } else {
-                            KindIcon(kind, Modifier.size(38.dp))
-                        }
-                        Text(
-                            text = source,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DockColors.Muted,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
+                    PaperPicture(art, Modifier.size(71.dp))
                     Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = DockColors.Text,
-                        maxLines = 1,
+                        text = title, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold, color = DockColors.Text,
                     )
+                    Text(source, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
                 }
             }
         }

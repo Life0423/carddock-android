@@ -2,6 +2,7 @@ package com.life0423.carddock.data
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import com.life0423.carddock.BuildConfig
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.rule.RuleSpec
 import com.life0423.carddock.core.rule.RuleStep
@@ -23,10 +24,22 @@ import java.net.URLEncoder
 import java.util.UUID
 
 internal data class SquareIdentity(val endpoint: String, val accountId: String? = null, val accountName: String? = null)
+internal enum class SessionNotice { Expired, LocalSignOut }
 internal class SquareHttpException(val status: Int, message: String) : IOException(message)
 
 @Serializable
-private data class SquareSession(val endpoint: String, val id: String, val name: String, val token: String)
+private data class SquareSession(
+    val endpoint: String, val id: String, val name: String, val token: String, val expiresAt: Long? = null,
+) {
+    init { require(id.isNotBlank() && name.isNotBlank() && token.isNotBlank()) }
+}
+
+/** 只解析服务返回的身份和令牌，地址由客户端绑定。 */
+@Serializable
+private class SessionReply(val id: String, val name: String, val token: String)
+
+@Serializable
+private class AccountReply(val name: String)
 
 @Serializable
 internal data class SquareField(val key: String, val label: String)
@@ -97,10 +110,11 @@ internal data class SquareEntry(
     }
 }
 
-/** 广场和云空间共用自部署端点及其加密会话。请求沿用 dev 的 /account、/templates 与 Bearer 协议。 */
+/** 账号、广场和共享空间共用发行版本内置的服务。旧账号的加密会话只对原服务有效。 */
 internal class SquareClient(
     context: Context,
     private val vault: PrivateCipherFile = PrivateCipherFile(File(context.noBackupFilesDir, "square-session.enc"), "carddock.square.v1"),
+    serviceUrl: String = BuildConfig.SERVICE_URL,
 ) {
     private val prefs = context.getSharedPreferences("square-main-v1", Context.MODE_PRIVATE)
     private val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -108,31 +122,48 @@ internal class SquareClient(
     private val lock = Mutex()
     private var restored = false
     private var session: SquareSession? = null
-    private val mutable = MutableStateFlow(SquareIdentity(prefs.getString("endpoint", "").orEmpty()))
+    private val service = if (serviceUrl.isBlank()) "" else checkedEndpoint(serviceUrl, debug)
+    val loginAvailable = service.isNotBlank()
+    // 0.1.11 及以前可手填地址。它只用于恢复旧会话或显式登录原账号，不覆盖新版本的默认去向。
+    val previousEndpoint = prefs.getString("endpoint", null)?.takeIf { it.isNotBlank() }?.let {
+        try { checkedEndpoint(it, debug) } catch (_: IllegalArgumentException) { null }
+    }?.takeUnless { it == service }
+    private val mutable = MutableStateFlow(SquareIdentity(service))
     val state = mutable.asStateFlow()
+    var sessionNotice: SessionNotice? = null
+        private set
 
-    suspend fun restore() = withContext(Dispatchers.IO) {
+    /** 无法解密时，用户可明确重新登录。仅跳过本次读取，成功登录才替换原会话文件。 */
+    suspend fun restore(startFresh: Boolean = false, checkSession: Boolean = false) = withContext(Dispatchers.IO) {
         lock.withLock {
             if (!restored) {
-                val saved = vault.read()?.let { json.decodeFromString<SquareSession>(it) }
-                setSession(saved?.takeIf { it.endpoint == mutable.value.endpoint })
+                // 本机版无法重登，恢复旧会话会让用户把卡片带进退出后再也打不开的空间。
+                // 保留原加密文件，交给支持登录的构建恢复。
+                val saved = if (startFresh || !loginAvailable) null else vault.read()?.let { json.decodeFromString<SquareSession>(it) }
+                val known = saved?.takeIf { it.endpoint.isNotBlank() && (it.endpoint == service || it.endpoint == previousEndpoint) }
+                if (known != null && checkSession && !canResume(known)) {
+                    vault.delete()
+                    setSession(null, SessionNotice.Expired)
+                } else setSession(known)
                 restored = true
             }
         }
     }
 
-    suspend fun configure(address: String) {
-        val origin = checkedEndpoint(address, debug)
-        withContext(Dispatchers.IO) {
-            lock.withLock {
-                if (origin != mutable.value.endpoint) {
-                    vault.delete()
-                    prefs.edit().putString("endpoint", origin).commit()
-                    session = null
-                    mutable.value = SquareIdentity(origin)
-                    restored = true
-                }
-            }
+    /** 启动期间只向内置服务核对一次，不把旧地址的凭据发往新服务。断网时沿用未到期的本机会话。 */
+    private fun canResume(saved: SquareSession): Boolean {
+        val unexpired = saved.expiresAt?.let { System.currentTimeMillis() < it } ?: true
+        if (saved.endpoint != service || !unexpired) return unexpired
+        return try {
+            val response = send(service, "/account", null, saved.token, launchCheck = true)
+            json.decodeFromString<AccountReply>(response).name == saved.name
+        } catch (e: SquareHttpException) {
+            e.status != 401
+        } catch (_: IOException) {
+            true
+        } catch (_: kotlinx.serialization.SerializationException) {
+            // 服务响应不完整，不能据此移除已有的登录。
+            true
         }
     }
 
@@ -140,41 +171,82 @@ internal class SquareClient(
     companion object {
         fun checkedEndpoint(address: String, debug: Boolean): String {
             val uri = try { URI(address.trim().trimEnd('/')) } catch (_: java.net.URISyntaxException) {
-                throw IllegalArgumentException("服务器地址无效")
+                throw IllegalArgumentException("无效的服务地址")
             }
-            require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null &&
-                (uri.scheme == "https" || (debug && uri.scheme == "http" && uri.host in setOf("127.0.0.1", "localhost")))) {
-                "请输入 HTTPS 服务器地址；调试版可连接本机环回地址"
+            val loopback = debug && uri.scheme == "http" && uri.host in setOf("127.0.0.1", "localhost")
+            if (uri.host == null || uri.userInfo != null || uri.query != null || uri.fragment != null ||
+                (uri.scheme != "https" && !loopback)) {
+                throw IllegalArgumentException("需要 HTTPS")
+            }
+            // URI 接受空端口和越界端口，旧记录也需要校验。
+            if ((uri.port != -1 && uri.port !in 1..65535) || uri.rawAuthority.endsWith(':')) {
+                throw IllegalArgumentException("端口号应为 1 至 65535")
             }
             return uri.toString()
         }
     }
 
-    suspend fun signIn(name: String, password: String, register: Boolean) {
+    /** 注册只向内置服务提交。原账号登录必须由用户单独选择，不能把新密码发送到旧地址。 */
+    suspend fun signIn(name: String, password: String, register: Boolean, usePrevious: Boolean = false) {
+        check(loginAvailable) { "账号服务尚未开放" }
+        val origin = if (usePrevious) {
+            require(!register)
+            requireNotNull(previousEndpoint)
+        } else service
         restore()
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val origin = mutable.value.endpoint
-                val data = json.parseToJsonElement(send(origin, if (register) "/account/register" else "/account/login",
-                    buildJsonObject { put("name", name.trim()); put("password", password) }, null)).jsonObject
-                val next = SquareSession(origin, data.getValue("id").jsonPrimitive.content,
-                    data.getValue("name").jsonPrimitive.content, data.getValue("token").jsonPrimitive.content)
-                vault.write(json.encodeToString(next))
-                setSession(next)
+                check(session == null) { "请先退出当前账号" }
+                val response = send(origin, if (register) "/account/register" else "/account/login",
+                    buildJsonObject { put("name", name.trim()); put("password", password) }, null)
+                saveSession(origin, response)
             }
         }
     }
 
+    /** 服务端改密时撤销全部旧会话。锁内换入新令牌，保留当前设备的账号空间。 */
+    suspend fun changePassword(oldPassword: String, newPassword: String) {
+        restore()
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val current = checkNotNull(session)
+                check(loginAvailable && current.endpoint == service)
+                val response = sendAuthenticated(current, "/account/password", buildJsonObject {
+                    put("current", oldPassword)
+                    put("password", newPassword)
+                })
+                saveSession(service, response, current.id)
+            }
+        }
+    }
+
+    private fun saveSession(endpoint: String, response: String, expectedId: String? = null) {
+        val data = json.decodeFromString<SessionReply>(response)
+        require(expectedId == null || data.id == expectedId)
+        // 与内测服务 issue_session 的 30 天一致。离线重启不能重新延长有效期。
+        val next = SquareSession(endpoint, data.id, data.name, data.token,
+            expiresAt = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000)
+        vault.write(json.encodeToString(next))
+        setSession(next)
+    }
+
     suspend fun signOut(deletePassword: String? = null) {
+        check(deletePassword == null || loginAvailable) { "账号服务尚未开放" }
         restore()
         withContext(Dispatchers.IO) {
             lock.withLock {
                 val current = session ?: return@withLock
                 if (deletePassword == null) {
-                    try { send(current.endpoint, "/account/logout", buildJsonObject {}, current.token) }
-                    finally { vault.delete(); setSession(null) }
+                    var confirmed = false
+                    try {
+                        send(current.endpoint, "/account/logout", buildJsonObject {}, current.token)
+                        confirmed = true
+                    } finally {
+                        vault.delete()
+                        setSession(null, if (confirmed) null else SessionNotice.LocalSignOut)
+                    }
                 } else {
-                    send(current.endpoint, "/account/delete", buildJsonObject { put("current", deletePassword) }, current.token)
+                    sendAuthenticated(current, "/account/delete", buildJsonObject { put("current", deletePassword) })
                     prefs.edit().remove(key(current, "favorites")).remove(key(current, "downloads")).apply()
                     vault.delete()
                     setSession(null)
@@ -183,9 +255,10 @@ internal class SquareClient(
         }
     }
 
-    private fun setSession(next: SquareSession?) {
+    private fun setSession(next: SquareSession?, notice: SessionNotice? = null) {
         session = next
-        mutable.value = SquareIdentity(mutable.value.endpoint, next?.id, next?.name)
+        sessionNotice = notice
+        mutable.value = SquareIdentity(next?.endpoint ?: service, next?.id, next?.name)
     }
 
     /** 云空间和协作调用此入口；凭据只发给当前配置端点，401 会清空该会话。 */
@@ -194,18 +267,29 @@ internal class SquareClient(
         return withContext(Dispatchers.IO) {
             lock.withLock {
                 val current = session ?: throw SquareHttpException(401, "请先登录")
-                try { send(current.endpoint, path, body, current.token) }
-                catch (e: SquareHttpException) {
-                    if (e.status == 401) { vault.delete(); setSession(null) }
-                    throw e
-                }
+                sendAuthenticated(current, path, body)
             }
         }
     }
 
-    suspend fun search(query: String): List<SquareEntry> = withContext(Dispatchers.IO) {
+    /** 调用方在同一会话锁内执行。401 表示会话失效，403 密码错误时保留当前登录。 */
+    private fun sendAuthenticated(current: SquareSession, path: String, body: JsonObject?): String {
+        try {
+            return send(current.endpoint, path, body, current.token)
+        } catch (e: SquareHttpException) {
+            if (e.status == 401) {
+                vault.delete()
+                setSession(null, SessionNotice.Expired)
+            }
+            throw e
+        }
+    }
+
+
+    suspend fun search(query: String, origin: String = state.value.endpoint): List<SquareEntry> = withContext(Dispatchers.IO) {
+        check(origin == state.value.endpoint) { "登录信息已变化，请重试" }
         val path = "/templates?sort=latest&q=" + URLEncoder.encode(query, "UTF-8")
-        json.decodeFromString(send(state.value.endpoint, path, null, null))
+        json.decodeFromString(send(origin, path, null, null))
     }
 
     suspend fun publish(cardId: String, title: String, description: String, publication: SquarePublication, version: Int) {
@@ -248,16 +332,19 @@ internal class SquareClient(
         prefs.edit().putString(key(owner, list), json.encodeToString(if (remove) entries else entries + item)).apply()
     }
 
-    private fun send(endpoint: String, path: String, body: JsonObject?, token: String?): String {
-        require(endpoint.isNotEmpty()) { "请先配置广场服务器" }
+    private fun send(endpoint: String, path: String, body: JsonObject?, token: String?, launchCheck: Boolean = false): String {
+        require(endpoint.isNotEmpty()) { "模板广场尚未开放" }
         require(path.startsWith("/") && !path.startsWith("//")) { "无效的服务路径" }
         val connection = URI.create(endpoint + path).toURL().openConnection() as HttpURLConnection
         try {
-            connection.connectTimeout = 5_000
-            connection.readTimeout = 10_000
+            connection.connectTimeout = if (launchCheck) 1_500 else 5_000
+            connection.readTimeout = if (launchCheck) 1_500 else 10_000
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("X-CardDock-Display", "1")
             connection.setRequestProperty("X-CardDock-Recipe", "1")
+            if (endpoint == BuildConfig.SERVICE_URL && BuildConfig.PREVIEW_CHANNEL.isNotEmpty()) {
+                connection.setRequestProperty("X-CardDock-Preview", BuildConfig.PREVIEW_CHANNEL)
+            }
             token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
             if (body != null) {
                 connection.requestMethod = "POST"

@@ -3,14 +3,19 @@ package com.life0423.carddock.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
 import com.life0423.carddock.ai.CompareField
 import com.life0423.carddock.ai.CompareMember
 import com.life0423.carddock.ai.ComparePlan
 import com.life0423.carddock.core.model.CompareGroupField
 import com.life0423.carddock.core.testing.UiFixture
+import com.life0423.carddock.data.LocalSpace
 import com.life0423.carddock.ui.theme.CardDockTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -103,6 +108,72 @@ class CompareCreationChatTest {
         assertTrue(three.entries.last().readings.isEmpty())
         assertEquals("丙平台", three.entries.last().member.appName)
         assertNull(three.groupId)
+    }
+
+    @Test fun draftsResumeOnlyFromTheSameSourceAndWorkspaceUntilSubmission() {
+        val store = CompareDrafts(ui.activity)
+        val draft = store.edit(CompareDraft("one"), "比一下配送时间", "group:lunch")
+        val afterRestart = CompareDrafts(ui.activity)
+        assertEquals("one", afterRestart.resume("fresh", "group:lunch"))
+        assertEquals("fresh", afterRestart.resume("fresh", "groups"))
+        assertEquals("fresh", CompareDrafts(ui.activity, LocalSpace.fresh()).resume("fresh", "group:lunch"))
+        store.edit(draft, "", "group:lunch")
+        assertTrue(store.history().isEmpty())
+        store.edit(session(), "改为晚餐", "group:lunch")
+        assertEquals("fresh", afterRestart.resume("fresh", "group:lunch"))
+        assertEquals("改为晚餐", afterRestart.load("lunch").unsent)
+    }
+
+    @Test fun noModelKeepsUnsentComparisonAndOffersTheLocalRound() {
+        val store = CompareDrafts(ui.activity)
+        store.edit(CompareDraft("one"), "比较饮品", "group:coffee")
+        var price = false
+        ui.setContent { CardDockTheme {
+            CompareCreationChat("fresh", UiFixture.actions(mutableListOf()), {}, {},
+                inputOrigin = "group:coffee", initialInput = "对比甲乙", onPrices = { price = true })
+        } }
+        ui.onNodeWithTag("compare_prompt").assertTextContains("比较饮品")
+        ui.onNodeWithContentDescription("配置模型").performClick()
+        ui.onNodeWithText("取消").performClick()
+        ui.onNodeWithTag("compare_prompt").assertTextContains("比较饮品")
+        ui.onNodeWithText("随手比价").performScrollTo().performClick()
+        assertTrue(price)
+        assertTrue(store.history().single().prompts.isEmpty())
+    }
+
+    @Test fun modelSettingsReturnsToTheComparisonSelectedFromHistory() {
+        val store = CompareDrafts(ui.activity)
+        val first = store.edit(CompareDraft("first"), "比较午餐配送时间", "groups")
+        val second = store.edit(CompareDraft("second"), "比较咖啡到手价", "group:coffee")
+        ui.setContent { CardDockApp(UiFixture.state(emptyList()), UiFixture.actions(mutableListOf())) }
+        ui.onNodeWithTag("space_switch").performClick()
+        ui.onNodeWithTag("space_Groups").performClick()
+        ui.onNodeWithText("助手对比").performClick()
+        ui.onNodeWithTag("compare_prompt").assertTextContains(first.unsent)
+        ui.onNodeWithText("历史").performClick()
+        ui.onNodeWithText(second.unsent).performClick()
+        ui.onNodeWithTag("compare_prompt").assertTextContains(second.unsent)
+        ui.onNodeWithContentDescription("配置模型").performClick()
+        ui.onNodeWithText("前往设置").performClick()
+        ui.onNodeWithText("模型设置").assertExists()
+        ui.onNodeWithTag("preview_back").performClick()
+        ui.onNodeWithTag("compare_prompt").assertTextContains(second.unsent).performTextReplacement("比较大杯咖啡到手价")
+        assertEquals(first.unsent, store.load(first.id).unsent)
+        assertEquals("比较大杯咖啡到手价", store.load(second.id).unsent)
+        assertEquals(second.inputOrigin, store.load(second.id).inputOrigin)
+        ui.onNodeWithContentDescription("返回").performClick()
+        ui.onNodeWithTag("space_switch").assertTextContains("卡组")
+    }
+
+    @Test fun removedGroupHasNoDeadOpenLink() {
+        CompareDrafts(ui.activity).save(session().copy(groupId = "dissolved"))
+        ui.setContent { CardDockTheme {
+            CompareCreationChat("lunch", UiFixture.actions(mutableListOf()), {}, {}, existingGroups = emptySet())
+        } }
+        ui.onNodeWithText("原卡组已移除").assertExists()
+        ui.onNodeWithText("打开对比组").assertDoesNotExist()
+        ui.onNodeWithText("重新开始对比").performClick()
+        ui.onNodeWithText("你想比较什么？").assertExists()
     }
 
     @Test fun lastConfirmationShowsPreviewAndCommitsOnlyAfterSave() {

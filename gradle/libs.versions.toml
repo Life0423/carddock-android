@@ -7,6 +7,7 @@ composeBom = "2024.12.01"
 activity = "1.9.3"
 lifecycle = "2.8.7"
 androidCore = "1.15.0"
+palette = "1.0.0"
 junit = "4.13.2"
 robolectric = "4.14.1"
 
@@ -16,6 +17,7 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidCore" }
+androidx-palette = { module = "androidx.palette:palette", version.ref = "palette" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }

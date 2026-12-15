@@ -1,7 +1,9 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.cap.sandbox
 
 import android.content.Context
 import com.wangzan101.mika.core.workspace.WorkspaceFileGate
+import com.wangzan101.mika.task.DockRoutes
 import java.io.File
 import java.security.MessageDigest
 import com.wangzan101.mika.core.workspace.SandboxTree
@@ -18,14 +20,17 @@ class SandboxDirs internal constructor(
     val gate: WorkspaceFileGate,
     /** 往这棵树里写都先拿它的许可;手机上是进程里那一份([SandboxOwner]),测试自己给一份。不设默认:私有的一份锁不住别人。 */
     val tree: SandboxTree,
+    /** 运行环境共享。卡坞按本机空间保存工作区，随对话带入，清理时只能枚举本空间。 */
+    val work: File = File(root, "work"),
 ) {
-    constructor(context: Context) : this(
+    constructor(context: Context, gate: WorkspaceFileGate = AndroidFdSys.gate) : this(
         File(context.filesDir, "sandbox"), File(context.cacheDir, "proot-tmp"), File(context.applicationInfo.nativeLibraryDir),
-        AndroidFdSys.gate, SandboxOwner.of(context).sandboxTree,
+        gate, SandboxOwner.of(context).sandboxTree,
+        (context.applicationContext as? DockRoutes.Host)?.let { File(context.filesDir, it.routePrefix + "dock-work") }
+            ?: File(context.filesDir, "sandbox/work"),
     )
 
     val rootfs: File get() = File(root, "rootfs")
-    val work: File get() = File(root, "work")
     val skills: File get() = File(root, "skills")
     val procStandIns: File get() = File(root, "proc")
 

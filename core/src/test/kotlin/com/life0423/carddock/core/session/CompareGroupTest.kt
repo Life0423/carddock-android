@@ -2,10 +2,14 @@ package com.life0423.carddock.core.session
 
 import com.life0423.carddock.core.engine.RuleEngine
 import com.life0423.carddock.core.model.CompareGroupField
+import com.life0423.carddock.core.model.CompareGroup
 import com.life0423.carddock.core.model.ComparisonFieldReading
 import com.life0423.carddock.core.model.CardSnapshot
 import com.life0423.carddock.core.model.FieldValue
 import com.life0423.carddock.core.model.CardRecord
+import com.life0423.carddock.core.model.PageNavigationStep
+import com.life0423.carddock.core.model.PageRoute
+import com.life0423.carddock.core.model.PageTarget
 import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.testing.FixedCompiler
 import com.life0423.carddock.core.testing.MemoryCardStore
@@ -54,6 +58,179 @@ class CompareGroupTest {
         runCurrent()
         assertTrue(store.groups.isEmpty())
         assertEquals(originals.associateBy { it.id }, store.disk!!.associateBy { it.id })
+    }
+
+    @Test fun `app stack reuses only plain entries and commits once in tap order`() = runTest {
+        val clock = AppShortcut("clock/clock.Main", "时钟")
+        val maps = AppShortcut("maps/maps.Main", "地图")
+        val local = CardRecord("saved", "出门", page = PageTarget(
+            null, 0L, controlActivity = maps.activity), pinOrder = 1)
+        val store = MemoryCardStore(originals + local)
+        val first = controller(store)
+        first.initialize()
+        runCurrent()
+        val writes = store.writes
+        val groupId = first.actions.saveAppGroup("  上班路上  ", listOf(clock, maps))
+        assertNotNull(groupId)
+        assertEquals(writes + 1, store.writes)
+        val reopened = controller(store)
+        reopened.initialize()
+        runCurrent()
+        val space = reopened.state.value
+        assertEquals(originals + local, space.cards.dropLast(1))
+        assertEquals(clock.activity, space.cards.last().page?.controlActivity)
+        val group = space.groups.single()
+        assertEquals(groupId, group.id)
+        assertEquals("上班路上", group.name)
+        assertEquals(listOf(space.cards.last().id, local.id), group.memberCardIds)
+        reopened.actions.dissolveGroup(group.id)
+        runCurrent()
+        assertEquals(space.cards, reopened.state.value.cards)
+        assertTrue(reopened.state.value.groups.isEmpty())
+    }
+
+    @Test fun `adding apps and sorting keep identity other groups routes and pinning across restart`() = runTest {
+        val shelf = AppShortcut("books/books.Main", "小说")
+        val reader = CardRecord("reader", "睡前读", page = PageTarget(null, 0L, controlActivity = shelf.activity),
+            pinOrder = 1, coverUri = "content://covers/reader")
+        val chat = AppShortcut("chat/chat.Main", "聊天")
+        val messages = CardRecord("chat", "未读", page = PageTarget(null, 1,
+            PageRoute("chat", "聊天", emptyList(), "未读"), controlActivity = chat.activity))
+        val clock = CardRecord("clock", "时钟", page = PageTarget(null, 1, controlActivity = "clock/clock.Main"))
+        val originalCards = listOf(reader, messages, clock)
+        val group = CompareGroup("night", "夜间", listOf(messages.id, clock.id))
+        val other = CompareGroup("other", "阅读", listOf(reader.id, clock.id))
+        val store = MemoryCardStore(originalCards).apply { groups = listOf(group, other) }
+        val c = controller(store)
+        c.initialize()
+        runCurrent()
+        val writes = store.writes
+        assertEquals(group.id, c.actions.addGroupApps(group.id, listOf(chat, shelf)))
+        assertEquals(writes + 1, store.writes)
+        assertEquals(originalCards, store.disk!!.dropLast(1))
+        val added = store.disk!!.last()
+        assertEquals(chat.activity, added.page?.controlActivity)
+        assertNull(added.page?.route)
+        val ids = listOf(messages.id, clock.id, added.id, reader.id)
+        assertEquals(listOf(group.copy(memberCardIds = ids), other), store.groups)
+        val order = listOf(reader.id, added.id, messages.id, clock.id)
+        assertTrue(c.actions.reorderGroup(group.id, order))
+        assertEquals(writes + 2, store.writes)
+        val reopened = controller(store)
+        reopened.initialize()
+        runCurrent()
+        assertEquals(listOf(group.copy(memberCardIds = order), other), reopened.state.value.groups)
+        assertEquals(originalCards + added, reopened.state.value.cards)
+    }
+
+    @Test fun `short stored component reuses the same activity while a second entrance stays separate`() = runTest {
+        val clock = CardRecord("clock", "计时", page = PageTarget(null, 0L, controlActivity = "clock/.Main"))
+        val store = MemoryCardStore(listOf(clock))
+        val c = controller(store)
+        c.initialize()
+        runCurrent()
+        val main = AppShortcut("clock/clock.Main", "时钟")
+        val alarm = AppShortcut("clock/clock.Alarm", "闹铃")
+        val id = requireNotNull(c.actions.saveAppGroup("早上", listOf(main, alarm)))
+        assertEquals(2, store.disk!!.size)
+        assertEquals(clock, store.disk!!.first())
+        assertEquals(alarm.activity, store.disk!!.last().page?.controlActivity)
+        assertEquals(clock.id, store.groups.single().memberCardIds.first())
+        assertNull(c.actions.addGroupApps(id, listOf(main)))
+    }
+
+    @Test fun `membership edits never drop members duplicate entries or change a verified comparison`() = runTest {
+        val clock = AppShortcut("clock/clock.Main", "时钟")
+        val maps = AppShortcut("maps/maps.Main", "地图")
+        val mail = AppShortcut("mail/mail.Main", "邮件")
+        val local = listOf(clock, maps).map { CardRecord(it.label, it.label, page = PageTarget(null, 0L, controlActivity = it.activity)) }
+        val group = CompareGroup("daily", "日常", local.map { it.id })
+        val verified = group.copy(id = "compare:1", criterion = "上班", fields = listOf(CompareGroupField("耗时")))
+        val store = MemoryCardStore(local).apply { groups = listOf(group, verified) }
+        val c = controller(store)
+        c.initialize()
+        runCurrent()
+        val writes = store.writes
+        val append = c.actions.addGroupApps
+        val order = c.actions.reorderGroup
+        assertNull(append("missing", listOf(mail)))
+        assertNull(append(group.id, emptyList()))
+        assertNull(append(group.id, listOf(mail, mail)))
+        assertNull(append(group.id, listOf(mail, clock)))
+        assertNull(append(verified.id, listOf(mail)))
+        assertFalse(order(verified.id, group.memberCardIds.reversed()))
+        assertFalse(order(group.id, listOf("时钟", "时钟")))
+        assertFalse(order(group.id, listOf("时钟")))
+        assertFalse(order(group.id, listOf("地图", "邮件")))
+        assertEquals(writes, store.writes)
+        store.failWrite = true
+        assertNull(append(group.id, listOf(mail)))
+        assertFalse(order(group.id, group.memberCardIds.reversed()))
+        runCurrent()
+        assertEquals(local, c.state.value.cards)
+        assertEquals(listOf(group, verified), c.state.value.groups)
+        assertEquals(local, store.disk)
+        assertEquals(c.state.value.groups, store.groups)
+    }
+
+    @Test fun `adding an app does not reuse or change its saved destination`() = runTest {
+        val chat = AppShortcut("chat/chat.Main", "聊天")
+        val route = PageRoute("chat", "聊天", listOf(PageNavigationStep("运动")), "今日步数")
+        val existing = CardRecord("sports", "运动", page = PageTarget(null, 1L, route, controlActivity = chat.activity))
+        val store = MemoryCardStore(listOf(existing))
+        val c = controller(store)
+        c.initialize()
+        runCurrent()
+        assertNotNull(c.actions.saveAppGroup("日常", listOf(chat, AppShortcut("mail/mail.Main", "邮件"))))
+        runCurrent()
+        val state = c.state.value
+        assertEquals(existing, state.cards.first { it.id == existing.id })
+        val members = state.groups.single().memberCardIds
+        assertFalse(existing.id in members)
+        val first = state.cards.first { it.id == members.first() }
+        assertEquals(chat.activity, first.page?.controlActivity)
+        assertNull(first.page?.route)
+    }
+
+    @Test fun `the first card guide keeps the exact card and never substitutes another shortcut`() = runTest {
+        val chat = AppShortcut("chat/chat.Main", "聊天", cardId = "sports")
+        val mail = AppShortcut("mail/mail.Main", "邮件")
+        val route = PageRoute("chat", "聊天", listOf(PageNavigationStep("运动")), "今日步数")
+        val existing = CardRecord("sports", "运动", page = PageTarget(null, 1L, route, controlActivity = chat.activity),
+            coverUri = "content://example/cover")
+        val store = MemoryCardStore(listOf(existing))
+        val c = controller(store)
+        c.initialize()
+        runCurrent()
+        val save = c.actions.saveAppGroup
+        assertNull(save("错误", listOf(chat.copy(cardId = "gone"), mail)))
+        assertNull(save("错误", listOf(chat.copy(activity = "other/other.Main"), mail)))
+        assertEquals(listOf(existing), store.disk)
+        assertTrue(store.groups.isEmpty())
+        assertNotNull(save("日常", listOf(chat, mail)))
+        runCurrent()
+        val members = c.state.value.groups.single().memberCardIds
+        assertEquals(2, c.state.value.cards.size)
+        assertEquals(existing.id, members.first())
+        assertEquals(existing, c.state.value.cards.first { it.id == members.first() })
+        assertEquals(mail.activity, c.state.value.cards.first { it.id == members.last() }.page?.controlActivity)
+    }
+
+    @Test fun `a failed or invalid app stack never leaves stray cards`() = runTest {
+        val store = MemoryCardStore(originals)
+        val controller = controller(store)
+        controller.initialize()
+        runCurrent()
+        val clock = AppShortcut("clock/clock.Main", "时钟")
+        val maps = AppShortcut("maps/maps.Main", "地图")
+        val save = controller.actions.saveAppGroup
+        assertNull(save("空", listOf(clock)))
+        assertNull(save("重复", listOf(clock, clock)))
+        assertNull(save(" ", listOf(clock, maps)))
+        store.failWrite = true
+        assertNull(save("出发", listOf(clock, maps)))
+        assertEquals(originals, store.disk)
+        assertTrue(store.groups.isEmpty())
     }
 
     @Test fun `invalid groups never partially change the space`() = runTest {
@@ -208,7 +385,7 @@ class CompareGroupTest {
         assertEquals(beforeRename.copy(title = "新卡名"), updated)
         assertEquals(store.disk!!.single { it.id == "card-1" }.snapshot, updated.snapshot)
         assertEquals(com.life0423.carddock.core.model.RunPhase.SUCCEEDED, updated.run?.phase)
-        controller.actions.resetDemo()
+        controller.actions.resetDemo { }
         runCurrent()
         assertTrue(store.groups.isEmpty())
     }
@@ -219,7 +396,7 @@ class CompareGroupTest {
         val released = mutableListOf<String>()
         val controller = controller(store) { released.add(it) }
         controller.initialize()
-        controller.actions.setCover("card-1", null)
+        assertTrue(controller.actions.saveCover("card-1", null))
         runCurrent()
         assertTrue(released.isEmpty())
         controller.actions.deleteCard("card-2")
@@ -234,13 +411,13 @@ class CompareGroupTest {
         val controller = controller(store) { released.add(it) }
         controller.initialize()
         controller.actions.addAttachment("card-1", com.life0423.carddock.core.model.CardAttachment(uri, "示例", "text/plain", 1))
-        controller.actions.setCover("card-2", uri)
+        assertTrue(controller.actions.saveCover("card-2", uri))
         controller.actions.setCategory("card-1", "  阅读 ")
         runCurrent()
         val saved = store.disk!!.single { it.id == "card-1" }
         assertEquals("阅读", saved.category)
         assertEquals(uri, saved.attachments.single().uri)
-        controller.actions.setCover("card-2", null)
+        assertTrue(controller.actions.saveCover("card-2", null))
         runCurrent()
         assertTrue(released.isEmpty())
         controller.actions.removeAttachment("card-1", uri)

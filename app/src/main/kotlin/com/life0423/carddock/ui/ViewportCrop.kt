@@ -1,20 +1,30 @@
 package com.life0423.carddock.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
+import com.life0423.carddock.data.LocalSpace
 import android.graphics.Matrix
+import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -24,9 +34,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -38,7 +51,6 @@ import com.life0423.carddock.ui.theme.DockColors
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -50,13 +62,11 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.serialization.Serializable
@@ -83,6 +93,8 @@ data class ViewportCrop(
 
     /** 结合标准手机视口（9:16）推算用户框选区域的实际展示宽高比。 */
     val effectiveAspect: Float get() = (width * 9f) / (height * 16f)
+    // 横条按框选的实际比例显示，超长竖条限制外框高度，内容居中完整显示。
+    val webAspect: Float get() = effectiveAspect.coerceAtLeast(REFERENCE_ASPECT)
 
     /** 横向宽幅特写（如取件码、状态横条）自动升格为首页全宽卡。 */
     val prefersWideCard: Boolean get() = effectiveAspect >= 1.28f
@@ -115,14 +127,15 @@ data class ViewportCrop(
     companion object {
         const val MIN_SPAN = 0.16f
         const val REFERENCE_ASPECT = 9f / 16f
-        val WIDE_2_1 = ViewportCrop(0.05f, 0.20f, 0.95f, 0.48f)
-        val SQUARE_1_1 = ViewportCrop(0.08f, 0.18f, 0.92f, 0.65f)
+        val FULL = ViewportCrop(0f, 0f, 1f, 1f)
+        val WIDE_2_1 = ViewportCrop(0.05f, 0.20f, 0.95f, 0.20f + .90f * REFERENCE_ASPECT / 2)
+        val SQUARE_1_1 = ViewportCrop(0.08f, 0.18f, 0.92f, 0.18f + .84f * REFERENCE_ASPECT)
     }
 }
 
 /** UI 层轻量本地裁切存储（SharedPreferences），不污染 `core` 持久化模型。 */
-internal class ViewportCropStore(context: Context) {
-    private val prefs = context.getSharedPreferences("card-viewport-crops-v1", Context.MODE_PRIVATE)
+internal class ViewportCropStore(context: Context, space: LocalSpace = LocalSpace.Original) {
+    private val prefs = space.preferences(context, "card-viewport-crops-v1")
     private val map = mutableStateMapOf<String, ViewportCrop>()
 
     init {
@@ -156,63 +169,53 @@ internal class ViewportCropStore(context: Context) {
 internal val LocalViewportCrops = compositionLocalOf<ViewportCropStore?> { null }
 
 /**
- * 为动态排版的 WebView 提供 1:1 忠实框选容器：
- * 内部仍按手机竖屏比例（width × width/0.56）排版网页，再仅按宽度比例平移缩放对准 [crop]，
- * 彻底杜绝在 2:1 矮宽卡里被 3.3x 过度放大成巨型截断字符的问题。
+ * 用原生父视图同时转换网页画面和输入事件。仅变换 Compose 层会让 WebView 收到未经逆缩放的坐标。
+ * 固定取景在 360 × 640 dp 上排版，普通卡面按可见长宽比排版，展开时直接使用窗口尺寸。
+ * 由 Compose 的 AndroidView 传入已配置的页面，不支持在 XML 布局里单独创建空容器。
  */
-@Composable
-internal fun CroppedWebViewport(
-    crop: ViewportCrop?,
-    modifier: Modifier = Modifier,
-    content: @Composable (Modifier) -> Unit,
-) {
-    BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.TopStart) {
-        val cardW = maxWidth
-        val cardH = maxHeight
-        // 以最小 360dp 手机视口排版，显式 Constraints.fixed + place(0, 0) 锚定左上角，
-        // 避免 Compose requiredWidth 自动居中把网页内容推出左侧可视区。
-        val virtualW = maxOf(cardW, 360.dp)
-        val fullH = virtualW / ViewportCrop.REFERENCE_ASPECT
-        val density = LocalDensity.current
-        val cardWPx = with(density) { cardW.toPx() }.roundToInt().coerceAtLeast(1)
-        val cardHPx = with(density) { cardH.toPx() }.roundToInt().coerceAtLeast(1)
-        val virtualWPx = with(density) { virtualW.toPx() }.roundToInt().coerceAtLeast(1)
-        val fullHPx = with(density) { fullH.toPx() }.roundToInt().coerceAtLeast(1)
-        val baseScale = cardWPx.toFloat() / virtualWPx.toFloat()
+@SuppressLint("ViewConstructor")
+internal class WebViewport(
+    val page: WebView,
+    private val cardPreview: Boolean,
+    private val crop: ViewportCrop?,
+) : FrameLayout(page.context) {
+    init {
+        addView(page)
+        page.pivotX = 0f
+        page.pivotY = 0f
+    }
 
-        val scale: Float
-        val tx: Float
-        val ty: Float
-        if (crop == null) {
-            scale = baseScale
-            tx = 0f
-            ty = 0f
-        } else {
-            scale = (baseScale / crop.width).coerceIn(baseScale, baseScale * 2.2f)
-            val centerX = (crop.left + crop.right) * 0.5f
-            val centerY = (crop.top + crop.bottom) * 0.5f
-            val rawTx = cardWPx * 0.5f - centerX * virtualWPx * scale
-            val rawTy = cardHPx * 0.5f - centerY * fullHPx * scale
-            tx = rawTx.coerceIn((cardWPx - virtualWPx * scale).coerceAtMost(0f), 0f)
-            ty = rawTy.coerceIn((cardHPx - fullHPx * scale).coerceAtMost(0f), 0f)
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (!cardPreview) return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val height = MeasureSpec.getSize(heightMeasureSpec)
+        val reference = (360 * resources.displayMetrics.density).roundToInt()
+        val pageWidth = if (crop == null) maxOf(width, reference) else reference
+        // 未取景时应让网页的固定底栏落在卡面内。缩放后高度和实际触摸区域一致。
+        val pageHeight = if (crop == null) (height * (pageWidth.toFloat() / width.coerceAtLeast(1))).roundToInt()
+            else (pageWidth / ViewportCrop.REFERENCE_ASPECT).roundToInt()
+        page.measure(MeasureSpec.makeMeasureSpec(pageWidth, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(pageHeight, MeasureSpec.EXACTLY))
+        setMeasuredDimension(width, height)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        if (!cardPreview) return super.onLayout(changed, l, t, r, b)
+        val pageWidth = page.measuredWidth
+        val pageHeight = page.measuredHeight
+        page.layout(0, 0, pageWidth, pageHeight)
+        val base = width.toFloat() / pageWidth
+        // 和编辑器使用同一视口。局部放大时也只呈现选区，不能把相邻内容带进卡片。
+        val scale = if (crop == null) base else
+            minOf(base / crop.width, height / (pageHeight * crop.height))
+        page.scaleX = scale
+        page.scaleY = scale
+        if (crop != null) {
+            val x = (crop.left + crop.right) / 2f
+            val y = (crop.top + crop.bottom) / 2f
+            page.translationX = (width / 2f - x * pageWidth * scale).coerceIn(minOf(width - pageWidth * scale, 0f), 0f)
+            page.translationY = (height / 2f - y * pageHeight * scale).coerceIn(minOf(height - pageHeight * scale, 0f), 0f)
         }
-
-        content(
-            Modifier
-                .layout { measurable, _ ->
-                    val placeable = measurable.measure(Constraints.fixed(virtualWPx, fullHPx))
-                    layout(cardWPx, cardHPx) {
-                        placeable.place(0, 0)
-                    }
-                }
-                .graphicsLayer {
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = tx
-                    translationY = ty
-                },
-        )
     }
 }
 
@@ -236,19 +239,31 @@ internal fun Modifier.applyViewportCrop(crop: ViewportCrop?): Modifier {
 
 private enum class CropDragHandle { NONE, TL, TR, BL, BR, BODY }
 
-/**
- * 全屏「自定义实时框选器」：
- * 配合 `decorFitsSystemWindows = false` 与 `systemBarsPadding()`，在 Android 16 手势导航与 150% 大字号下绝不裁切底部操作与说明。
- */
+private val CropDraftSaver = Saver<ViewportCrop, FloatArray>(
+    save = { floatArrayOf(it.left, it.top, it.right, it.bottom) },
+    restore = { ViewportCrop(it[0], it[1], it[2], it[3]) },
+)
+
+/** 只在“应用”时写入卡片。调整字号、旋转或切到分屏时保留未确认的选区。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LiveCropEditorOverlay(
     initialCrop: ViewportCrop?,
     onCancel: () -> Unit,
     onApply: (ViewportCrop?) -> Unit,
+    webPage: Boolean = false,
     previewContent: @Composable () -> Unit,
 ) {
-    var crop by remember(initialCrop) { mutableStateOf(initialCrop ?: ViewportCrop.WIDE_2_1) }
-    var activePreset by remember(initialCrop) { mutableStateOf(if (initialCrop == null) 0 else -1) }
+    var crop by rememberSaveable(initialCrop, stateSaver = CropDraftSaver) {
+        mutableStateOf(initialCrop ?: ViewportCrop.WIDE_2_1)
+    }
+    var activePreset by rememberSaveable(initialCrop) {
+        mutableIntStateOf(when (initialCrop) {
+            ViewportCrop.WIDE_2_1 -> 1
+            ViewportCrop.SQUARE_1_1 -> 2
+            else -> 0
+        })
+    }
     val density = LocalDensity.current
     val view = LocalView.current
     val context = LocalContext.current
@@ -275,14 +290,7 @@ internal fun LiveCropEditorOverlay(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0A0B0E))
-            .systemBarsPadding()
-            .testTag("live_crop_editor"),
-    ) {
-        // 顶栏：取消 · 标题 · 应用
+    CropLayout(webPage, header = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -322,12 +330,12 @@ internal fun LiveCropEditorOverlay(
             }
         }
 
-        // 中央完整页面画布 + 可拖拽四角取景框
+    }, canvas = {
         BoxWithConstraints(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
+                .then(if (webPage) Modifier.wrapContentSize(Alignment.Center).aspectRatio(ViewportCrop.REFERENCE_ASPECT) else Modifier)
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xFF161922)),
         ) {
@@ -343,6 +351,7 @@ internal fun LiveCropEditorOverlay(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("crop_canvas")
                     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                     .pointerInput(canvasWidthPx, canvasHeightPx) {
                         detectDragGestures(
@@ -351,13 +360,16 @@ internal fun LiveCropEditorOverlay(
                                 val t = crop.top * canvasHeightPx
                                 val r = crop.right * canvasWidthPx
                                 val b = crop.bottom * canvasHeightPx
+                                // 小框的热区可能重叠，取最近的角，中央始终可移动整个选区。
+                                val left = start.x < (l + r) / 2
+                                val top = start.y < (t + b) / 2
+                                val inside = start.x in l..r && start.y in t..b
+                                val radius = if (inside) minOf(touchSlopPx, (r - l) * .4f, (b - t) * .4f) else touchSlopPx
+                                val distance = hypot(start.x - (if (left) l else r), start.y - (if (top) t else b))
                                 dragHandle = when {
-                                    hypot(start.x - l, start.y - t) <= touchSlopPx -> CropDragHandle.TL
-                                    hypot(start.x - r, start.y - t) <= touchSlopPx -> CropDragHandle.TR
-                                    hypot(start.x - l, start.y - b) <= touchSlopPx -> CropDragHandle.BL
-                                    hypot(start.x - r, start.y - b) <= touchSlopPx -> CropDragHandle.BR
-                                    start.x in l..r && start.y in t..b -> CropDragHandle.BODY
-                                    else -> CropDragHandle.NONE
+                                    distance > radius -> if (inside) CropDragHandle.BODY else CropDragHandle.NONE
+                                    top -> if (left) CropDragHandle.TL else CropDragHandle.TR
+                                    else -> if (left) CropDragHandle.BL else CropDragHandle.BR
                                 }
                             },
                             onDragEnd = { dragHandle = CropDragHandle.NONE },
@@ -429,7 +441,7 @@ internal fun LiveCropEditorOverlay(
                     cornerRadius = CornerRadius(radius, radius),
                     style = Stroke(width = 1.6.dp.toPx()),
                 )
-                val arm = 16.dp.toPx()
+                val arm = minOf(16.dp.toPx(), rect.width * .35f, rect.height * .35f)
                 val stroke = 3.2.dp.toPx()
                 drawLine(Color.White, Offset(rect.left, rect.top + arm), rect.topLeft, stroke, StrokeCap.Round)
                 drawLine(Color.White, rect.topLeft, Offset(rect.left + arm, rect.top), stroke, StrokeCap.Round)
@@ -442,7 +454,7 @@ internal fun LiveCropEditorOverlay(
             }
         }
 
-        // 底部比例预设与单行简洁提示（保留充分底部安全区，杜绝手势条裁切）
+    }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -451,7 +463,11 @@ internal fun LiveCropEditorOverlay(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val haptics = LocalHapticFeedback.current
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                maxItemsInEachRow = if (with(density) { 12.sp.toDp() } > 14.dp) 2 else 4,
+            ) {
                 CropPresetPill("自由框选", activePreset == 0) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     activePreset = 0
@@ -480,6 +496,34 @@ internal fun LiveCropEditorOverlay(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+/** 横屏时竖版网页独占左侧高度，按钮放在右侧，避免字号变大后挤没取景区。 */
+@Composable
+private fun CropLayout(
+    webPage: Boolean,
+    header: @Composable () -> Unit,
+    canvas: @Composable () -> Unit,
+    controls: @Composable () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF0A0B0E))
+        .systemBarsPadding().testTag("live_crop_editor")) {
+        if (webPage && maxWidth > maxHeight && maxWidth >= 540.dp) {
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { canvas() }
+                Column(Modifier.weight(1.45f).verticalScroll(rememberScrollState())) {
+                    header()
+                    controls()
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                header()
+                Box(Modifier.weight(1f)) { canvas() }
+                controls()
+            }
         }
     }
 }

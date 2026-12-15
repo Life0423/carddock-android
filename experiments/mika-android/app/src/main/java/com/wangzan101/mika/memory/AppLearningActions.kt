@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.memory
 
 import android.content.Context
@@ -7,7 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** 结果卡片上记忆与技能提示的按钮,作用在进程内同一份记忆与个人技能([memory])上;读写都在后台线程。 */
-class AppLearningActions(private val context: Context, private val memory: MemoryRuntime) : LearningActions {
+class AppLearningActions(context: Context, private val memory: MemoryRuntime,
+    private val conversations: ConversationStore = ConversationStore.shared(context)) : LearningActions {
     private val store get() = memory.store()
     private val skills get() = memory.skills()
 
@@ -28,7 +30,7 @@ class AppLearningActions(private val context: Context, private val memory: Memor
         memory.publish(notes)
         io {
             runCatching {
-                ConversationStore.shared(context).updateTurn(notes.conversationId, notes.runId) {
+                conversations.updateTurn(notes.conversationId, notes.runId) {
                     it.copy(memoryNotes = notes.memoryNotes, usedMemory = notes.usedMemory, skillNotes = notes.skillNotes)
                 }
             }

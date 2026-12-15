@@ -10,6 +10,7 @@ import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.ui.openRoutes
 import com.life0423.carddock.core.port.PhoneCardAction
 import com.life0423.carddock.core.port.PhoneCardSource
+import com.life0423.carddock.data.LocalSpace
 import com.wangzan101.mika.task.DockRoute
 import com.wangzan101.mika.task.DockRoutes
 import kotlinx.coroutines.Dispatchers
@@ -21,8 +22,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /** 手机助手保存原始路线，空间只订阅独立卡片的任务状态和成功结果。 */
-internal fun phoneCardSource(context: Context): PhoneCardSource = object : PhoneCardSource {
-    private val routes by lazy { DockRoutes(context) }
+internal fun phoneCardSource(context: Context, space: LocalSpace = LocalSpace.Original): PhoneCardSource = object : PhoneCardSource {
+    private val routes by lazy { DockRoutes(context, space.prefix) }
 
     override val cards = callbackFlow {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }

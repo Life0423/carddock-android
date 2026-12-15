@@ -1,9 +1,11 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.task
 
 import com.wangzan101.mika.core.agent.DockCardIntent
 import com.wangzan101.mika.core.verify.DockFieldWatch
 import com.wangzan101.mika.core.verify.CardPrice
 import android.content.Context
+import android.content.Intent
 import com.wangzan101.mika.MikaApp
 import com.wangzan101.mika.core.agent.LearnGate
 import com.wangzan101.mika.core.agent.RunOutcome
@@ -66,15 +68,39 @@ data class DockRoute(
     } ?: goal
 }
 
+/** 独立助手无前缀。卡坞未进入空间时也不能借用独立版的凭据或后台队列。 */
+internal val Context.assistantProfile: String?
+    get() = (applicationContext as? DockRoutes.Host)?.let { it.serviceProfile ?: DockRoutes.Host.DETACHED }
+
+/** 记录发起操作时的身份。系统可能在用户切换空间后才交付 Intent。 */
+private const val OWNER = "com.wangzan101.mika.assistant.PROFILE"
+internal fun Intent.forAssistant(context: Context, profile: String? = context.assistantProfile): Intent =
+    apply { if (profile != null) putExtra(OWNER, profile) }
+
+internal fun Intent.belongsToAssistant(context: Context): Boolean = context.assistantProfile.let {
+    it != DockRoutes.Host.DETACHED && it == getStringExtra(OWNER)
+}
+
 /** 任务回执和卡片按本地 UUID 关联。每次点击创建新回执，试查和验证使用不同虚拟屏任务。 */
-class DockRoutes(context: Context) {
+class DockRoutes(context: Context, val prefix: String = (context.applicationContext as? Host)?.routePrefix.orEmpty()) {
+    /** 卡坞按当前空间提供文件前缀，单独使用手机助手时保留原有偏好名。 */
+    interface Host {
+        val routePrefix: String
+        // 带入游客卡片会沿用文件前缀，网页登录和模型凭证按身份单独保留。
+        val serviceProfile: String? get() = null
+        /** 完整助手界面也随打开它的卡坞空间一起退出。 */
+        fun bindAssistant(activity: androidx.activity.ComponentActivity): Boolean = serviceProfile != null
+        companion object { const val DETACHED = "unmounted-" }
+    }
+
     private val app = context.applicationContext
-    val prefs = app.getSharedPreferences("mika_route_cards_v1", Context.MODE_PRIVATE)
+    val attached get() = app !is Host || prefix != Host.DETACHED && app.routePrefix == prefix
+    val prefs = app.getSharedPreferences(prefix + "mika_route_cards_v1", Context.MODE_PRIVATE)
     // 旧版模板与卡片共用一行；一次提交保留原卡 ID，并拆出独立模板。
     init {
         synchronized(lock) {
             // 旧自由模板只有需求文字；用稳定 ID 导入草稿，落盘成功后再清理旧集合。
-            val old = app.getSharedPreferences("mika_free_templates", Context.MODE_PRIVATE)
+            val old = app.getSharedPreferences(prefix + "mika_free_templates", Context.MODE_PRIVATE)
             val goals = old.getStringSet("goals", emptySet()).orEmpty()
             if (goals.isNotEmpty()) {
                 val drafts = prefs.edit()
@@ -96,7 +122,7 @@ class DockRoutes(context: Context) {
             }.apply()
         }
     }
-    private val tasks get() = RemoteTaskService((app as MikaApp).remoteTasks.localTasks)
+    private val tasks get() = RemoteTaskService((app as MikaApp).remoteTasks.localTasksFor(prefix))
     fun all() = prefs.all.values.filterIsInstance<String>().map { Json.decodeFromString(DockRoute.serializer(), it) }
     fun forTask(taskId: String?) = taskId?.let { id -> all().find { it.taskId == id && it.busy } }
     fun get(id: String) = prefs.getString(id, null)?.let { Json.decodeFromString(DockRoute.serializer(), it) }
@@ -172,7 +198,7 @@ class DockRoutes(context: Context) {
         val row = requireNotNull(get(id))
         if (row.phase != DockRoute.Phase.Failed || row.saved || row.route == null) return@synchronized
         // 老候选可从其原始试查回执补齐页面标识，路线步骤须与原记录逐项一致。
-        val source = (app as MikaApp).remoteTasks.localTasks.get(row.trialTaskId ?: row.id.removePrefix("free:"))?.runId
+        val source = (app as MikaApp).remoteTasks.localTasksFor(prefix).get(row.trialTaskId ?: row.id.removePrefix("free:"))?.runId
         val route = if (row.route.terminalLabels.isEmpty() && source != null) {
             val store = com.wangzan101.mika.record.RunStore(app)
             if (store.summary(source)?.goal == row.goal) com.wangzan101.mika.core.replay.RouteRecorder.withReadCheckpoints(row.route, store.events(source), row.slots)
@@ -463,6 +489,7 @@ class DockRoutes(context: Context) {
     }
     /** 先持久化对应关系，再进普通 Mika 本机任务入口，服务启动时就能取到固定路线。 */
     private fun launch(row: DockRoute) = synchronized(lock) {
+        check(attached) { "已退出原空间，请重新打开卡片。" }
         put(row.copy(stopping = false, deleteAfterStop = false, lastAnswer = ""))
         try { tasks.start(row.demand(), requestId = row.taskId) }
         catch (e: Exception) { fail(row.taskId, e.localizedMessage ?: "无法启动 Mika") }

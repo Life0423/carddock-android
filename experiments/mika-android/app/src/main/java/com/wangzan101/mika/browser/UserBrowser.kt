@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.browser
 
 import com.wangzan101.mika.R
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import java.io.File
 
 /**
@@ -59,9 +61,9 @@ data class BrowserPage(
  * 关掉页面时交给任务接着用、不销毁;用户亲手摸页面([userTouched])时告诉借着它的任务。
  * 只在主线程调用。
  */
-class UserBrowser private constructor(private val app: Context) {
-    val sites: SiteRegistry = WebSites.registry(app)
-    private val dir = File(app.filesDir, "web")
+class UserBrowser private constructor(private val app: Context, private val profile: String) {
+    val sites: SiteRegistry = WebSites.registry(app, profile)
+    private val dir = File(app.filesDir, if (profile == WebTab.PROFILE) "web" else "web-$profile")
     val recent = RecentPages(dir)
     val favorites = BrowserFavorites(dir)
     val looks = SiteLooks(dir)
@@ -139,7 +141,7 @@ class UserBrowser private constructor(private val app: Context) {
             }
             sites.markLoggedIn(site)
             currentUrl()?.let(WebUrlPolicy::host)?.takeIf { it != site && BrowserFavorites.siteKey(it) == BrowserFavorites.siteKey(site) }?.let(sites::markLoggedIn)
-            WebTab.cookieManager().flush()
+            WebTab.cookieManager(profile).flush()
             Log.i(TAG, "browser login confirmed for $site ($state)")
             _notice.value = LOGGED_IN_NOTICE
             closePage()
@@ -155,6 +157,8 @@ class UserBrowser private constructor(private val app: Context) {
     }
 
     private fun load(url: String, login: String?): String? {
+        if (profile != WebSites.profile(app)) return "已切换账号，请重新打开浏览器。"
+        if (!WebSites.supported(profile)) return "请先更新系统 WebView，才能为不同账号分开保存登录状态。"
         refusal(url)?.let { return it }
         loginHost = login
         val t = tab ?: newTab().also {
@@ -311,7 +315,7 @@ class UserBrowser private constructor(private val app: Context) {
         return if (WebUrlPolicy.external(url) != null) tr(R.string.browser_external_link) else tr(R.string.browser_bad_scheme)
     }
 
-    private fun newTab(): WebTab = WebTab(wrapper, "browser${++tabCount}", OWNER).also { t ->
+    private fun newTab(): WebTab = WebTab(wrapper, "browser${++tabCount}", OWNER, profile = profile).also { t ->
         t.view.settings.apply {
             builtInZoomControls = true
             displayZoomControls = false
@@ -348,7 +352,7 @@ class UserBrowser private constructor(private val app: Context) {
             val url = tab.view.url ?: return
             if (!url.startsWith("http")) return
             recent.add(url, tab.view.title?.takeIf { it != url })
-            WebTab.cookieManager().flush()
+            WebTab.cookieManager(profile).flush()
             readName(tab, url)
             scheduleProbe(tab, 0)
         }
@@ -501,7 +505,18 @@ class UserBrowser private constructor(private val app: Context) {
 
         @Volatile private var instance: UserBrowser? = null
 
-        fun of(context: Context): UserBrowser =
-            instance ?: synchronized(this) { instance ?: UserBrowser(context.applicationContext).also { instance = it } }
+        /** 只在主线程换空间时调用，先卸载旧页面，杜绝短暂显示上一身份的页面。 */
+        fun detachPrevious(context: Context) {
+            val old = instance ?: return
+            if (old.app === context.applicationContext && old.profile == WebSites.profile(context)) return
+            old.closePage()
+            old.scope.cancel()
+            instance = null
+        }
+
+        fun of(context: Context): UserBrowser {
+            detachPrevious(context)
+            return instance ?: UserBrowser(context.applicationContext, WebSites.profile(context)).also { instance = it }
+        }
     }
 }

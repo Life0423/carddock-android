@@ -1,8 +1,10 @@
 package com.life0423.carddock.ai
 
 import android.content.Context
+import com.life0423.carddock.CardDockApplication
 import com.life0423.carddock.data.PrivateCipherFile
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.security.KeyStore
 import kotlinx.coroutines.Dispatchers
@@ -22,15 +24,22 @@ internal class ModelConfig(val endpoint: String, val model: String, val key: Str
 
 /** 使用 Android Keystore 的 AES-GCM 密钥，加密整份配置并原子写入私有目录。 */
 internal class ModelSettings(private val context: Context) {
-    private val file = PrivateCipherFile(File(context.filesDir, "model-v1.enc"), ALIAS)
+    private val container = (context.applicationContext as? CardDockApplication)?.container
+    private val owner = container?.workspace
+    // 私人密钥不随游客卡片转移。旧版的 model-v1.enc 未记录归属，保留原件，不自动使用。
+    private val profile = owner?.serviceProfile
+    private val alias = "carddock.model.v1.$profile"
+    private val file = PrivateCipherFile(File(context.filesDir, "$profile-model-v1.enc"), alias)
+    private val active get() = owner != null && owner === container?.workspace
+    private fun currentProfile() = profile?.takeIf { active } ?: throw IOException("空间已切换")
 
     suspend fun load(): ModelConfig? = withContext(Dispatchers.IO) {
-        access.withLock { file.read()?.let { Json.decodeFromString<ModelConfig>(it) } }
+        access.withLock { if (active) file.read()?.let { Json.decodeFromString<ModelConfig>(it) } else null }
     }
 
     suspend fun restorePhoneModel() = withContext(Dispatchers.IO) {
         access.withLock {
-            syncPhoneModel(context, file.read()?.let { Json.decodeFromString<ModelConfig>(it) }, restore = true)
+            syncPhoneModel(context, currentProfile(), file.read()?.let { Json.decodeFromString<ModelConfig>(it) }, restore = true)
         }
     }
 
@@ -41,22 +50,22 @@ internal class ModelSettings(private val context: Context) {
             key.none { it.isWhitespace() || it.isISOControl() })
         val config = ModelConfig(address.toASCIIString(), model.trim(), key)
         access.withLock {
+            val scope = currentProfile()
             file.write(Json.encodeToString(ModelConfig.serializer(), config))
-            syncPhoneModel(context, config)
+            syncPhoneModel(context, scope, config)
         }
         ModelSummary(config.endpoint, config.model)
     }
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         access.withLock {
-            syncPhoneModel(context, null)
+            syncPhoneModel(context, currentProfile(), null)
             file.delete()
-            KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(ALIAS) }
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
         }
     }
 
     private companion object {
-        const val ALIAS = "carddock.model.v1"
         // 助手读取配置时可能正好切换到设置页。读取不可移除写入中的 AtomicFile 临时文件。
         val access = Mutex()
     }

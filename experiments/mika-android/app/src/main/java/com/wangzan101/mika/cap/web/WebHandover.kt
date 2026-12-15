@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.cap.web
 
 import android.content.Context
@@ -79,11 +80,13 @@ object WebHandover {
     }
 
     /** 设置页「打开登录」:在主屏打开一个看得见的标签,用户自己登录,点「完成」结束。主线程调用。 */
-    fun showLogin(context: Context, host: String, onDone: (String) -> Unit = { WebSites.registry(context).markLoggedIn(it) }): Boolean {
+    fun showLogin(context: Context, host: String, onDone: (String) -> Unit = WebSites.registry(context)::markLoggedIn): Boolean {
         if (_session.value != null) return false
+        val profile = WebSites.profile(context)
+        if (!WebSites.supported(profile)) return false
         val url = "https://${host.trim().removePrefix("https://").removePrefix("http://").trimEnd('/')}/"
         if (WebUrlPolicy.checkNavigable(url) != null) return false
-        val tab = WebTab(context.applicationContext, "login", "settings")
+        val tab = WebTab(context.applicationContext, "login", "settings", profile = profile)
         tab.view.loadUrl(url)
         _session.value = Session(tab, null, null, null, -1) { action ->
             if (action != Action.Done) {
@@ -96,7 +99,7 @@ object WebHandover {
             fun finish(host: String?, state: LoginState) {
                 if (!decided.compareAndSet(false, true)) return
                 if (host != null && state != LoginState.SignedOut) onDone(host)
-                end()
+                end(tab = tab)
             }
             LoginProbe.probe(tab) { host, state -> finish(host, state) }
             main.postDelayed({ finish(fallback, LoginState.Unknown) }, CONFIRM_WAIT_MS)

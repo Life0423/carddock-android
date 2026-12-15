@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.RunPhase
+import com.life0423.carddock.data.textReadings
 import com.life0423.carddock.platform.CAINIAO_PACKAGE
 import kotlin.math.ceil
 
@@ -25,6 +26,8 @@ internal data class SpaceCaption(
     val timestamp: String?,
     val actionNote: String?,
 )
+
+internal fun CardRecord.previewField() = textReadings.firstOrNull()
 
 internal fun CardRecord.spaceCaption(
     fallback: Boolean,
@@ -36,7 +39,8 @@ internal fun CardRecord.spaceCaption(
 ): SpaceCaption {
     page?.widget?.let { return SpaceCaption(it.appName, null, null, null) }
     val pending = if (refreshPendingAt != null && !latestPhase().isBusy()) "本次待检查" else latestPhase().takeUnless { it == RunPhase.IDLE || it == RunPhase.SUCCEEDED }?.label()
-    val field = snapshot?.fields?.firstOrNull()
+    val readings = textReadings
+    val field = readings.firstOrNull()
     val wideWidget = widget && singleColumn
     val source = when {
         widget -> "菜鸟物流组件"
@@ -47,8 +51,8 @@ internal fun CardRecord.spaceCaption(
     val result = if (expanded && field != null) "${field.label} · ${field.value}" else field?.value
     val summary = when {
         fallback && pending != null -> pending
-        fallback -> snapshot?.fields?.getOrNull(1)
-            ?.takeUnless { it.key == "photo" || it.key == "reviewSummary" }
+        fallback -> readings.getOrNull(1)
+            ?.takeUnless { it.key == "reviewSummary" }
             ?.let { "${it.label} · ${it.value}" }
         wideWidget -> source
         else -> result ?: source

@@ -1,6 +1,7 @@
 package com.life0423.carddock.ai
 
 import android.content.Context
+import com.wangzan101.mika.task.DockRoutes
 import com.wangzan101.mika.core.model.Capabilities
 import com.wangzan101.mika.core.model.ModelRole
 import com.wangzan101.mika.settings.ProviderConfig
@@ -8,11 +9,13 @@ import com.wangzan101.mika.settings.ProviderPresets
 import com.wangzan101.mika.settings.ProviderStore
 
 /** 将用户在「我的」保存的模型交给同进程助手，恢复时复用已同步的配置。 */
-internal fun syncPhoneModel(context: Context, config: ModelConfig?, restore: Boolean = false) {
-    val bridge = context.getSharedPreferences("carddock_model_bridge", Context.MODE_PRIVATE)
+internal fun syncPhoneModel(context: Context, profile: String, config: ModelConfig?, restore: Boolean = false) {
+    val bridge = context.getSharedPreferences("$profile-model-bridge", Context.MODE_PRIVATE)
     val previous = bridge.getString("provider", null)
-    if (restore && previous != null && !bridge.getBoolean("pending", false)) return
+    if (config == null && previous == null) return
     val store = ProviderStore.get(context)
+    if ((context.applicationContext as DockRoutes.Host).serviceProfile != profile) return
+    if (restore && config != null && previous != null && store.hasKey(previous) && !bridge.getBoolean("pending", false)) return
     if (config == null) {
         previous?.let(store::removeProvider)
         bridge.edit().clear().apply()

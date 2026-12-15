@@ -13,31 +13,40 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.input.pointer.pointerInput
+import com.life0423.carddock.ui.FullScreenDialog
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -94,16 +104,29 @@ val LocalAnimatedVisibilityScope = compositionLocalOf<AnimatedVisibilityScope?> 
 /** 安全附加 `sharedBounds` 共享元素修饰符，脱离转场上下文时静默降级。 */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun Modifier.dockSharedContainer(key: String): Modifier {
+fun Modifier.dockSharedContainer(key: String?, deck: Boolean = false): Modifier {
     val shared = LocalSharedTransitionScope.current
     val animated = LocalAnimatedVisibilityScope.current
-    if (shared == null || animated == null) return this
+    if (key == null || shared == null || animated == null) return this
     return with(shared) {
-        this@dockSharedContainer.sharedBounds(
-            sharedContentState = rememberSharedContentState(key = key),
-            animatedVisibilityScope = animated,
-            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-        )
+        val state = rememberSharedContentState(key = key)
+        if (deck) {
+            // 翻页器和图标栏保持最终布局，转场只缩放图层。短暂交叠，避免两张纸同时消失。
+            this@dockSharedContainer.sharedBounds(
+                sharedContentState = state,
+                animatedVisibilityScope = animated,
+                resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.FillWidth, Alignment.TopCenter),
+                boundsTransform = { _, _ -> tween(272, easing = FastOutSlowInEasing) },
+                enter = fadeIn(tween(148, delayMillis = 24)),
+                exit = fadeOut(tween(156)),
+            )
+        } else {
+            this@dockSharedContainer.sharedBounds(
+                sharedContentState = state,
+                animatedVisibilityScope = animated,
+                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            )
+        }
     }
 }
 
@@ -446,10 +469,8 @@ fun DockEditorialSubNav(
     }
 }
 
-/**
- * 贴底式极简磨砂质感导航栏：
- * 取代漂浮大圆胶囊，避免与助手页底部输入框形成“双层胶囊叠罗汉”，稳重贴合系统手势导航条。
- */
+/** 底栏与系统手势区域相接，选中图标轻轻上浮。 */
+
 @Composable
 fun DockFloatingBottomBar(
     items: List<DockNavItem>,
@@ -467,33 +488,29 @@ fun DockFloatingBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 8.dp),
+                    .heightIn(min = 62.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val haptics = LocalHapticFeedback.current
                 items.forEachIndexed { index, item ->
                     val active = index == selectedIndex
                     val tint by animateColorAsState(
-                        targetValue = if (active) DockColors.Text else DockColors.Muted.copy(alpha = 0.72f),
+                        targetValue = if (active) DockColors.Accent else DockColors.Muted,
                         animationSpec = DockMotion.ColorTween,
                         label = "dock_tab_tint",
                     )
                     val iconScale by animateFloatAsState(
-                        targetValue = if (active) 1.08f else 1f,
+                        targetValue = if (active) 1.12f else 1f,
                         animationSpec = DockMotion.PressSpring,
                         label = "dock_tab_icon_scale",
                     )
-                    val pillWidth by animateDpAsState(
-                        targetValue = if (active) 42.dp else 0.dp,
-                        animationSpec = DockMotion.SwitchSpring,
-                        label = "dock_tab_pill_width",
-                    )
+
                     val interaction = remember { MutableInteractionSource() }
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .height(50.dp)
+                            .heightIn(min = 52.dp)
                             .dockPressable(interaction, pressedScale = 0.94f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(
@@ -514,22 +531,15 @@ fun DockFloatingBottomBar(
                             modifier = Modifier.height(26.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (pillWidth > 1.dp) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(pillWidth)
-                                        .height(26.dp)
-                                        .clip(CircleShape)
-                                        .background(DockColors.Text.copy(alpha = if (DockColors.isDark) 0.12f else 0.06f)),
-                                )
-                            }
+
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = null,
                                 tint = tint,
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(22.dp)
                                     .graphicsLayer {
+                                        translationY = (1f - iconScale) * 12.dp.toPx()
                                         scaleX = iconScale
                                         scaleY = iconScale
                                     },
@@ -539,7 +549,7 @@ fun DockFloatingBottomBar(
                         Text(
                             text = item.label,
                             color = tint,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                         )
@@ -557,9 +567,24 @@ data class DockNavItem(
     val icon: ImageVector,
 )
 
+/** 系统对话框在打孔屏横屏下会偏移并遮挡底部按钮。沿用全屏窗口，只在安全区内放内容。 */
+@Composable
+private fun CenteredDialog(onDismiss: () -> Unit, content: @Composable (compact: Boolean) -> Unit) {
+    FullScreenDialog(onDismissRequest = onDismiss) {
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.34f))
+                .pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
+            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
+                // 横屏键盘开启后可用高度可能只剩一行输入框和一行操作。
+                content(maxHeight < 200.dp)
+            }
+        }
+    }
+}
+
 /**
- * 统一的现代极简弹窗容器：取代原生 Material 3 毛坯 AlertDialog，
- * 具备清晰字阶、克制发丝边框、等宽双操作按钮（柔和灰次操作 + 深墨主操作 / 警示红破坏操作）。
+ * 短屏和大字号时只滚动正文，确认与取消保持可达。
+ * 内容槽由外层统一滚动；需要懒加载的列表要单独约束最大高度。
  */
 @Composable
 fun DockDialog(
@@ -575,15 +600,12 @@ fun DockDialog(
     onDismiss: (() -> Unit)? = onDismissRequest,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    CenteredDialog(onDismissRequest) { compact ->
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 16.dp)
-                .widthIn(max = 380.dp),
+                .padding(horizontal = 24.dp, vertical = if (compact) 2.dp else 16.dp)
+                .widthIn(max = 380.dp)
+                .fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
             color = DockColors.Surface,
             contentColor = DockColors.Text,
@@ -593,27 +615,31 @@ fun DockDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 20.dp, vertical = if (compact) 4.dp else 20.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp),
             ) {
-                if (!title.isNullOrBlank()) {
-                    Text(
-                        text = title,
-                        fontSize = 18.sp,
-                        lineHeight = 24.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = DockColors.Text,
-                    )
+                Column(
+                    Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!title.isNullOrBlank()) {
+                        Text(
+                            text = title,
+                            fontSize = 18.sp,
+                            lineHeight = 24.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DockColors.Text,
+                        )
+                    }
+                    if (!message.isNullOrBlank()) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DockColors.Muted,
+                        )
+                    }
+                    content?.invoke(this)
                 }
-                if (!message.isNullOrBlank()) {
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = DockColors.Muted,
-                    )
-                }
-                content?.invoke(this)
-                Spacer(Modifier.height(2.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -634,7 +660,7 @@ fun DockDialog(
                             border = BorderStroke(0.6.dp, DockColors.Outline),
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                Text(dismissText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Text(dismissText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
                             }
                         }
                     }
@@ -667,7 +693,7 @@ fun DockDialog(
                             disabledContentColor = DockColors.Muted,
                         ),
                     ) {
-                        Text(confirmText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(confirmText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     }
                 }
             }

@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.ui
 
 import com.wangzan101.mika.i18n.AppLanguage
@@ -92,6 +93,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val host = application as? com.wangzan101.mika.task.DockRoutes.Host
+        if (host != null) {
+            val previous = savedInstanceState?.getString(OWNER)
+            if ((savedInstanceState != null && previous != host.serviceProfile) || !host.bindAssistant(this)) {
+                finish()
+                return
+            }
+            owner = host.serviceProfile
+        }
         requestedConversation = intent.getStringExtra(EXTRA_OPEN_CONVERSATION)
         val pendingShare = (application as MikaApp).sharedDrafts.read()
         val restoringAcceptedShare = savedInstanceState != null && intent.action == Intent.ACTION_SEND && pendingShare != null &&
@@ -124,8 +134,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var owner: String? = null
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        owner?.let { outState.putString(OWNER, it) }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (owner != (application as? com.wangzan101.mika.task.DockRoutes.Host)?.serviceProfile) {
+            finish()
+            return
+        }
         setIntent(intent)
         requestedConversation = intent.getStringExtra(EXTRA_OPEN_CONVERSATION)
         requestedSharedDraft?.let { (application as MikaApp).sharedDrafts.discard(it.draft.image) }
@@ -175,6 +196,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (isFinishing) return
         // 用户先前点了「完全退出」:打开 Mika 就回来,胶囊和退出时略过的启动工作在这里补上
         com.wangzan101.mika.quit.MikaQuit.resume(this)
         monitor.start()
@@ -186,11 +208,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isFinishing) return
         monitor.refresh()
     }
 
     override fun onStop() {
-        monitor.stop()
+        if (::monitor.isInitialized) monitor.stop()
         super.onStop()
     }
 
@@ -264,6 +287,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_CONVERSATION = "open_conversation"
+        private const val OWNER = "assistant.serviceProfile"
         private const val TAG = "MikaMain"
     }
 }
@@ -472,7 +496,7 @@ private fun MikaRoot(
             val registry = remember { WebSites.registry(context) }
             val sites by registry.entries.collectAsState()
             val webSites = WebSitesState(
-                sites = sites,
+                sites = if (WebSites.supported(WebSites.profile(context))) sites else emptyList(),
                 onOpenLogin = { WebHandover.showLogin(context, it) },
                 onLogout = { WebSites.login(context).logout(it) },
                 onLogoutAll = { WebSites.logoutAll(context) },

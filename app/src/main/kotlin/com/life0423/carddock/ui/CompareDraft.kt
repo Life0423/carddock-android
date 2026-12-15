@@ -1,6 +1,7 @@
 package com.life0423.carddock.ui
 
 import android.content.Context
+import com.life0423.carddock.data.LocalSpace
 import android.net.Uri
 import com.life0423.carddock.ai.CompareMember
 import com.life0423.carddock.ai.ComparePlan
@@ -44,10 +45,14 @@ internal data class CompareDraft(
     val name: String = "",
     val groupId: String? = null,
     val updatedAt: Long = 0,
+    val unsent: String = "",
+    val inputOrigin: String? = null,
 ) {
+    val firstInput get() = prompts.isEmpty() && plan == null && entries.isEmpty() && groupId == null
+
     fun start(): CompareDraft {
         val understood = requireNotNull(plan)
-        return copy(entries = understood.members.map { CompareEntry(it) }, cursor = 0,
+        return copy(entries = understood.members.map { CompareEntry(it) }, cursor = 0, unsent = "", inputOrigin = null,
             name = understood.goal.take(30))
     }
 
@@ -75,11 +80,22 @@ internal data class CompareDraft(
 }
 
 /** 未完成的组和封面都留在草稿内。最终提交后，封面文件的所有权转给真实卡片。 */
-internal class CompareDrafts(context: Context) {
-    private val prefs = context.getSharedPreferences("compare-creation-v1", Context.MODE_PRIVATE)
+internal class CompareDrafts(context: Context, space: LocalSpace = LocalSpace.Original) {
+    private val prefs = space.preferences(context, "compare-creation-v1")
     private val coverDir = File(context.filesDir, "mika-covers")
     fun load(id: String) = prefs.getString(id, null)?.let { Json.decodeFromString<CompareDraft>(it) } ?: CompareDraft(id)
     fun history() = prefs.all.keys.map(::load).sortedByDescending { it.updatedAt }
+    /** 只自动带回从同一入口写的第一条草稿。已发出的会话由用户从历史选择。 */
+    fun resume(id: String, origin: String?): String {
+        if (origin == null || prefs.contains(id)) return id
+        return history().firstOrNull { it.firstInput && it.inputOrigin == origin && it.unsent.isNotBlank() }?.id ?: id
+    }
+
+    fun edit(draft: CompareDraft, text: String, origin: String?): CompareDraft {
+        val next = draft.copy(unsent = text, inputOrigin = if (draft.firstInput) draft.inputOrigin ?: origin else null)
+        if (next.firstInput && text.isBlank()) prefs.edit().remove(next.id).apply() else save(next)
+        return next
+    }
     fun save(draft: CompareDraft) {
         prefs.edit().putString(draft.id, Json.encodeToString(draft.copy(updatedAt = System.currentTimeMillis()))).apply()
     }

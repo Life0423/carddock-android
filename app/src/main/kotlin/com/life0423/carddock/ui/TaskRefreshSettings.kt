@@ -2,9 +2,7 @@ package com.life0423.carddock.ui
 
 import android.app.TimePickerDialog
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
@@ -69,8 +67,7 @@ internal fun TaskRefreshSettings(card: CardRecord, actions: PrototypeActions, on
                     CardRefreshSchedule(hour, minute, if (mode == 2) days.toSet() else emptySet()))
                 editing = false
             }) {
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 DockSegmentedToggle(listOf("关闭", "每天", "每周"), mode, { mode = it })
                 if (mode == 2) {
                     Text("选择刷新日（可多选）", color = DockColors.Muted, fontSize = 13.sp)

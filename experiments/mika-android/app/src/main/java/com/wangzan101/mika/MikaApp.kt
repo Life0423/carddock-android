@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika
 
 import com.wangzan101.mika.record.DetailedTraces
@@ -13,6 +14,7 @@ import android.util.Log
 import com.wangzan101.mika.chat.AndroidBranchWorkspace
 import com.wangzan101.mika.chat.ConversationDeleter
 import com.wangzan101.mika.chat.ConversationStore
+import com.wangzan101.mika.task.DockRoutes
 import com.wangzan101.mika.chat.SharedDraftStore
 import com.wangzan101.mika.core.cap.sandbox.SandboxStatus
 import com.wangzan101.mika.cap.sandbox.AndroidSandbox
@@ -20,6 +22,9 @@ import com.wangzan101.mika.cap.sandbox.Attachments
 import com.wangzan101.mika.ui.AttachFiles
 import com.wangzan101.mika.cap.sandbox.ShareExporter
 import com.wangzan101.mika.cap.web.WebFiles
+import com.wangzan101.mika.cap.web.WebHandover
+import com.wangzan101.mika.cap.web.WebSites
+import com.wangzan101.mika.browser.UserBrowser
 import com.wangzan101.mika.cap.sandbox.RuntimePreparer
 import com.wangzan101.mika.cap.sandbox.SandboxDirs
 import com.wangzan101.mika.cap.sandbox.SandboxState
@@ -51,6 +56,7 @@ import com.wangzan101.mika.ui.TaskActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
@@ -91,12 +97,8 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
 
     val remoteTasks by lazy { RemoteTaskHub(this) }
 
-    /** 微信渠道：凭证、监听和渠道适配器整个进程一份；任务仍由 TaskService 执行。 */
-    val wechat by lazy {
-        com.wangzan101.mika.wechat.WechatRuntime(this,
-            com.wangzan101.mika.wechat.WechatStore(java.io.File(filesDir, "wechat"),
-                com.wangzan101.mika.settings.KeystoreKeyCipher("mika-wechat-account")))
-    }
+    /** 微信绑定和收件位置跟随服务身份，不能随带入的卡片一起移交。 */
+    val wechat: com.wangzan101.mika.wechat.WechatRuntime get() = session.wechat
 
     /** 本机授权的主屏唤醒/解锁；电脑连接和无人值守定时任务共用同一条确定性流程。 */
     val deviceAccess by lazy { com.wangzan101.mika.device.AndroidDeviceAccess(this) { phone.hub.shell.value } }
@@ -105,18 +107,26 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
      * 电脑连接(MCP):开关、访问令牌(和服务商的 Key 一样加密存)、监听。局域网那种默认关着;
      * USB 那种由电脑经 adb 打开,只到这次关机为止(开机编号和 shell 里 `settings get global boot_count` 读到的一样)。
      */
+    val phoneHistory = com.wangzan101.mika.task.ActivePhoneHistory {
+        session.takeIf { it.profile != DockRoutes.Host.DETACHED }?.history
+    }
+
+    val historySettings get() = session.historySettings
+
+    private val connectionSettings by lazy {
+        com.wangzan101.mika.settings.McpSettings(java.io.File(filesDir, "settings"),
+            com.wangzan101.mika.settings.KeystoreKeyCipher("mika-mcp-token"))
+    }
+
     val mcp by lazy {
         val settingsDir = java.io.File(filesDir, "settings")
-        val settings = com.wangzan101.mika.settings.McpSettings(settingsDir, com.wangzan101.mika.settings.KeystoreKeyCipher("mika-mcp-token"))
-        val history = com.wangzan101.mika.task.PhoneHistory(conversations, com.wangzan101.mika.record.RunStore(this), detailedTraces.store,
-            allowed = { settings.historyEnabled.value }, live = { remoteTasks.list(100) })
-        com.wangzan101.mika.mcp.McpRuntime(this, settings,
+        com.wangzan101.mika.mcp.McpRuntime(this, connectionSettings,
             com.wangzan101.mika.settings.McpUsbSettings(settingsDir,
                 bootId = { android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.BOOT_COUNT) ?: "null" },
                 infoFile = { getExternalFilesDir(null)?.let { java.io.File(it, com.wangzan101.mika.core.mcp.McpUsb.INFO_FILE) } }),
             remoteTasks, deviceAccess,
             com.wangzan101.mika.settings.RelaySettings(settingsDir, com.wangzan101.mika.settings.KeystoreKeyCipher("mika-remote-relay")),
-            history)
+            phoneHistory)
     }
     val childRuns by lazy { FileChildRunStore(java.io.File(filesDir, "children-v3.json")) }
 
@@ -153,19 +163,19 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
     }
 
     /** 记忆、个人技能、开关与结果卡片提示。 */
-    override val memory: MemoryRuntime by lazy { MemoryRuntime(this) }
+    override val memory: MemoryRuntime get() = session.memory
 
     /** 本机的 token 用量账本:经模型配置建出的每个模型的每次调用都记在这里。 */
     val usage: UsageLedger by lazy { UsageLedger(java.io.File(filesDir, "usage-v1.json")) }
 
     /** 模型配置与 Key;建出的模型都套上计量,记到 [usage]。 */
-    override val providers: ProviderStore by lazy { ProviderStore.create(this, usage, "Mika/${BuildConfig.VERSION_NAME}") }
+    override val providers: ProviderStore get() = session.providers
 
     /** 语音转文字的选择:整个进程一份,设置页改了输入框立刻看得到(两份实例互相看不到对方的 set)。 */
     val speech: com.wangzan101.mika.voice.SpeechSettings by lazy { com.wangzan101.mika.voice.SpeechSettings.get(this) }
 
     /** 语音输入的入口,输入框和悬浮胶囊共用。 */
-    val voice: com.wangzan101.mika.voice.VoiceInput by lazy { com.wangzan101.mika.voice.VoiceInput(this, speech, providers) }
+    val voice: com.wangzan101.mika.voice.VoiceInput get() = session.voice
 
     /** 用 ChatGPT 登录:跑在 App 的作用域里,期间开前台服务撑住进程(见 [com.wangzan101.mika.settings.ChatGptSignIns])。 */
     val chatGptSignIn by lazy {
@@ -175,7 +185,7 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
     }
 
     /** 经验路线。 */
-    override val routes: FileRouteStore by lazy { FileRouteStore.create(this) }
+    override val routes: FileRouteStore get() = session.routes
 
     /** 异常退出后留下的系统改动的恢复;在跑的任务登记在这里。 */
     override val taskRecovery: TaskRecovery by lazy { TaskRecovery(this, phone.sharedShell) }
@@ -185,11 +195,7 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
     val outbox: Outbox by lazy { Outbox(FileOutboxStore(java.io.File(filesDir, "outbox-v3.json"))) }
 
     /** 同对话下一件任务的持久队列:用户明确排队的和引导 fallback 都在这里,任务服务与界面共用。 */
-    val followUpQueue: com.wangzan101.mika.task.FollowUpQueue by lazy {
-        com.wangzan101.mika.task.FollowUpQueue(
-            com.wangzan101.mika.task.FileFollowUpQueueStore(java.io.File(filesDir, "followups-v1.json")),
-        )
-    }
+    val followUpQueue get() = session.followUps
 
     /** 没结束的运行的善后(标中断、补送、告知):进程里只做一次,App 启动和任务服务启动都调它。 */
     val runRecovery: RunRecovery by lazy {
@@ -198,7 +204,12 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
             TaskService.ensureChannels(app)
             TaskService.notifyDelivery(app, delivery, TaskService.nextResultId())
         }
-        RunRecovery(runStore, outbox, { id -> if (id == LocalChannel.ID) local else wechat.channelFor(id) }, object : TriggerOutcomes {
+        // 旧版运行账本没有渠道绑定身份。卡坞不能拿当前登录者的微信代发旧回复。
+        RunRecovery(runStore, outbox, { id -> when {
+            id == LocalChannel.ID -> local
+            app is DockRoutes.Host -> null
+            else -> wechat.channelFor(id)
+        } }, object : TriggerOutcomes {
             override fun interrupted(key: String, reason: String) = TriggerRuntime.interrupted(app, key, reason)
             override fun delivered(key: String) = TriggerRuntime.delivered(app, key)
             override fun actionFailed(key: String, reason: String) = TriggerRuntime.actionFailed(app, key, reason)
@@ -217,16 +228,98 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
     /** 沙箱状态:安装服务更新的,设置页与 Agent 看到的是同一份。 */
     override val sandboxState: SandboxState by lazy { SandboxState(this) }
 
-    /** 对话记录:整个进程一份,任务服务、聊天界面、结果卡片的按钮共用。 */
-    val conversations: ConversationStore by lazy { ConversationStore(this) }
+    /** 切号时同时换掉对话、提供商和持有密钥的语音入口。单独运行助手时沿用原目录。 */
+    private inner class AssistantSession(val prefix: String?, val profile: String?) {
+        private val home = profile?.let { java.io.File(filesDir, "assistant/$it") } ?: filesDir
+        val historySettings by lazy {
+            if (profile == null) connectionSettings else
+                com.wangzan101.mika.settings.McpSettings(java.io.File(home, "settings"),
+                    com.wangzan101.mika.settings.KeystoreKeyCipher("$profile-mika-mcp-token"))
+        }
+        val history by lazy {
+            com.wangzan101.mika.task.PhoneHistory(conversations,
+                com.wangzan101.mika.record.RunStore(this@MikaApp), detailedTraces.store,
+                allowed = { session === this && historySettings.historyEnabled.value },
+                live = { if (prefix == null) remoteTasks.list(100) else remoteTasks.localTasksFor(prefix).list(100) })
+        }
+        val memory by lazy {
+            val key = profile?.let { "$it-${MemoryRuntime.KEY_ALIAS}" } ?: MemoryRuntime.KEY_ALIAS
+            MemoryRuntime(this@MikaApp, home, key, conversations)
+        }
+        val routes by lazy { FileRouteStore(java.io.File(home, FileRouteStore.DIR)) }
+        val followUps by lazy {
+            // 带入游客空间会保留对话 ID。待发送的指令与草稿仍归原来的身份。
+            val name = profile?.let { "$it-dock-followups-v1.json" } ?: "followups-v1.json"
+            com.wangzan101.mika.task.FollowUpQueue(
+                com.wangzan101.mika.task.FileFollowUpQueueStore(java.io.File(filesDir, name)),
+            )
+        }
+        val conversations by lazy {
+            if (prefix == null) ConversationStore(this@MikaApp)
+            else ConversationStore(java.io.File(filesDir, prefix + "dock-conversations"))
+        }
+        val providers by lazy {
+            ProviderStore.create(this@MikaApp, usage, "Mika/${BuildConfig.VERSION_NAME}", profile)
+        }
+        val voice by lazy { com.wangzan101.mika.voice.VoiceInput(this@MikaApp, speech, providers) }
+        val chatScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val drafts by lazy { SharedDraftStore(java.io.File(home, "shared-drafts")) }
+        val dirs by lazy { SandboxDirs(this@MikaApp) }
+        val screens by lazy { com.wangzan101.mika.chat.UserScreenFiles(dirs) }
+        val deleter by lazy { createDeleter(conversations, dirs) }
+        val chat by lazy { createChat(this) }
+        private val channel = lazy {
+            val name = profile?.let { "$it-" }.orEmpty()
+            com.wangzan101.mika.wechat.WechatRuntime(this@MikaApp,
+                com.wangzan101.mika.wechat.WechatStore(java.io.File(filesDir, name + "wechat"),
+                    com.wangzan101.mika.settings.KeystoreKeyCipher(name + "mika-wechat-account")), profile = profile)
+        }
+        val wechat by channel
+
+        fun release() {
+            chatScope.cancel()
+            if (channel.isInitialized()) wechat.detach()
+        }
+    }
+
+    private var currentSession: AssistantSession? = null
+    private val session: AssistantSession
+        @Synchronized get() {
+            val host = this as? DockRoutes.Host
+            val prefix = host?.routePrefix
+            val profile = host?.let { it.serviceProfile ?: DockRoutes.Host.DETACHED }
+            currentSession?.takeIf { it.prefix == prefix && it.profile == profile }?.let { return it }
+            currentSession?.release()
+            return AssistantSession(prefix, profile).also { currentSession = it }
+        }
+
+    /** 由宿主在主线程挂载和卸载空间。未选择身份时不启动渠道或处理原先的闹钟。 */
+    protected fun bindAssistantSpace() {
+        val active = session
+        UserBrowser.detachPrevious(this)
+        WebHandover.session.value?.tab?.let { tab ->
+            if (tab.profile != WebSites.profile(this)) WebHandover.end(tab = tab)
+        }
+        scope.launch(Dispatchers.IO) {
+            if (active.profile != DockRoutes.Host.DETACHED) active.wechat.ensureRunning()
+            runCatching {
+                TriggerRuntime.syncTimeZone(this@MikaApp)
+                TriggerRuntime.rearm(this@MikaApp)
+            }.onFailure { Log.w("MikaTrigger", "could not restore schedules for current space", it) }
+        }
+    }
+
+    val conversations: ConversationStore get() = session.conversations
 
     /** 最近一次系统分享尚未发送的草稿和它的私有图片副本。 */
-    val sharedDrafts: SharedDraftStore by lazy { SharedDraftStore(java.io.File(filesDir, "shared-drafts")) }
+    val sharedDrafts: SharedDraftStore get() = session.drafts
 
     /** 删对话(侧栏长按):停掉它的当前任务并删工作区,保留定时任务。 */
-    val conversationDeleter: ConversationDeleter by lazy {
+    val conversationDeleter: ConversationDeleter get() = session.deleter
+
+    private fun createDeleter(conversations: ConversationStore, dirs: SandboxDirs): ConversationDeleter {
         val app = this
-        ConversationDeleter(
+        return ConversationDeleter(
             conversations, taskState.activeConversations,
             forgetRemoteTasks = { id ->
                 if (com.wangzan101.mika.core.remote.RemoteTaskService.isConversation(id)) remoteTasks.forget(id)
@@ -235,13 +328,13 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
             schedulesOf = { id -> TriggerRuntime.list(app).filter { it.threadId == id }.map { it.id } },
             deleteWorkspace = { id ->
                 // 工作区里有附件、用户发来的屏幕、任务写的文件;沙箱里的命令碰得到这里,和命令、导入、重置互斥着删
-                SandboxDirs(app).deleteWorkspace(id)
+                dirs.deleteWorkspace(id)
             },
         )
     }
 
     /** 用户发来的屏幕(跟着各自的对话存在工作区里)。 */
-    val userScreens: com.wangzan101.mika.chat.UserScreenFiles by lazy { com.wangzan101.mika.chat.UserScreenFiles(this) }
+    val userScreens get() = session.screens
 
     /** 全局的询问 / 自主:整个进程一份,设置页和各任务共用。 */
     val approvals: ApprovalStore by lazy { ApprovalStore(java.io.File(filesDir, "approvals.json")) }
@@ -268,11 +361,18 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
     /** 浮在别的 App 上的悬浮胶囊。 */
     val capsule: CapsuleController by lazy { CapsuleController(this, taskState, foreground, resources.takeoverQueue) }
 
-    /** 对话页的状态跟进程走:界面关了再打开,正在跑的任务的步骤还在。 */
-    val chat: ChatViewModel by lazy {
+    /** 同一身份重开界面保留进度。旧会话持有自己的库和队列，不能通过延迟操作切到新身份。 */
+    val chat: ChatViewModel get() = session.chat
+
+    private fun createChat(owner: AssistantSession): ChatViewModel {
         val app = this
-        ChatViewModel(
-            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        val scope = owner.chatScope
+        val followUpQueue = owner.followUps
+        val sharedDrafts = owner.drafts
+        val conversationDeleter = owner.deleter
+        val memory = owner.memory
+        return ChatViewModel(
+            scope,
             taskState.state,
             taskState.takeoverStage,
             object : TaskActions {
@@ -281,7 +381,7 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
                 override fun enqueueFollowUp(conversationId: String, messageId: String, text: String, startIfIdle: Boolean) =
                     TaskService.enqueueFollowUp(app, conversationId, messageId, text, startIfIdle = startIfIdle)
                 override fun cancelFollowUp(conversationId: String, messageId: String): Boolean =
-                    app.followUpQueue.cancel(messageId) != null
+                    followUpQueue.cancel(messageId) != null
                 override fun drainFollowUps(conversationId: String) = TaskService.drainFollowUps(app, conversationId)
                 override fun withdrawSteer(conversationId: String, messageId: String) = taskState.run(conversationId)?.withdrawSteer(messageId) ?: false
                 override fun cancel() = TaskService.cancel(app)
@@ -308,7 +408,7 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
                 override fun declineIn(conversationId: String, key: Int) { key(conversationId)?.let { TaskService.decline(app, key, it) } }
                 override fun unmuteIn(conversationId: String) { taskState.run(conversationId)?.unmute() }
             },
-            conversations,
+            owner.conversations,
             followUps = followUpQueue.changes,
             serviceBusy = taskState.busy,
             appLabel = { ConfirmationNotifier.appLabel(app, it) },
@@ -325,8 +425,8 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
             runGoal = { taskState.run(it)?.goal },
             runState = { taskState.run(it)?.state },
             runNotes = memory.notes,
-            learning = AppLearningActions(app, memory),
-            memoryItems = memory.items(),
+            learning = AppLearningActions(app, memory, owner.conversations),
+            memoryItems = memory.items(scope),
             // 附件进对话的工作区,不需要运行环境已准备好:设备支持就给附件按钮
             sandboxReady = SandboxState.get(app).status.map { it !is SandboxStatus.Unsupported }
                 .stateIn(scope, SharingStarted.Eagerly, SandboxState.get(app).status.value !is SandboxStatus.Unsupported),
@@ -336,7 +436,7 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
             summarizing = taskState.summarizing,
             importAttachments = { id, uris ->
                 val sandbox = AndroidSandbox(app, SandboxState.get(app))
-                val dirs = SandboxDirs(app)
+                val dirs = owner.dirs
                 Attachments.importInto(app, uris.map(Uri::parse), dirs.workspace(id), dirs.gate, dirs.tree, sandbox::freeBytes) { sandbox.workspaceBytes(id) }
             },
             describeAttachments = { uris -> AttachFiles.describe(app, uris) },
@@ -387,10 +487,10 @@ open class MikaApp : Application(), WebOwner, SandboxOwner, TaskEnvironment.Owne
         scope.launch { taskRecovery.recover() }
         // 上次进程被杀时没结束的运行:现在就标为中断并告知,不等任务服务起来
         if (!quit) runRecovery.recover().let { if (it.isNotEmpty()) Log.w("MikaTask", "${it.size} runs interrupted by process restart") }
-        // 用户已绑定并打开微信渠道时恢复监听；完全退出期间由各运行入口统一拒绝补起
-        wechat.ensureRunning()
-        // 先对一下设备时区;退出期间不排闹钟,重新打开时再补排
-        if (!quit) scope.launch(Dispatchers.IO) { runCatching { TriggerRuntime.syncTimeZone(this@MikaApp); TriggerRuntime.rearm(this@MikaApp) } }
+        if (this !is DockRoutes.Host) {
+            wechat.ensureRunning()
+            if (!quit) scope.launch(Dispatchers.IO) { runCatching { TriggerRuntime.syncTimeZone(this@MikaApp); TriggerRuntime.rearm(this@MikaApp) } }
+        }
         // 给电脑跑的「经 USB 连接」脚本;顺带清掉上次开机留下的 USB 连接信息
         scope.launch(Dispatchers.IO) { runCatching { mcp.writeUsbScript() }.onFailure { Log.w("MikaMcp", "cannot write USB script", it) } }
         // 上次导出写到一半被杀留下的空壳条目

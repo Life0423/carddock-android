@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.ui
 
 import android.content.ClipData
@@ -81,11 +82,12 @@ fun McpScreen(runtime: McpRuntime, onBack: () -> Unit) {
         onBack, runtime::setUsbEnabled, runtime::setEnabled,
         onCopy = { copy(context, it) }, onRegenerate = { confirmRegenerate = true },
         deviceSettings = {
-            val historyEnabled by runtime.settings.historyEnabled.collectAsState()
+            val history = remember { (context.applicationContext as? com.wangzan101.mika.MikaApp)?.historySettings ?: runtime.settings }
+            val historyEnabled by history.historyEnabled.collectAsState()
             GroupCard {
                 ListRow(MikaIcons.Desktop, stringResource(R.string.mcp_history_title), stringResource(R.string.mcp_history_detail),
-                    first = true, onClick = { runtime.settings.setHistoryEnabled(!historyEnabled) }) {
-                    MikaSwitch(historyEnabled, runtime.settings::setHistoryEnabled, Modifier.testTag("computer-history"))
+                    first = true, onClick = { history.setHistoryEnabled(!historyEnabled) }) {
+                    MikaSwitch(historyEnabled, history::setHistoryEnabled, Modifier.testTag("computer-history"))
                 }
             }
             DeviceAccessSection(runtime.device.settings)

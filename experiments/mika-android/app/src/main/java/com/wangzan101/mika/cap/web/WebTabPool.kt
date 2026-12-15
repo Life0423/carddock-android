@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.cap.web
 
 import android.content.ComponentCallbacks2
@@ -57,6 +58,7 @@ class WebTabPool(
     private val registry: SiteRegistry? = null,
     /** 池里标签的 DevTools 会话入口;默认是进程里那一份。 */
     private val devtools: WebDevtools = WebDevtools.of(context),
+    internal val profile: String = WebTab.PROFILE,
 ) : WebTab.Listener, Closeable, TabBudget.Member {
     /**
      * [background]:读页用的临时后台标签,不当当前标签、不进标签列表、不算上限,读完即关(见 [openBackground])。
@@ -256,14 +258,15 @@ class WebTabPool(
     /** 退出一个网站:过期它的 Cookie、清它的网页存储、从站点登记表里去掉(尽力而为,见 [WebLogin])。返回过期的 Cookie 个数。 */
     fun clearSiteData(host: String): Int {
         checkMain()
-        return WebLogin(WebTab.cookieManager(), WebTab.webStorage(), registry).logout(host)
+        return WebLogin(WebTab.cookieManager(profile), WebTab.webStorage(profile), registry).logout(host)
     }
 
     /** 全部退出并清除网页数据。开着的标签不关,但已经没有登录状态。 */
     fun clearAll() {
         checkMain()
         val views = synchronized(this) { entries.values.mapNotNull { it.tab?.view } }
-        WebLogin(WebTab.cookieManager(), WebTab.webStorage(), registry).logoutAll(views, WebViewDatabase.getInstance(context))
+        val database = if (profile == WebTab.PROFILE) WebViewDatabase.getInstance(context) else null
+        WebLogin(WebTab.cookieManager(profile), WebTab.webStorage(profile), registry).logoutAll(views, database)
     }
 
     /** 任务结束:关掉它开的全部标签(借来的还回去),Cookie 写盘(登录状态不随标签关闭丢失)。 */
@@ -434,7 +437,7 @@ class WebTabPool(
         return tab
     }
 
-    private fun newTab(id: String, taskId: String) = WebTab(context, id, taskId, assetLoaders, devtools).also { it.listener = this }
+    private fun newTab(id: String, taskId: String) = WebTab(context, id, taskId, assetLoaders, devtools, profile).also { it.listener = this }
 
     private fun makeCurrent(entry: Entry) {
         synchronized(this) {
@@ -493,7 +496,7 @@ class WebTabPool(
     }
 
     private fun flushCookies() {
-        runCatching { WebTab.cookieManager().flush() }
+        runCatching { WebTab.cookieManager(profile).flush() }
     }
 
     private fun emit(e: PoolEvent) {

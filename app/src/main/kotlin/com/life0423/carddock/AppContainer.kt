@@ -11,6 +11,11 @@ import com.life0423.carddock.ai.requestWorkspaceModel
 import com.life0423.carddock.core.engine.RuleEngine
 import com.life0423.carddock.core.session.PrototypeController
 import com.life0423.carddock.data.AtomicFileCardStore
+import com.life0423.carddock.data.LocalSpace
+import com.life0423.carddock.data.LocalSpaces
+import com.life0423.carddock.data.SpaceChoice
+import com.life0423.carddock.data.SpaceSelection
+import com.life0423.carddock.data.SquareIdentity
 import com.life0423.carddock.demo.DemoDeviceGateway
 import com.life0423.carddock.demo.TemplateCatalog
 import com.life0423.carddock.platform.CardDockAccessibilityService
@@ -32,8 +37,11 @@ import com.life0423.carddock.platform.routes.PageRouteService
 import com.life0423.carddock.core.port.DeviceGateway
 import com.life0423.carddock.core.port.DeviceResponse
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -47,8 +55,14 @@ import java.io.File
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
-    internal val coverWidgets by lazy { com.life0423.carddock.ui.CoverWidgets(appContext) }
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val spaces = LocalSpaces(appContext)
+    private val current = MutableStateFlow<DockEntry>(DockEntry.Loading)
+    internal val entry = current.asStateFlow()
+    internal val workspace get() = (current.value as? DockEntry.Ready)?.workspace
+    internal var afterLogin = DockLanding.Home
+    val controller get() = checkNotNull(workspace).controller
+    internal val coverWidgets get() = checkNotNull(workspace).widgets
     // 演示文件给人读，所以排版。未知字段显式拒绝，避免以后多出来的键被静默丢掉。
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = false }
     private val device = DemoDeviceGateway()
@@ -76,18 +90,17 @@ class AppContainer(context: Context) {
 
     internal val square = com.life0423.carddock.data.SquareClient(appContext)
 
-    val controller = PrototypeController(
-        // applicationContext：文件跟进程走，不跟某个 Activity。
-        store = AtomicFileCardStore(appContext, json),
+    private fun controllerFor(space: LocalSpace, scope: CoroutineScope) = PrototypeController(
+        store = AtomicFileCardStore(appContext, json, space),
         compiler = TemplateRuleCompiler(templates) { instructions, demand ->
             requestWorkspaceModel(appContext, instructions, demand)
         },
         engine = RuleEngine(routedDevice),
         templates = templates,
-        scope = applicationScope,
+        scope = scope,
         setDeviceScenario = device::setScenario,
-        releaseCover = ::releaseCover,
-        phoneCards = phoneCardSource(appContext),
+        releaseCover = { value -> releaseCover(space, value) },
+        phoneCards = phoneCardSource(appContext, space),
         // 带路卡定时只读取已在屏幕上的来源；手动刷新才使用可导航的 routedDevice。
         visibleFieldEngine = RuleEngine(object : DeviceGateway {
             override suspend fun inspect(sourceId: String, targetKey: String): DeviceResponse {
@@ -108,17 +121,112 @@ class AppContainer(context: Context) {
         },
     )
 
-    // 不阻塞构造。读成功才发布磁盘或种子；读失败则结束 loading，集合为空且不可写。
-    init { applicationScope.launch {
-        controller.initialize()
-        controller.state.collect { state ->
-            if (!state.loading) CardRefreshAlarms.sync(appContext, state.cards)
+    init {
+        // 从未启用过账号的本机包直接进入原空间。装过账号版的设备仍须读取归属。
+        if (!square.loginAvailable && square.previousEndpoint == null && !spaces.hasIndex) {
+            mount(square.state.value, SpaceSelection.Open(LocalSpace.Original))
+        } else observeSession()
+    }
+
+    /** 加密会话先于任何空间读取。退出和服务返回 401 都经过同一条路径。 */
+    private fun observeSession(startFresh: Boolean = false) = applicationScope.launch {
+        try {
+            square.restore(startFresh, checkSession = true)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            current.value = DockEntry.Failed(restoringLogin = true)
+            return@launch
         }
-    } }
+        var prompt = startFresh || square.sessionNotice != null
+        square.state.collect { identity ->
+            if (prompt && identity.accountId == null && square.loginAvailable) {
+                prompt = false
+                current.value = DockEntry.Welcome
+                return@collect
+            }
+            val choice = if (identity.accountId == null && !square.loginAvailable) SpaceChoice.Guest else SpaceChoice.Auto
+            resolve(identity, choice)
+        }
+    }
+
+    internal fun restartLogin() {
+        if ((current.value as? DockEntry.Failed)?.restoringLogin != true) return
+        current.value = DockEntry.Loading
+        observeSession(startFresh = true)
+    }
+
+    internal fun choose(choice: SpaceChoice) {
+        val stage = current.value
+        val valid = when (stage) {
+            DockEntry.Welcome -> choice == SpaceChoice.Guest
+            is DockEntry.Choose -> stage.identity == square.state.value && (choice == SpaceChoice.Take || choice == SpaceChoice.Keep)
+            is DockEntry.Failed -> choice == SpaceChoice.Auto
+            else -> false
+        }
+        if (!valid) return
+        if (stage is DockEntry.Failed && stage.restoringLogin) {
+            current.value = DockEntry.Loading
+            observeSession()
+        } else applicationScope.launch { resolve(square.state.value, choice) }
+    }
+
+    private suspend fun resolve(identity: SquareIdentity, choice: SpaceChoice) {
+        workspace?.close()
+        current.value = DockEntry.Loading
+        CardRefreshAlarms.disarm(appContext)
+        val selection = try {
+            spaces.select(identity, choice)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            current.value = DockEntry.Failed(restoringLogin = false)
+            return
+        }
+        if (identity != square.state.value) return
+        when (selection) {
+            SpaceSelection.Welcome -> {
+                afterLogin = DockLanding.Home
+                current.value = DockEntry.Welcome
+            }
+            is SpaceSelection.Choose -> current.value = DockEntry.Choose(identity, selection)
+            is SpaceSelection.Open -> mount(identity, selection)
+        }
+    }
+
+    private fun mount(identity: SquareIdentity, selection: SpaceSelection.Open) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val controller = controllerFor(selection.space, scope)
+        val landing = when {
+            identity.accountId == null -> DockLanding.Home
+            afterLogin != DockLanding.Home -> afterLogin
+            selection.offerPack -> DockLanding.Pack
+            else -> DockLanding.Home
+        }
+        afterLogin = DockLanding.Home
+        val active = DockWorkspace(appContext, identity, selection.space, controller, scope, landing)
+        current.value = DockEntry.Ready(active)
+        scope.launch {
+            controller.initialize()
+            controller.state.collect { state ->
+                if (!state.loading) CardRefreshAlarms.sync(appContext, state.cards, active.space)
+            }
+        }
+    }
 
     /** 只清理由预览生成的私有文件，用户选择的文档只释放本应用的长期读取授权。 */
-    private suspend fun releaseCover(value: String) = withContext<Unit>(Dispatchers.IO) {
+    private suspend fun releaseCover(owner: LocalSpace, value: String) = withContext<Unit>(Dispatchers.IO) {
         val uri = Uri.parse(value)
+        if (uri.scheme == "content") {
+            try {
+                if (spaces.referencedElsewhere(owner, value)) return@withContext
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Log.w("CardDock", "无法确认其他空间的引用，保留原文档授权")
+                return@withContext
+            }
+        }
         try {
             when (uri.scheme) {
                 "content" -> appContext.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)

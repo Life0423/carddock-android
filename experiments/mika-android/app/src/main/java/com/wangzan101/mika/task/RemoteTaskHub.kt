@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.task
 
 import android.content.Context
@@ -42,7 +43,24 @@ class RemoteTaskHub(
 
     override val fileAccess: RemoteTaskFiles by lazy { PhoneTaskFiles(context) { receipts.files(it) } }
     /** 本机界面与远程令牌分开收件。外部令牌在入口已哈希，不能选择本机身份。 */
-    val localTasks: RemoteTasks by lazy { OwnedHub(LOCAL_OWNER) }
+    val localTasks: RemoteTasks get() = localTasksFor((context.applicationContext as? DockRoutes.Host)?.routePrefix.orEmpty())
+
+    /** 旧文件对应的空前缀保留原回执。新空间复用收件库的 owner 列，不修改数据库结构。 */
+    fun localTasksFor(prefix: String): RemoteTasks = OwnedHub(LOCAL_OWNER + prefix)
+
+    /** 中断通知只带运行号。核对持久化的线程、唯一回执和空间，不能取同一线程的最近一条。 */
+    fun localNoticeTask(prefix: String, notice: TaskNotice): RemoteTask? {
+        val owner = LOCAL_OWNER + prefix
+        val id = notice.taskId ?: notice.recordId?.takeIf { RunRecordExport.RUN_ID.matches(it) }?.let {
+            receipts.taskIdForRun(it, owner)
+        } ?: run {
+            val key = notice.runKey ?: return null
+            val stored = (context.applicationContext as? com.wangzan101.mika.MikaApp)?.runStore?.get(RunId(key)) ?: return null
+            if (stored.threadId != notice.threadId) return null
+            receipts.uniqueLocalTaskId(stored.threadId, owner) ?: return null
+        }
+        return getOwned(owner, id)?.takeIf { notice.threadId == null || it.conversation == notice.threadId }
+    }
     override fun scope(owner: String): RemoteTasks = OwnedHub(owner)
     override fun scopeIndex(owner: String): RemoteRunIndex = OwnedHub(owner)
 
@@ -108,7 +126,7 @@ class RemoteTaskHub(
         receipts.find(id, goal, conversation, fileRequest, owner)?.let { return current(it) }
         val task = RemoteTask(id, target ?: RemoteTaskService.newConversation(), goal, clock(), null, owner = owner)
         receipts.insert(task, newChat = conversation == null, fileRequest = fileRequest)
-        try { TaskService.startReceipted(context, goal, task.conversation, id, attendance, local = owner == LOCAL_OWNER) }
+        try { TaskService.startReceipted(context, goal, task.conversation, id, attendance, local = owner?.startsWith(LOCAL_OWNER) == true) }
         catch (e: Exception) {
             receipts.finish(id, TaskState.Failed("Mika could not start the task on the phone.", FailKind.Environment), emptyList())
             throw e
@@ -116,8 +134,17 @@ class RemoteTaskHub(
         return task
     }
 
-    fun claimStart(id: String): Boolean = try {
-        receipts.claimStart(id)
+    fun claimStart(id: String, local: Boolean = false): Boolean = try {
+        val host = context.applicationContext as? DockRoutes.Host
+        when {
+            !receipts.claimStart(id) -> false
+            local && host != null && receipts.find(id, owner = LOCAL_OWNER + host.routePrefix) == null -> {
+                // 投递服务期间已退出原空间。已领取的任务要写终态，避免下次重开一直显示排队。
+                ended(id, TaskState.Cancelled, emptyList())
+                false
+            }
+            else -> true
+        }
     } catch (e: SQLiteException) {
         Log.e(TAG, "Could not claim remote task", e)
         ended(id, TaskState.Failed("Mika could not record this task's start. Check phone storage.", FailKind.Environment), emptyList())
@@ -224,8 +251,9 @@ class RemoteTaskHub(
     }
 
     private companion object {
-        const val LOCAL_OWNER = "carddock-local-ui"
         const val TAG = "MikaMcp"
         const val LOST_MS = 2 * 60_000L
     }
 }
+
+internal const val LOCAL_OWNER = "carddock-local-ui"

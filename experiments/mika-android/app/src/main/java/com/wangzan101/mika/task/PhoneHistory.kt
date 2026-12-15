@@ -1,3 +1,4 @@
+// CardDock 修改了此 Mika 源文件。修改记录见本仓库的 Git 历史。
 package com.wangzan101.mika.task
 
 import com.wangzan101.mika.chat.ConversationStore
@@ -13,6 +14,21 @@ import com.wangzan101.mika.core.trace.TraceRow
 import com.wangzan101.mika.core.trace.TraceStore
 import com.wangzan101.mika.record.RunStore
 import kotlinx.serialization.json.*
+
+/** 设备连接可跨账号常驻。只在读取时取已授权的本地历史，不保留首个登录者的对话库。 */
+class ActivePhoneHistory(private val current: () -> RemoteHistory?) : RemoteHistory {
+    private fun reader() = current()?.takeIf { it.enabled }
+    override val enabled get() = reader() != null
+
+    override fun conversations(offset: Int, limit: Int) =
+        checkNotNull(reader()).conversations(offset, limit)
+    override fun turns(conversation: String, offset: Int, limit: Int) =
+        reader()?.turns(conversation, offset, limit)
+    override fun run(conversation: String, runId: String, offset: Int, limit: Int) =
+        reader()?.run(conversation, runId, offset, limit)
+    override fun body(conversation: String, runId: String, spanId: String, offset: Int, limit: Int) =
+        reader()?.body(conversation, runId, spanId, offset, limit)
+}
 
 /** Reads the same stores as the phone UI. Viewing history never registers a remotely controllable task. */
 class PhoneHistory(

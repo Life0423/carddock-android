@@ -18,15 +18,18 @@ class TemplateRuleCompilerTest {
         val compiler = TemplateRuleCompiler(templates) { _, _ -> error("不应联网") }
         assertEquals(CompileResult.Success(demo), compiler.compile(demo.examplePrompt))
         assertEquals(CompileResult.Success(cainiaoEmptyTemplate), compiler.compile(cainiaoEmptyTemplate.examplePrompt))
+        assertEquals(CompileResult.Success(cainiaoEmptyTemplate), compiler.compile(" ${cainiaoEmptyTemplate.examplePrompt}。 "))
+        assertEquals(CompileResult.NeedsModel, compiler.compile(cainiaoEmptyTemplate.examplePrompt + "，只看明天"))
+        assertEquals(CompileResult.NeedsModel, compiler.compile("查看我的待取快递"))
     }
 
     @Test
     fun inventedAndDemoTemplateIdsCannotFulfillRealRequests() = runTest {
         val demoChoice = TemplateRuleCompiler(templates) { _, _ -> """{"templateId":"${demo.id}"}""" }
-        assertTrue(demoChoice.compile("查真实的菜鸟取件码") is CompileResult.Unsupported)
-        assertTrue(demoChoice.compile("查看我的快递取件码和取件位置") is CompileResult.Unsupported)
-        assertEquals(CompileResult.Success(demo), demoChoice.compile("用演示数据查看快递"))
+        assertTrue(demoChoice.compileWithModel("查真实的菜鸟取件码") is CompileResult.Unsupported)
+        assertTrue(demoChoice.compileWithModel("查看我的快递取件码和取件位置") is CompileResult.Unsupported)
+        assertEquals(CompileResult.Success(demo), demoChoice.compileWithModel("用演示数据查看快递"))
         val invented = TemplateRuleCompiler(templates) { _, _ -> """{"templateId":"checkout"}""" }
-        assertTrue(invented.compile("下单") is CompileResult.Unsupported)
+        assertTrue(invented.compileWithModel("下单") is CompileResult.Unsupported)
     }
 }

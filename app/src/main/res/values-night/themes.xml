@@ -6,7 +6,7 @@
         <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
         <item name="android:windowBackground">@color/carddock_window</item>
         <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/carddock_window</item>
-        <item name="android:colorAccent">#7396FF</item>
+        <item name="android:colorAccent">#A8C3FF</item>
     </style>
-    <color name="carddock_window">#0B0D12</color>
+    <color name="carddock_window">#141518</color>
 </resources>

@@ -1,5 +1,6 @@
 package com.life0423.carddock.platform.routes
 
+import android.app.Activity
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -13,6 +14,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import com.life0423.carddock.CardDockApplication
+import com.life0423.carddock.bindWorkspace
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -31,15 +34,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.life0423.carddock.core.model.PageNavigationStep
+import com.life0423.carddock.platform.embedding.CardActivityHost
+import com.life0423.carddock.ui.AppCoverPicture
 import com.life0423.carddock.ui.DockIcons
+import com.life0423.carddock.ui.PaperIllustrations
+import com.life0423.carddock.ui.paperWash
+import com.life0423.carddock.ui.rememberAppCover
+import com.life0423.carddock.ui.spaceBackdrop
 import com.life0423.carddock.ui.theme.CardDockTheme
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
@@ -48,10 +55,31 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 普通应用入口可由系统并排打开。这里只创建启动意图，不请求页面读取或假定分屏已建立。 */
+internal fun Context.adjacentAppIntent(target: ComponentName): Intent {
+    var source = Intent.makeMainActivity(target)
+    // 系统文件管理器的桌面入口可能另开任务，让分屏的一侧变空。下载目录可直接打开文件窗口。
+    val systemFiles = if (Build.VERSION.SDK_INT >= 29) {
+        val files = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_FILES).setPackage(target.packageName)
+        @Suppress("DEPRECATION")
+        packageManager.queryIntentActivities(files, PackageManager.MATCH_SYSTEM_ONLY)
+            .any { it.activityInfo.name == target.className }
+    } else false
+    if (systemFiles) {
+        val downloads = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).setPackage(target.packageName)
+        val handler = downloads.resolveActivityInfo(packageManager, PackageManager.MATCH_DEFAULT_ONLY)
+        if (handler?.packageName == target.packageName && handler.exported) source = downloads
+    }
+    return source.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+}
+
 /** 用户在分屏中查看来源页面，点选卡坞列出的可见控件。 */
 class AppControlActivity : ComponentActivity() {
+    private enum class Mode { ADJACENT, CONTROLS, EXTERNAL }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (application is CardDockApplication && bindWorkspace() == null) return
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
@@ -84,6 +112,8 @@ class AppControlActivity : ComponentActivity() {
                             observed = current?.let {
                                 withContext(Dispatchers.IO) { it.controlWindow(this@AppControlActivity, target.packageName) }
                             }
+                            // 系统接受启动请求并不代表应用已经显示。只在确认对应来源窗口后记录使用。
+                            if (observed != null) setResult(Activity.RESULT_OK)
                             status = when {
                                 !requested -> ""
                                 service == null -> "页面导航尚未连接"
@@ -104,25 +134,19 @@ class AppControlActivity : ComponentActivity() {
                 }
             }
 
-            fun openSource(split: Boolean) {
-                var source = Intent.makeMainActivity(target)
-                if (split) {
-                    // 系统文件管理器的桌面入口可能另开任务，让分屏的一侧变空。下载目录可直接打开文件窗口。
-                    val files = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_FILES).setPackage(target.packageName)
-                    @Suppress("DEPRECATION")
-                    val systemFiles = packageManager.queryIntentActivities(files, PackageManager.MATCH_SYSTEM_ONLY)
-                        .any { it.activityInfo.name == target.className }
-                    if (systemFiles) {
-                        val downloads = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).setPackage(target.packageName)
-                        val handler = downloads.resolveActivityInfo(packageManager, PackageManager.MATCH_DEFAULT_ONLY)
-                        if (handler?.packageName == target.packageName && handler.exported) source = downloads
-                    }
-                    source.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            fun openSource(mode: Mode) {
+                val source = when (mode) {
+                    Mode.ADJACENT -> adjacentAppIntent(target)
+                    Mode.CONTROLS -> adjacentAppIntent(target).addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                    Mode.EXTERNAL -> Intent.makeMainActivity(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                source.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try {
                     startActivity(source)
-                    if (split) { requested = true; feedback = "" } else finish()
+                    when (mode) {
+                        Mode.ADJACENT -> finish()
+                        Mode.CONTROLS -> { requested = true; feedback = "" }
+                        Mode.EXTERNAL -> { setResult(CardActivityHost.RESULT_OPENED_EXTERNALLY); finish() }
+                    }
                 } catch (_: ActivityNotFoundException) {
                     feedback = "来源入口已不可用。"
                 } catch (_: SecurityException) {
@@ -152,15 +176,13 @@ class AppControlActivity : ComponentActivity() {
                 }
             }
 
-            val appIcon = remember(target) {
-                try { packageManager.getActivityIcon(target).toBitmap(112, 112).asImageBitmap() }
-                catch (_: PackageManager.NameNotFoundException) { null }
-            }
             CardDockTheme {
-                Box(Modifier.fillMaxSize().background(DockColors.Background)) {
+                PaperIllustrations {
+                    // 沿用应用卡的图标和插画，收起说明后给实时控件留出空间。
+                    val cover = rememberAppCover(target.flattenToString(), label)
                     val screen = observed
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
+                        modifier = Modifier.fillMaxSize().spaceBackdrop().safeDrawingPadding().padding(horizontal = 16.dp),
                         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -172,7 +194,7 @@ class AppControlActivity : ComponentActivity() {
                             ) {
                                 Surface(
                                     onClick = ::finish,
-                                    modifier = Modifier.size(36.dp),
+                                    modifier = Modifier.size(44.dp),
                                     shape = CircleShape,
                                     color = DockColors.Surface,
                                     border = BorderStroke(0.6.dp, DockColors.Outline),
@@ -181,7 +203,7 @@ class AppControlActivity : ComponentActivity() {
                                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回卡坞", Modifier.size(18.dp), tint = DockColors.Text)
                                     }
                                 }
-                                appIcon?.let {
+                                cover.icon?.let {
                                     Box(
                                         Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(DockColors.Surface),
                                         contentAlignment = Alignment.Center,
@@ -200,33 +222,68 @@ class AppControlActivity : ComponentActivity() {
                                 )
                             }
                         }
+                        if (!requested) item {
+                            DockCardFrame(shape = RoundedCornerShape(22.dp)) {
+                                Column(Modifier.fillMaxWidth().paperWash(cover.ink).padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text("直接操作原应用", style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                                            Text("尝试在另一侧打开应用。无需开启页面导航，卡坞不会读取页面。",
+                                                style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
+                                        }
+                                        AppCoverPicture(cover, Modifier.size(92.dp))
+                                    }
+                                    if (feedback.isNotEmpty()) {
+                                        Text(feedback, style = MaterialTheme.typography.bodySmall, color = DockColors.Error)
+                                    }
+                                    Button(
+                                        onClick = { openSource(Mode.ADJACENT) },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(15.dp),
+                                    ) {
+                                        Icon(DockIcons.SplitScreen, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("与卡坞并排", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
                         item {
                             DockCardFrame(shape = RoundedCornerShape(16.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (!requested) Row(verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(DockIcons.AccessibilityEye, null, Modifier.size(20.dp), tint = DockColors.Accent)
+                                        Text("从卡坞操控", style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold, color = DockColors.Text)
+                                    }
                                     Text(
                                         text = when {
                                             screen != null && feedback.isNotEmpty() -> feedback
                                             requested -> status
-                                            else -> "卡坞会读取所选应用当前可见的按钮和列表。只有点选后才执行操作，退出面板即停止读取。"
+                                            else -> "读取另一侧可见的按钮和列表，点选后才执行操作。退出面板即停止读取。"
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = DockColors.Text,
+                                        color = if (requested) DockColors.Text else DockColors.Muted,
                                     )
-                                    if (screen == null && feedback.isNotEmpty()) {
+                                    if (requested && screen == null && feedback.isNotEmpty()) {
                                         Text(feedback, style = MaterialTheme.typography.bodySmall, color = DockColors.Error)
                                     }
                                     if (!serviceAvailable) {
                                         Text("请先在无障碍设置中开启「卡坞 · 页面导航」。", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
-                                        Button(
+                                        OutlinedButton(
                                             onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                             shape = RoundedCornerShape(12.dp),
                                         ) { Text("打开无障碍设置", fontWeight = FontWeight.SemiBold) }
                                     }
                                     if (serviceAvailable && screen == null) {
                                         Button(
-                                            onClick = { openSource(true) },
-                                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                                            onClick = { openSource(Mode.CONTROLS) },
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                             shape = RoundedCornerShape(12.dp),
                                         ) { Text(if (requested) "重新打开分屏" else "开始分屏操控", fontWeight = FontWeight.SemiBold) }
                                     }
@@ -290,12 +347,10 @@ class AppControlActivity : ComponentActivity() {
                             }
                         }
                         item {
-                            OutlinedButton(
-                                onClick = { openSource(false) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(0.8.dp, DockColors.OutlineStrong),
-                            ) { Text("直接打开来源应用", color = DockColors.Text) }
+                            TextButton(
+                                onClick = { openSource(Mode.EXTERNAL) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) { Text("直接打开来源应用", color = DockColors.Muted) }
                         }
                     }
                 }
