@@ -550,7 +550,7 @@ class PrototypeControllerTest {
         val source = object : PhoneCardSource {
             override val cards = receipts
             override suspend fun perform(id: String, action: PhoneCardAction, taskId: String?) = error("定时不走手动入口")
-            override suspend fun refreshInBackground(id: String) { requested += id }
+            override suspend fun refreshInBackground(id: String): Boolean { requested += id; return true }
         }
         val f = fixture(emptyList(), source)
         f.initialize()
@@ -572,6 +572,55 @@ class PrototypeControllerTest {
         assertEquals(schedule, result.refreshSchedule)
         assertNull(result.refreshPendingAt)
         assertEquals(latest, result.snapshot)
+    }
+
+    @Test fun `retryPendingScheduledRefresh runs once after unlock and preserves old value when still blocked`() = runTest {
+        val schedule = CardRefreshSchedule(9, 0)
+        val nativeCard = CardRecord("native", "菜鸟", rule = templates.first().rule, snapshot = oldSnapshot,
+            run = RunInfo("old", RunPhase.SUCCEEDED))
+        val phoneCard = CardRecord("phone", "助手卡", phoneRoute = true, snapshot = oldSnapshot,
+            run = RunInfo("old-p", RunPhase.SUCCEEDED))
+        var nativeCanRead = false
+        var phoneShellReady = false
+        val phoneRequested = mutableListOf<String>()
+        val receipts = MutableStateFlow(listOf(phoneCard))
+        val source = object : PhoneCardSource {
+            override val cards = receipts
+            override suspend fun perform(id: String, action: PhoneCardAction, taskId: String?) = Unit
+            override suspend fun refreshInBackground(id: String): Boolean {
+                if (!phoneShellReady) return false
+                phoneRequested += id
+                return true
+            }
+        }
+        val f = fixture(listOf(nativeCard), source, canReadInBackground = { nativeCanRead })
+        f.initialize()
+        f.actions.setRefreshSchedule(nativeCard.id, schedule)
+        f.actions.setRefreshSchedule(phoneCard.id, schedule)
+        runCurrent()
+
+        // 锁屏期间到期：两张卡均标记待检查、保留旧快照，不触发读取。
+        f.controller.scheduledRefresh(nativeCard.id, schedule)
+        f.controller.scheduledRefresh(phoneCard.id, schedule)
+        assertEquals(oldSnapshot, f.store.disk!!.first { it.id == nativeCard.id }.snapshot)
+        assertNotNull(f.store.disk!!.first { it.id == nativeCard.id }.refreshPendingAt)
+        assertNotNull(f.store.disk!!.first { it.id == phoneCard.id }.refreshPendingAt)
+        assertTrue(phoneRequested.isEmpty())
+
+        // 首次解锁时条件仍未就绪：不误记为已补查。
+        f.controller.retryPendingScheduledRefresh()
+        assertTrue(phoneRequested.isEmpty())
+        assertEquals(oldSnapshot, f.store.disk!!.first { it.id == nativeCard.id }.snapshot)
+
+        // 条件恢复后再次解锁：各补查一次；再重复触发不会对同一笔待检查重复执行。
+        nativeCanRead = true
+        phoneShellReady = true
+        f.controller.retryPendingScheduledRefresh()
+        f.controller.retryPendingScheduledRefresh()
+        assertEquals(listOf(phoneCard.id), phoneRequested)
+        val refreshedNative = f.store.disk!!.first { it.id == nativeCard.id }
+        assertNull(refreshedNative.refreshPendingAt)
+        assertEquals(RunPhase.SUCCEEDED, refreshedNative.run?.phase)
     }
 
     @Test fun `guided book is saved once and only a verified later reading advances it`() = runTest {
@@ -627,7 +676,8 @@ class PrototypeControllerTest {
     }
 
     private fun TestScope.fixture(stored: List<CardRecord>? = templates.map { CardRecord(it.id, it.title, it.kind, it.rule) },
-                                  phoneCards: PhoneCardSource? = null, compiler: RuleCompiler = FixedCompiler(templates.first())): Fixture {
+                                  phoneCards: PhoneCardSource? = null, compiler: RuleCompiler = FixedCompiler(templates.first()),
+                                  canReadInBackground: (String) -> Boolean = { it == templates.first().rule.sourceId }): Fixture {
         val store = MemoryCardStore(stored)
         val device = ObservedDevice(templates.associate { it.rule.sourceId to it.rule.targetKey })
         var id = 0
@@ -635,7 +685,7 @@ class PrototypeControllerTest {
         val controller = PrototypeController(
             store, compiler, RuleEngine(device) { testScheduler.currentTime }, templates,
             backgroundScope, device::setScenario, now = { testScheduler.currentTime }, newId = { "id-${++id}" },
-            canReadInBackground = { it == templates.first().rule.sourceId }, phoneCards = phoneCards,
+            canReadInBackground = canReadInBackground, phoneCards = phoneCards,
         )
         return Fixture(controller, store, device, this)
     }

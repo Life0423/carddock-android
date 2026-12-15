@@ -1,6 +1,9 @@
 package com.life0423.carddock
 
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.os.Build
 import android.os.PowerManager
 import android.content.Context
 import android.content.Intent
@@ -42,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -122,6 +126,24 @@ class AppContainer(context: Context) {
     )
 
     init {
+        // 监听用户亲自解锁事件，对锁屏期间延后的待检查卡片在不抢占前台的前提下补查一次。
+        val unlockReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action != Intent.ACTION_USER_PRESENT) return
+                val active = workspace ?: return
+                active.scope.launch {
+                    active.controller.state.first { !it.loading }
+                    active.controller.retryPendingScheduledRefresh()
+                }
+            }
+        }
+        val unlockFilter = IntentFilter(Intent.ACTION_USER_PRESENT)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            appContext.registerReceiver(unlockReceiver, unlockFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            appContext.registerReceiver(unlockReceiver, unlockFilter)
+        }
         // 从未启用过账号的本机包直接进入原空间。装过账号版的设备仍须读取归属。
         if (!square.loginAvailable && square.previousEndpoint == null && !spaces.hasIndex) {
             mount(square.state.value, SpaceSelection.Open(LocalSpace.Original))

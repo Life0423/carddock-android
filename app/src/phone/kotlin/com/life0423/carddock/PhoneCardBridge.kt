@@ -37,12 +37,12 @@ internal fun phoneCardSource(context: Context, space: LocalSpace = LocalSpace.Or
         }
     }.conflate().map { routes.all().filter { it.isCard }.map { it.spaceCard() } }.flowOn(Dispatchers.IO)
 
-    override suspend fun refreshInBackground(id: String) {
+    override suspend fun refreshInBackground(id: String): Boolean {
         val app = context.applicationContext as CardDockApplication
         if (!app.getSystemService(android.os.PowerManager::class.java).isInteractive ||
             app.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked ||
-            app.phone.hub.shell.value == null) return
-        withContext(Dispatchers.IO) { routes.execute(id, cardSchedule = true) }
+            app.phone.hub.shell.value == null) return false
+        return withContext(Dispatchers.IO) { routes.execute(id, cardSchedule = true) != null }
     }
 
     override suspend fun perform(id: String, action: PhoneCardAction, taskId: String?): Unit =

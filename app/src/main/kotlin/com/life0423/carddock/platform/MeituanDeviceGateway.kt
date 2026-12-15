@@ -14,7 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val MEITUAN_PACKAGE = "com.sankuai.meituan"
-private const val TESTED_VERSION = "12.68.402"
+private val ASSISTED_VERSIONS = setOf("12.68.402", "12.71.202")
 private val routePattern = Regex("[0-9]{19}")
 internal val meituanOrderNumberPattern = Regex("[0-9]{15,30}")
 
@@ -64,7 +64,7 @@ internal class MeituanDeviceGateway(private val context: Context) : DeviceGatewa
         } catch (_: PackageManager.NameNotFoundException) {
             return DeviceResponse.NeedsUser("请先安装并登录美团，再核验这笔订单。")
         }
-        val service = CardDockAccessibilityService.instance ?: return pageReadingRequired
+        val service = CardDockAccessibilityService.instance ?: return pageReadingPrompt(context)
         val task = context.getSystemService(ActivityManager::class.java).appTasks.firstOrNull {
             it.taskInfo?.baseIntent?.component?.className == MainActivity::class.java.name
         } ?: return DeviceResponse.NeedsUser("请回到卡坞后再试。")
@@ -80,12 +80,12 @@ internal class MeituanDeviceGateway(private val context: Context) : DeviceGatewa
             val launch = link ?: context.packageManager.getLaunchIntentForPackage(MEITUAN_PACKAGE)
                 ?: return DeviceResponse.NeedsUser("请先安装可打开的美团客户端。")
             task.startActivity(context, launch, null)
-            val assisted = link != null && version == TESTED_VERSION
+            val assisted = link != null && version in ASSISTED_VERSIONS
             val result = withTimeoutOrNull(if (assisted) 10_000L else 60_000L) {
                 while (true) {
                     delay(250)
                     if (CardDockAccessibilityService.instance !== service) {
-                        return@withTimeoutOrNull pageReadingRequired
+                        return@withTimeoutOrNull pageReadingPrompt(context)
                     }
                     val page = service.inspectMeituanPage(order.orderNumber, allowExpansion = assisted && !expanded, delivery = order.delivery)
                     homeReads = if (page == MeituanPage.HOME) homeReads + 1 else 0

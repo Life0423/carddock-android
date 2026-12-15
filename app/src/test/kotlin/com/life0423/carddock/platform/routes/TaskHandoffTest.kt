@@ -191,4 +191,41 @@ class TaskHandoffTest {
             controller.destroy()
         }
     }
+
+    @Test fun handoffIgnoresSourceAppNameAsPageSubjectButStillEnforcesConcreteObject() {
+        val controller = Robolectric.buildService(PageRouteService::class.java).create()
+        val service = controller.get()
+        try {
+            fun panel(): ViewGroup = ReflectionHelpers.getField(service, "panel")
+            fun click(text: String) = panel().descendants.filterIsInstance<Button>().single { it.text.toString() == text }.performClick()
+            fun labels() = panel().descendants.filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            val cainiao = "com.cainiao.wireless"
+            fun cainiaoNode(label: String = "", vararg children: AccessibilityNodeInfo) =
+                AccessibilityNodeInfo.obtain(View(RuntimeEnvironment.getApplication())).apply {
+                    packageName = cainiao
+                    isVisibleToUser = true
+                    isEnabled = true
+                    text = label
+                    for (child in children) shadowOf(this).addChild(child)
+                }
+            val window = AccessibilityWindowInfo.obtain().also {
+                shadowOf(it).setType(AccessibilityWindowInfo.TYPE_APPLICATION)
+                shadowOf(it).setTitle("菜鸟")
+                shadowOf(it).setRoot(cainiaoNode("", cainiaoNode("取包裹"), cainiaoNode("暂无待取包裹")))
+            }
+            shadowOf(service).setWindowsOnDisplay(0, listOf(window))
+            // 英文需求中模型误将来源应用名 Cainiao 填入 subject 时，不应要求页面出现 Cainiao。
+            service.start("owner", cainiao, "菜鸟", null, taskHandoff = true, subject = "Cainiao", latestChapter = false)
+            click("到了，从这里继续")
+            assertFalse(labels().any { "没有看到「Cainiao」" in it })
+            assertTrue(labels().any { "取包裹" in it || "暂无待取包裹" in it })
+
+            // 指定具体非应用名对象且当前页不存在时，仍必须拦截且对非书籍任务不提示“书目”。
+            service.start("owner", cainiao, "菜鸟", null, taskHandoff = true, subject = "快递单A", latestChapter = false)
+            click("到了，从这里继续")
+            assertTrue(labels().any { "没有看到「快递单A」" in it && "书目" !in it })
+        } finally {
+            controller.destroy()
+        }
+    }
 }

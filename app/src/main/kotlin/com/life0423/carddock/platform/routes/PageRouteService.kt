@@ -361,13 +361,28 @@ class PageRouteService : AccessibilityService() {
         add("取消" to ::returnToCardDock)
     })
 
+    /** 判断待核验的对象名是否只是当前来源应用本身的名称（含常见英文名），避免把应用名当作页内必须出现的文本。 */
+    private fun matchesSourceApp(expected: String): Boolean {
+        val normalized = expected.trim()
+        if (normalized.isEmpty()) return false
+        if (normalized.equals(appName.trim(), ignoreCase = true)) return true
+        val lower = normalized.lowercase()
+        return when (source) {
+            "com.cainiao.wireless" -> lower in setOf("cainiao", "菜鸟", "菜鸟裹裹")
+            "com.sankuai.meituan" -> lower in setOf("meituan", "美团", "美团外卖")
+            "com.dragon.read" -> lower in setOf("fanqie", "番茄", "番茄小说", "番茄免费小说")
+            else -> false
+        }
+    }
+
     private fun handoffObject() {
         val screen = RouteWindow.read(this, Display.DEFAULT_DISPLAY, source)
         if (screen == null) { handoffBar("无法读取所选来源。请关闭键盘，回到目标页后再交接。"); return }
-        val expected = subject
+        val expected = subject?.takeUnless(::matchesSourceApp)
         if (expected != null && (compareFields.isEmpty() || expected in screen.labels)) {
             if (expected in screen.labels) handoffFields(expected)
-            else handoffBar("没有看到「$expected」。请打开对应书目或详情，再交接。")
+            else handoffBar(if (latestChapter) "没有看到「$expected」。请打开对应书目或详情，再交接。"
+                else "没有看到「$expected」。请打开对应对象或详情页，再交接。")
         } else if (screen.labels.isEmpty()) handoffBar("页面没有可辨认的文字。可以进入详情后重试。")
         else show(if (compareFields.isEmpty()) "请选择要跟踪的对象，例如书名" else "请从页面里选择本张卡的实际对象", listOf("返回" to { handoffBar("请直接操作原应用。") }),
             screen.labels.toList(), searchable = true) { label ->

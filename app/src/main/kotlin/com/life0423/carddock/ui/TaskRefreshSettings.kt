@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.sp
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CardRefreshSchedule
 import com.life0423.carddock.core.session.PrototypeActions
+import com.life0423.carddock.platform.LUNCH_SOURCE
+import com.life0423.carddock.platform.MEITUAN_PACKAGE
 import com.life0423.carddock.ui.theme.DockColors
 import com.life0423.carddock.ui.theme.DockDialog
 import com.life0423.carddock.ui.theme.DockSegmentedToggle
@@ -88,9 +90,18 @@ internal fun TaskRefreshSettings(card: CardRecord, actions: PrototypeActions, on
                         Spacer(Modifier.weight(1f))
                         Text(timeLabel(hour, minute))
                     }
-                    Text(if (card.guidedComparison != null) "按手机本地时间检查。到点时需已解锁且目标页可见，否则保留上次结果，等待手动刷新。" else "按手机本地时间安排，系统可能延后执行。", color = DockColors.Muted, fontSize = 13.sp)
+                    Text(refreshConditionHint(card), color = DockColors.Muted, fontSize = 13.sp)
                 }
             }
         }
     }
+}
+
+/** 按卡片实际执行路径说明定时刷新的前置条件，区分系统延后与来源限制。 */
+private fun refreshConditionHint(card: CardRecord): String = when {
+    card.phoneRoute -> "按手机本地时间在后台助手屏执行，需亮屏解锁且助手已连接；条件不足时保留上次结果，解锁后自动补查。"
+    card.guidedComparison != null -> "按手机本地时间检查。到点时需亮屏解锁且目标页可见，否则保留上次结果，等待手动刷新。"
+    card.rule?.sourceId == MEITUAN_PACKAGE || card.rule?.sourceId == LUNCH_SOURCE ->
+        "按手机本地时间标记待检查。美团页面需手动打开核对，到点不抢占前台，保留上次结果。"
+    else -> "按手机本地时间检查。到点时需亮屏解锁、页面读取已连接且来源页在前台，否则保留上次结果等待补查或手动刷新。"
 }

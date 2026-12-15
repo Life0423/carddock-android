@@ -45,10 +45,21 @@ class ProfileOptionsTest {
             }
         }
         ui.onNodeWithText("已连接").assertExists()
-        ui.onNodeWithText("未连接").assertExists()
+        ui.onNodeWithText("未开启").assertExists()
         ui.onNodeWithText("暂不设置").performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("accessibility_settings").assertIsDisplayed()
         ui.onNodeWithTag("phone_helper_continue").assertDoesNotExist()
+    }
+
+    @Test fun pageServicesShowStaleBindingState() {
+        ui.setContent {
+            CardDockTheme {
+                CapabilitySheet(Capability.Pages, reading = false, navigation = false,
+                    readingStale = true, navigationStale = false, onDismiss = {}, onContinue = {})
+            }
+        }
+        ui.onNodeWithText("异常未运行").assertExists()
+        ui.onNodeWithText("未开启").assertExists()
     }
 
     @Test

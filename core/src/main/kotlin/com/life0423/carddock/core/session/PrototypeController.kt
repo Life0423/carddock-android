@@ -67,6 +67,8 @@ class PrototypeController(
     private var initialized = false
     // 重置完成前拒绝打开、刷新和继续，避免新的读取插进种子卡替换之前。
     private var resetting = false
+    /** 记录每张卡最近一次已触发补查的 refreshPendingAt，避免重复解锁时反复触发同一笔待检查。 */
+    private val retriedPendingAt = mutableMapOf<String, Long>()
 
     // Eagerly：应用 scope 一直订阅，不依赖界面是否在收集。初始值只有模板，卡片要等 initialize。
     val state: StateFlow<PrototypeState> = combine(cards.state, creator.draft, scenario, notice) {
@@ -107,6 +109,7 @@ class PrototypeController(
         refreshCard = { if (!resetting && !dispatchPhone(it, PhoneCardAction.REFRESH)) runs.start(it) },
         saveGuidedTask = ::saveGuidedTask,
         setRefreshSchedule = { id, schedule -> scope.launch {
+            retriedPendingAt.remove(id)
             cards.update { current -> current.map { card ->
                 if (card.id == id && (card.rule != null || card.phoneRoute) && card.refreshSchedule != schedule)
                     card.copy(refreshSchedule = schedule, refreshPendingAt = null)
@@ -132,6 +135,7 @@ class PrototypeController(
             if (!dispatchPhone(id, PhoneCardAction.DELETE)) scope.launch {
                 // 先等待普通任务停止，再移除卡片。
                 runs.cancelAndJoin(id)
+                retriedPendingAt.remove(id)
                 if (cards.update { it.filterNot { card -> card.id == id } }) notify("卡片已移除")
             }
         },
@@ -417,15 +421,42 @@ class PrototypeController(
         } }
         if (!marked) return
         val card = cards.find(id)?.takeIf { it.refreshSchedule == expected } ?: return
-        if (card.phoneRoute) phoneCards?.refreshInBackground(id)
-        else {
-            val work = when {
-                card.guidedComparison != null -> visibleFieldEngine?.let { runs.start(id, it) }
-                card.rule?.sourceId?.let(canReadInBackground) == true -> runs.start(id)
-                else -> null
-            } ?: return
-            try { work.join() } finally { if (work.isActive) work.cancel() }
+        runScheduledCandidate(card)
+    }
+
+    /**
+     * 解锁等安全条件恢复后，仅对仍处于待检查状态且当前允许无干扰后台读取的卡片补查一次。
+     * 不抢占前台，不绕过锁屏，条件仍不满足时保留待检查标记与上次成功结果。
+     */
+    suspend fun retryPendingScheduledRefresh() {
+        if (resetting) return
+        val activePendingIds = cards.state.value.cards
+            .filter { it.refreshSchedule != null && it.refreshPendingAt != null }
+            .map { it.id }
+        val activeSet = activePendingIds.toSet()
+        retriedPendingAt.keys.retainAll(activeSet)
+        for (id in activePendingIds) {
+            if (resetting) return
+            val current = cards.find(id) ?: continue
+            if (current.refreshSchedule == null || current.guidedComparison != null) continue
+            val pendingAt = current.refreshPendingAt ?: continue
+            if (retriedPendingAt[id] == pendingAt) continue
+            if (runScheduledCandidate(current) && cards.find(id)?.refreshPendingAt == pendingAt) {
+                retriedPendingAt[id] = pendingAt
+            }
         }
+    }
+
+    /** 按卡片类型判断是否满足后台静默读取条件；仅在允许时发起，返回是否实际启动了刷新。 */
+    private suspend fun runScheduledCandidate(card: CardRecord): Boolean {
+        if (card.phoneRoute) return phoneCards?.refreshInBackground(card.id) == true
+        val work = when {
+            card.guidedComparison != null -> visibleFieldEngine?.let { runs.start(card.id, it) }
+            card.rule?.sourceId?.let(canReadInBackground) == true -> runs.start(card.id)
+            else -> null
+        } ?: return false
+        try { work.join() } finally { if (work.isActive) work.cancel() }
+        return true
     }
 
     /** 停止和移除由手机助手确认，空间随回执更新。 */
@@ -469,7 +500,9 @@ class PrototypeController(
                 runs.cancelAll()
                 val (kept, replaced) = cards.state.value.cards.partition { it.phoneRoute }
                 if (cards.replace(initialCards() + kept)) {
-                    afterReset(replaced.mapTo(mutableSetOf()) { it.id })
+                    val replacedIds = replaced.mapTo(mutableSetOf()) { it.id }
+                    retriedPendingAt.keys.removeAll(replacedIds)
+                    afterReset(replacedIds)
                     changeScenario(DemoScenario.NORMAL)
                     notify("已重置当前空间的本机卡片")
                 }

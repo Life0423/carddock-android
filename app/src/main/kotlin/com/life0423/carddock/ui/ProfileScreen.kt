@@ -42,17 +42,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import com.life0423.carddock.platform.AccessibilityServiceState
 import com.life0423.carddock.platform.CardDockAccessibilityService
+import com.life0423.carddock.platform.accessibilityServiceState
 import com.life0423.carddock.platform.routes.PageRouteService
 import com.life0423.carddock.platform.mika.nativePreviewUnavailableReason
 import androidx.compose.ui.semantics.Role
@@ -97,8 +101,18 @@ internal fun ProfileScreen(
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { restoreFailed = true }
     }
+    // 从系统无障碍设置返回前台时重新读取 Settings.Secure，避免“异常未运行”状态滞后。
+    var resumeTick by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        resumeTick++
+        onPauseOrDispose {}
+    }
     val reading = CardDockAccessibilityService.instance != null
     val navigation = PageRouteService.instance != null
+    val readingState = remember(reading, resumeTick) { accessibilityServiceState(context, CardDockAccessibilityService::class.java, reading) }
+    val navigationState = remember(navigation, resumeTick) { accessibilityServiceState(context, PageRouteService::class.java, navigation) }
+    val readingStale = readingState == AccessibilityServiceState.ENABLED_NOT_BOUND
+    val navigationStale = navigationState == AccessibilityServiceState.ENABLED_NOT_BOUND
     var capability by rememberSaveable { mutableStateOf<Capability?>(null) }
     var showDemo by rememberSaveable { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
@@ -191,6 +205,7 @@ internal fun ProfileScreen(
                             PaperArt.Notes,
                             "页面服务",
                             when {
+                                readingStale || navigationStale -> "需重新开关"
                                 reading && navigation -> "已连接"
                                 reading -> "已连接读取"
                                 navigation -> "已连接导航"
@@ -289,7 +304,7 @@ internal fun ProfileScreen(
         }
     }
     capability?.let { item ->
-        CapabilitySheet(item, reading, navigation, onDismiss = { capability = null }) {
+        CapabilitySheet(item, reading, navigation, readingStale = readingStale, navigationStale = navigationStale, onDismiss = { capability = null }) {
             if (item == Capability.Pages) {
                 openAccessibilitySettings()
             } else {

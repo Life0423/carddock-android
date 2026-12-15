@@ -1,7 +1,10 @@
 package com.life0423.carddock.platform
 
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.accessibilityservice.AccessibilityService
+import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.runtime.getValue
@@ -9,9 +12,42 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.life0423.carddock.core.port.DeviceResponse
 
+internal enum class AccessibilityServiceState { CONNECTED, ENABLED_NOT_BOUND, DISABLED }
+
+/** 区分无障碍服务的已连接、系统已勾选但未绑定（运行异常）、未开启三种状态。 */
+internal fun accessibilityServiceState(
+    context: Context,
+    serviceClass: Class<*>,
+    connected: Boolean,
+): AccessibilityServiceState {
+    if (connected) return AccessibilityServiceState.CONNECTED
+    val enabled = runCatching {
+        Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
+    }.getOrDefault(false)
+    if (!enabled) return AccessibilityServiceState.DISABLED
+    val services = runCatching {
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+    }.getOrNull().orEmpty()
+    val target = ComponentName(context, serviceClass)
+    val listed = services.split(':').any { entry ->
+        ComponentName.unflattenFromString(entry.trim()) == target
+    }
+    return if (listed) AccessibilityServiceState.ENABLED_NOT_BOUND else AccessibilityServiceState.DISABLED
+}
+
 internal val pageReadingRequired = DeviceResponse.NeedsUser(
     "请在系统设置中开启「卡坞 · 页面读取」。", requiresPageReading = true,
 )
+
+/** 根据服务是否已勾选但异常解绑，返回准确的页面读取恢复提示。 */
+internal fun pageReadingPrompt(context: Context): DeviceResponse.NeedsUser =
+    if (accessibilityServiceState(context, CardDockAccessibilityService::class.java, CardDockAccessibilityService.instance != null) ==
+        AccessibilityServiceState.ENABLED_NOT_BOUND) {
+        DeviceResponse.NeedsUser(
+            "「卡坞 · 页面读取」已开启但未运行，请在系统无障碍设置中关闭后重新开启。",
+            requiresPageReading = true,
+        )
+    } else pageReadingRequired
 
 /** 用户主动运行卡片时才观察窗口；事件回调不采集、不缓存页面。 */
 class CardDockAccessibilityService : AccessibilityService() {

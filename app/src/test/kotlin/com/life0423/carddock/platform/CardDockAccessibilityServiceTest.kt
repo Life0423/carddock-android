@@ -2,6 +2,7 @@ package com.life0423.carddock.platform
 
 import android.app.Application
 import android.accessibilityservice.AccessibilityService
+import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
 import android.content.Intent
 import org.junit.Assert.*
@@ -9,6 +10,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -153,6 +155,122 @@ class CardDockAccessibilityServiceTest {
         assertNull(manual.openIntent())
         assertEquals(number, MeituanOrderTarget.fromKey(manual.key)!!.orderNumber)
         assertTrue(MeituanOrderTarget.fromKey(manual.key)!!.delivery)
+    }
+
+    @Test fun meituan1271StructuredDetailMatchesAndRejectsWrongOrderOrListPage() {
+        val controller = Robolectric.buildService(CardDockAccessibilityService::class.java).create()
+        val service = controller.get()
+        val expected = "1234567890123456"
+
+        fun add(parent: AccessibilityNodeInfo, label: String? = null, id: String? = null) =
+            node(description = label).apply {
+                packageName = MEITUAN_PACKAGE
+                viewIdResourceName = id?.let { "$MEITUAN_PACKAGE:id/$it" }
+                shadowOf(parent).addChild(this)
+            }
+
+        fun detail1271(number: String?, status: String, extraStatus: String? = null): AccessibilityNodeInfo {
+            val root = node().apply { packageName = MEITUAN_PACKAGE }
+            val content = add(root, id = "hin").let { add(it, id = "t4") }.let { add(it, id = "f_o") }
+            val header = add(content, id = "h2r")
+            val titleBox = add(header, id = "dt1")
+            add(titleBox, status)
+            if (status == "配送中") {
+                add(header, "预计18:20送达")
+                add(header, "骑手距您 800m")
+            }
+            if (extraStatus != null) add(content, extraStatus)
+            // 详情底部无关的商家距离不应串读成骑手距离。
+            add(content, "距您 3.2 公里")
+            val infoSection = add(content)
+            add(infoSection, "订单信息")
+            if (number != null) {
+                val numberRow = add(infoSection)
+                add(numberRow, "订单号码")
+                add(numberRow, number)
+            }
+            return root
+        }
+
+        try {
+            // 12.71.202 正常已完成订单识别通过。
+            CurrentWindowShadow.root = detail1271("1234 5678 9012 3456", "订单已完成")
+            assertEquals(MeituanPage.Verified(mapOf("status" to "订单已完成")), service.inspectMeituanPage(expected, allowExpansion = false))
+
+            // 错单返回 WRONG_ORDER。
+            CurrentWindowShadow.root = detail1271("9876 5432 1098 7654", "订单已完成")
+            assertEquals(MeituanPage.WRONG_ORDER, service.inspectMeituanPage(expected, allowExpansion = false))
+
+            // 未展开订单信息（缺少订单号码）返回 WAITING。
+            CurrentWindowShadow.root = detail1271(null, "订单已完成")
+            assertEquals(MeituanPage.WAITING, service.inspectMeituanPage(expected, allowExpansion = false))
+
+            // 存在多个订单状态（如列表页或多单并列）拒绝识别，返回 WAITING。
+            CurrentWindowShadow.root = detail1271("1234567890123456", "订单已完成", extraStatus = "订单已完成")
+            assertEquals(MeituanPage.WAITING, service.inspectMeituanPage(expected, allowExpansion = false))
+
+            // 配送中状态正确读取头部 ETA 与骑手距离。
+            CurrentWindowShadow.root = detail1271("1234567890123456", "配送中")
+            assertEquals(
+                MeituanPage.Verified(mapOf("status" to "配送中", "arrival" to "预计18:20送达", "distance" to "骑手距您 800m")),
+                service.inspectMeituanPage(expected, allowExpansion = false, delivery = true),
+            )
+
+            // 两层头部结构（commonAncestor -> header -> statusNode）下不越界串读正文中的无关预计送达文案。
+            val shallowRoot = node().apply { packageName = MEITUAN_PACKAGE }
+            val shallowContent = add(shallowRoot, id = "f_o")
+            val shallowHeader = add(shallowContent, id = "h2r")
+            add(shallowHeader, "配送中")
+            add(shallowHeader, "预计18:20送达")
+            add(shallowContent, "预计19:50送达")
+            val shallowInfo = add(shallowContent)
+            add(shallowInfo, "订单信息")
+            val shallowNumRow = add(shallowInfo)
+            add(shallowNumRow, "订单号码")
+            add(shallowNumRow, expected)
+            CurrentWindowShadow.root = shallowRoot
+            assertEquals(
+                MeituanPage.Verified(mapOf("status" to "配送中", "arrival" to "预计18:20送达", "distance" to "")),
+                service.inspectMeituanPage(expected, allowExpansion = false, delivery = true),
+            )
+
+            // 首页返回 HOME。
+            val home = node().apply { packageName = MEITUAN_PACKAGE }
+            add(home, "外卖")
+            add(home, "我的")
+            CurrentWindowShadow.root = home
+            assertEquals(MeituanPage.HOME, service.inspectMeituanPage(expected, allowExpansion = false))
+        } finally {
+            CurrentWindowShadow.root = null
+            controller.destroy()
+        }
+    }
+
+    @Test fun accessibilityStateDistinguishesDisabledStaleAndConnected() {
+        val context = RuntimeEnvironment.getApplication()
+        val resolver = context.contentResolver
+        val serviceName = "${context.packageName}/${CardDockAccessibilityService::class.java.name}"
+
+        Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+        Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, "")
+        assertEquals(
+            AccessibilityServiceState.DISABLED,
+            accessibilityServiceState(context, CardDockAccessibilityService::class.java, connected = false),
+        )
+        assertEquals(pageReadingRequired.message, pageReadingPrompt(context).message)
+
+        Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+        Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, serviceName)
+        assertEquals(
+            AccessibilityServiceState.ENABLED_NOT_BOUND,
+            accessibilityServiceState(context, CardDockAccessibilityService::class.java, connected = false),
+        )
+        assertTrue(pageReadingPrompt(context).message.contains("关闭后重新开启"))
+
+        assertEquals(
+            AccessibilityServiceState.CONNECTED,
+            accessibilityServiceState(context, CardDockAccessibilityService::class.java, connected = true),
+        )
     }
 
     @Suppress("DEPRECATION")

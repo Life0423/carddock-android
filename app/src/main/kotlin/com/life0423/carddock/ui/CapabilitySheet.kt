@@ -26,6 +26,8 @@ internal fun CapabilitySheet(
     capability: Capability,
     reading: Boolean,
     navigation: Boolean,
+    readingStale: Boolean = false,
+    navigationStale: Boolean = false,
     onDismiss: () -> Unit,
     onContinue: () -> Unit,
 ) {
@@ -50,10 +52,14 @@ internal fun CapabilitySheet(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     if (pages) {
                         CapabilityDetail("卡坞 · 页面导航", navigation,
-                            "重放你选过的入口并核对目标页。分屏操控时，可读取另一侧的控件供你点选。")
+                            if (navigationStale) "系统已开启但未运行，请在无障碍设置中关闭后重新开启。"
+                            else "重放你选过的入口并核对目标页。分屏操控时，可读取另一侧的控件供你点选。",
+                            stale = navigationStale)
                         HorizontalDivider(thickness = .5.dp, color = DockColors.Outline)
                         CapabilityDetail(stringResource(R.string.accessibility_label), reading,
-                            "运行任务卡时，读取菜鸟的待取信息、美团的订单或菜单、番茄小说的书架。")
+                            if (readingStale) "系统已开启但未运行，请在无障碍设置中关闭后重新开启。"
+                            else "运行任务卡时，读取菜鸟的待取信息、美团的订单或菜单、番茄小说的书架。",
+                            stale = readingStale)
                     } else {
                         CapabilityDetail("高级设置", null,
                             "接下来会进入 Mika 手机助手。自动操作需调试连接。")
@@ -84,14 +90,25 @@ internal fun CapabilitySheet(
 
 /** 只有两个页面服务显示实时连接状态，不用是否完成设置来推断连接。 */
 @Composable
-private fun CapabilityDetail(title: String, connected: Boolean?, description: String) {
+private fun CapabilityDetail(title: String, connected: Boolean?, description: String, stale: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                 color = DockColors.Text, fontWeight = FontWeight.SemiBold)
-            if (connected != null) Text(if (connected) "已连接" else "未连接",
-                style = MaterialTheme.typography.labelMedium, color = if (connected) DockColors.Success else DockColors.Muted)
+            if (connected != null) Text(
+                when {
+                    connected -> "已连接"
+                    stale -> "异常未运行"
+                    else -> "未开启"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = when {
+                    connected -> DockColors.Success
+                    stale -> DockColors.Error
+                    else -> DockColors.Muted
+                },
+            )
         }
         Text(description, style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
     }
