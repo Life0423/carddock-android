@@ -2,8 +2,10 @@ package com.life0423.carddock
 
 import android.app.KeyguardManager
 import android.os.PowerManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.util.Log
 import com.life0423.carddock.ai.TemplateRuleCompiler
@@ -19,6 +21,8 @@ import com.life0423.carddock.data.SquareIdentity
 import com.life0423.carddock.demo.DemoDeviceGateway
 import com.life0423.carddock.demo.TemplateCatalog
 import com.life0423.carddock.platform.CardDockAccessibilityService
+import com.life0423.carddock.platform.navigationRequired
+import com.life0423.carddock.platform.pageReadingPrompt
 import com.life0423.carddock.platform.CardRefreshAlarms
 import com.life0423.carddock.platform.CAINIAO_PACKAGE
 import com.life0423.carddock.platform.CainiaoDeviceGateway
@@ -34,11 +38,14 @@ import com.life0423.carddock.platform.MeituanDeviceGateway
 import com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE
 import com.life0423.carddock.platform.routes.PageFieldTarget
 import com.life0423.carddock.platform.routes.PageRouteService
+import com.life0423.carddock.platform.signalSource
 import com.life0423.carddock.core.port.DeviceGateway
 import com.life0423.carddock.core.port.DeviceResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +53,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
+
+/** 切页事件常早于详情内容。只在同一可见来源内短暂复读两次，切出来源即停止。 */
+internal suspend fun readScheduledPage(visible: () -> Boolean, read: suspend () -> DeviceResponse): DeviceResponse {
+    val waiting = DeviceResponse.NeedsUser("等待解锁并回到对应的来源页面。", waitingForPage = true)
+    var result: DeviceResponse = waiting
+    for (pause in listOf(0L, 600L, 1400L)) {
+        if (pause > 0) delay(pause)
+        if (!visible()) return waiting
+        result = read()
+        if (!visible()) return waiting
+        if (result !is DeviceResponse.NeedsUser || !result.waitingForPage) return result
+    }
+    return result
+}
 
 /**
  * The single composition root: replace adapters here without changing UI or the rule engine.
@@ -83,8 +104,12 @@ class AppContainer(context: Context) {
                 LUNCH_SOURCE -> inspectLunch(appContext, targetKey)
                 MEITUAN_PACKAGE -> meituanDevice.inspect(sourceId, targetKey)
                 PAGE_FIELD_SOURCE -> PageRouteService.instance?.readField(Json.decodeFromString<PageFieldTarget>(targetKey), targetKey)
-                    ?: DeviceResponse.NeedsUser("请在「我的」启用卡坞页面导航，再读取所选字段。")
+                    ?: navigationRequired(appContext)
                 else -> device.inspect(sourceId, targetKey)
+            }.let { response ->
+                // 手动选取的字段由页面导航读取，保留该服务的独立恢复提示。
+                if (sourceId != PAGE_FIELD_SOURCE && response is DeviceResponse.NeedsUser && response.requiresPageReading)
+                    pageReadingPrompt(appContext) else response
             }
     }
 
@@ -101,27 +126,66 @@ class AppContainer(context: Context) {
         setDeviceScenario = device::setScenario,
         releaseCover = { value -> releaseCover(space, value) },
         phoneCards = phoneCardSource(appContext, space),
-        // 带路卡定时只读取已在屏幕上的来源；手动刷新才使用可导航的 routedDevice。
-        visibleFieldEngine = RuleEngine(object : DeviceGateway {
+        // 与手动网关隔离，定时读取不得唤起其他应用、点击、展开或切换页面。
+        scheduledEngine = RuleEngine(object : DeviceGateway {
             override suspend fun inspect(sourceId: String, targetKey: String): DeviceResponse {
-                if (sourceId != PAGE_FIELD_SOURCE || !appContext.getSystemService(PowerManager::class.java).isInteractive ||
-                    appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked)
-                    return DeviceResponse.NeedsUser("请解锁并打开已确认的来源页，再检查。")
-                return PageRouteService.instance?.readVisibleField(Json.decodeFromString<PageFieldTarget>(targetKey), targetKey)
-                    ?: DeviceResponse.NeedsUser("本次待检查，页面导航未开启。")
+                if (TemplateCatalog.templates.any { it.rule.sourceId == sourceId }) return device.inspect(sourceId, targetKey)
+                val field = if (sourceId == PAGE_FIELD_SOURCE) Json.decodeFromString<PageFieldTarget>(targetKey) else null
+                return readScheduledPage({ sourceVisible(sourceId, field?.route?.packageName) }) {
+                    when {
+                        sourceId == CAINIAO_PACKAGE -> nativeDevice.inspectPage(sourceId, targetKey, visibleOnly = true)
+                        sourceId == FANQIE_PACKAGE -> inspectShelf(targetKey, visibleOnly = true)
+                        sourceId == MEITUAN_PACKAGE -> meituanDevice.inspectVisible(targetKey)
+                        field != null -> PageRouteService.instance?.readVisibleField(field, targetKey)
+                            ?: navigationRequired(appContext).copy(waitingForPage = true)
+                        else -> DeviceResponse.NeedsUser("这项任务需要手动刷新。")
+                    }
+                }
             }
         }),
-        canReadInBackground = { source ->
-            when (source) {
-                CAINIAO_PACKAGE, FANQIE_PACKAGE -> appContext.getSystemService(PowerManager::class.java).isInteractive &&
-                    !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked &&
-                    CardDockAccessibilityService.instance?.activePackage() == source
-                else -> TemplateCatalog.templates.any { it.rule.sourceId == source }
-            }
+        canReadInBackground = { card ->
+            val source = card.rule?.sourceId
+            TemplateCatalog.templates.any { it.rule.sourceId == source } || sourceVisible(source, card.signalSource())
         },
     )
 
+    private fun sourceVisible(source: String?, fieldPackage: String?): Boolean = unlocked() && when (source) {
+        CAINIAO_PACKAGE, FANQIE_PACKAGE, MEITUAN_PACKAGE -> CardDockAccessibilityService.instance?.activePackage() == source
+        PAGE_FIELD_SOURCE -> PageRouteService.instance?.isVisibleSource(fieldPackage) == true
+        else -> false
+    }
+
+    private fun unlocked() = appContext.getSystemService(PowerManager::class.java).isInteractive &&
+        !appContext.getSystemService(KeyguardManager::class.java).isDeviceLocked
+
+    private val pageWait = mutableMapOf<String?, Job>()
+
+    /** 来源切页后稍等内容布局稳定，只处理当前空间里确有到期记录的卡。 */
+    internal fun retryScheduled(sourceId: String? = null, afterWindowChange: Boolean = false) {
+        val active = workspace ?: return
+        val controller = active.controller
+        if (controller.state.value.cards.none { it.refreshDeferred && (sourceId == null || it.rule?.sourceId == sourceId) }) return
+        if (!afterWindowChange) {
+            active.scope.launch { controller.retryPendingScheduledRefresh(sourceId) }
+            return
+        }
+        // 同一窗口可能连续替换多块内容。合并这段时间内的事件，避免一直重置等待时间。
+        if (pageWait[sourceId]?.isActive == true) return
+        pageWait[sourceId] = active.scope.launch {
+            delay(500)
+            pageWait.remove(sourceId)
+            controller.retryPendingScheduledRefresh(sourceId)
+        }
+    }
+
     init {
+        // 此过滤器只接收系统保护的 USER_PRESENT。旧版系统不需要 AndroidX 的应用私有广播权限。
+        appContext.registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_USER_PRESENT) retryScheduled()
+            }
+        }, IntentFilter(Intent.ACTION_USER_PRESENT))
+
         // 从未启用过账号的本机包直接进入原空间。装过账号版的设备仍须读取归属。
         if (!square.loginAvailable && square.previousEndpoint == null && !spaces.hasIndex) {
             mount(square.state.value, SpaceSelection.Open(LocalSpace.Original))
@@ -173,6 +237,9 @@ class AppContainer(context: Context) {
 
     private suspend fun resolve(identity: SquareIdentity, choice: SpaceChoice) {
         workspace?.close()
+        pageWait.clear()
+        PageRouteService.instance?.watchPending(emptyList())
+        CardDockAccessibilityService.instance?.watchPending(emptyList())
         current.value = DockEntry.Loading
         CardRefreshAlarms.disarm(appContext)
         val selection = try {
@@ -208,7 +275,12 @@ class AppContainer(context: Context) {
         current.value = DockEntry.Ready(active)
         scope.launch {
             controller.initialize()
+            launch { controller.retryPendingScheduledRefresh() }
             controller.state.collect { state ->
+                if (!state.loading && !state.collectionLoadFailed) active.signals.sync(state.cards)
+                val rows = if (state.collectionLoadFailed) emptyList() else state.cards
+                PageRouteService.instance?.watchPending(rows)
+                CardDockAccessibilityService.instance?.watchPending(rows)
                 if (!state.loading) CardRefreshAlarms.sync(appContext, state.cards, active.space)
             }
         }

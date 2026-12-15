@@ -15,6 +15,7 @@ import com.life0423.carddock.core.model.TemplateDefinition
 import com.life0423.carddock.core.port.CardStore
 import com.life0423.carddock.core.port.PhoneCardAction
 import com.life0423.carddock.core.port.PhoneCardSource
+import com.life0423.carddock.core.port.PhoneDispatch
 import com.life0423.carddock.core.port.RuleCompiler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -47,8 +48,8 @@ class PrototypeController(
     private val newId: () -> String = { UUID.randomUUID().toString() },
     releaseCover: suspend (String) -> Unit = {},
     private val phoneCards: PhoneCardSource? = null,
-    private val visibleFieldEngine: RuleEngine? = null,
-    private val canReadInBackground: (String) -> Boolean = { false },
+    private val scheduledEngine: RuleEngine = engine,
+    private val canReadInBackground: (CardRecord) -> Boolean = { false },
 ) {
     private val notice = MutableStateFlow<String?>(null)
     private val scenario = MutableStateFlow(DemoScenario.NORMAL)
@@ -109,7 +110,7 @@ class PrototypeController(
         setRefreshSchedule = { id, schedule -> scope.launch {
             cards.update { current -> current.map { card ->
                 if (card.id == id && (card.rule != null || card.phoneRoute) && card.refreshSchedule != schedule)
-                    card.copy(refreshSchedule = schedule, refreshPendingAt = null)
+                    card.copy(refreshSchedule = schedule, refreshPendingAt = null, refreshDeferred = false)
                 else card
             } }
         } },
@@ -120,7 +121,15 @@ class PrototypeController(
             try { work.join() } finally { if (work.isActive) work.cancel() }
             cards.find(id)?.run?.let { it.id != previous && it.phase == RunPhase.SUCCEEDED } == true
         },
-        cancelCard = { if (!dispatchPhone(it, PhoneCardAction.CANCEL)) runs.cancel(it) },
+        markResultSeen = { id ->
+            if (cards.find(id)?.unreadResult == true) scope.launch {
+                cards.update { rows -> rows.map { if (it.id == id) it.copy(unreadResult = false) else it } }
+            }
+        },
+        cancelCard = { id ->
+            if (cards.find(id)?.refreshDeferred == true) scope.launch { claimDeferred(id) }
+            if (!dispatchPhone(id, PhoneCardAction.CANCEL)) runs.cancel(id)
+        },
         resumeCard = {
             if (!resetting) {
                 // 继续会把场景拨回正常再读。否则若仍停在接管、读取失败或错目标，这次刷新不会核验通过。
@@ -395,6 +404,9 @@ class PrototypeController(
                             card.copy(
                                 title = if (card.title == card.phoneDefaultTitle) receipt.title else card.title,
                                 phoneDefaultTitle = receipt.phoneDefaultTitle,
+                                refreshDeferred = card.refreshDeferred && receipt.run?.id == card.run?.id,
+                                unreadResult = if (receipt.run?.phase == RunPhase.SUCCEEDED) card.unreadAfter(receipt.snapshot)
+                                    else card.unreadResult,
                                 refreshPendingAt = card.refreshPendingAt?.takeUnless { since ->
                                     receipt.run?.phase == RunPhase.SUCCEEDED &&
                                         receipt.snapshot != null && receipt.snapshot != card.snapshot && receipt.snapshot.fetchedAt >= since
@@ -413,19 +425,52 @@ class PrototypeController(
     suspend fun scheduledRefresh(id: String, expected: CardRefreshSchedule) {
         if (resetting) return
         val marked = cards.update { current -> current.map { card ->
-            if (card.id == id && card.refreshSchedule == expected) card.copy(refreshPendingAt = now()) else card
+            if (card.id == id && card.refreshSchedule == expected) card.copy(refreshPendingAt = now(), refreshDeferred = true) else card
         } }
         if (!marked) return
-        val card = cards.find(id)?.takeIf { it.refreshSchedule == expected } ?: return
-        if (card.phoneRoute) phoneCards?.refreshInBackground(id)
-        else {
-            val work = when {
-                card.guidedComparison != null -> visibleFieldEngine?.let { runs.start(id, it) }
-                card.rule?.sourceId?.let(canReadInBackground) == true -> runs.start(id)
-                else -> null
-            } ?: return
-            try { work.join() } finally { if (work.isActive) work.cancel() }
+        runScheduledCandidate(id)
+    }
+
+    /** 解锁、服务恢复或来源窗口可见时只处理仍待条件的到期记录。旧版本的失败不自动重跑。 */
+    suspend fun retryPendingScheduledRefresh(sourceId: String? = null) {
+        val pending = cards.state.value.cards.filter {
+            it.refreshDeferred && (sourceId == null || it.rule?.sourceId == sourceId)
         }
+        for (card in pending) runScheduledCandidate(card.id)
+    }
+
+    /** 认领动作在已有的卡片存储锁内提交。成功回执到达以前保留待检查时间。 */
+    private suspend fun claimDeferred(id: String): Boolean = cards.update { rows -> rows.map {
+        if (it.id == id && it.refreshDeferred) it.copy(refreshDeferred = false) else it
+    } }
+
+    private suspend fun runScheduledCandidate(id: String) {
+        val card = cards.find(id) ?: return
+        if (resetting || !card.refreshDeferred || card.refreshSchedule == null || card.refreshPendingAt == null) return
+        if (card.phoneRoute) {
+            if (phoneCards != null && phoneCards.backgroundAvailable() && claimDeferred(id)) {
+                val outcome = try {
+                    phoneCards.refreshInBackground(id)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // 不能判定是否已经启动时保留待检查时间，避免重连后重复派发。
+                    notify(error.localizedMessage ?: "未能确认手机助手是否接单，请查看路线回执。")
+                    return
+                }
+                // 持久化期间可能重新锁屏或断连。仅恢复同一次、尚未接单的补查。
+                if (outcome == PhoneDispatch.WAITING) cards.update { rows -> rows.map { row ->
+                    if (row.id == id && row.refreshSchedule == card.refreshSchedule &&
+                        row.refreshPendingAt == card.refreshPendingAt && row.run == card.run)
+                        row.copy(refreshDeferred = true) else row
+                } }
+            }
+            return
+        }
+        if (card.rule == null || !canReadInBackground(card)) return
+        // 普通任务由 RunCoordinator 在排队写盘的同一步认领，一张卡同一时刻只会有一个读取任务。
+        val work = runs.start(id, scheduledEngine) ?: return
+        try { work.join() } finally { if (work.isActive) work.cancel() }
     }
 
     /** 停止和移除由手机助手确认，空间随回执更新。 */
@@ -435,6 +480,7 @@ class PrototypeController(
         if (source == null) notify("请在手机版打开这张路线卡。")
         else scope.launch {
             try {
+                if (action == PhoneCardAction.REFRESH && card.refreshDeferred) claimDeferred(id)
                 source.perform(id, action, card.run?.id)
             } catch (cancelled: CancellationException) {
                 throw cancelled

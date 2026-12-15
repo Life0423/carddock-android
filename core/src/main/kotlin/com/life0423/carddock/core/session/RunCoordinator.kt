@@ -56,9 +56,10 @@ internal class RunCoordinator(
         // A user handoff releases the device lane; its run still needs an explicit cancel action.
         val run = cards.find(cardId)?.run ?: return
         if (run.phase == RunPhase.NEEDS_USER) scope.launch {
-            update(cardId, run.id) { it.copy(run = it.run!!.copy(
+            update(cardId, run.id) { it.copy(refreshDeferred = false, run = it.run!!.copy(
                 phase = RunPhase.CANCELLED,
                 message = "已取消接管，本次没有更新结果",
+                requiresPageService = false,
                 endedAt = now(),
             )) }
         }
@@ -90,7 +91,7 @@ internal class RunCoordinator(
         try {
             val rule = cards.find(cardId)?.rule ?: return
             val queued = cards.update { current -> current.map {
-                if (it.id == cardId) it.copy(run = RunInfo(
+                if (it.id == cardId) it.copy(refreshDeferred = false, run = RunInfo(
                     id = runId,
                     phase = RunPhase.QUEUED,
                     message = "等待设备操作通道",
@@ -132,13 +133,18 @@ internal class RunCoordinator(
                     when (result) {
                         is EngineResult.Success -> current.copy(
                             refreshPendingAt = null,
+                            unreadResult = current.unreadAfter(result.snapshot),
                             snapshot = result.snapshot,
                             run = run.copy(phase = RunPhase.SUCCEEDED,
                                 message = "核验通过 · ${result.snapshot.sourceLabel}", endedAt = now()),
                         )
-                        is EngineResult.NeedsUser -> current.copy(run = run.copy(
-                            phase = RunPhase.NEEDS_USER, message = result.message, endedAt = now(),
-                        ))
+                        is EngineResult.NeedsUser -> current.copy(
+                            refreshDeferred = result.waitingForPage && current.refreshPendingAt != null,
+                            run = run.copy(
+                                phase = RunPhase.NEEDS_USER, message = result.message, endedAt = now(),
+                                requiresPageService = result.requiresPageReading,
+                            ),
+                        )
                         is EngineResult.Failure -> current.copy(run = run.copy(
                             phase = RunPhase.FAILED, message = result.message, endedAt = now(),
                         ))
@@ -149,7 +155,7 @@ internal class RunCoordinator(
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
                 // update 为 false 时终态没有发布。若不改内存阶段，job 清掉后取消按钮不再有目标，卡片会停在 RUNNING/QUEUED。
-                val persisted = update(cardId, runId) { it.copy(run = it.run!!.copy(
+                val persisted = update(cardId, runId) { it.copy(refreshDeferred = false, run = it.run!!.copy(
                     phase = RunPhase.CANCELLED,
                     message = "已取消，上次有效结果仍保留",
                     endedAt = now(),

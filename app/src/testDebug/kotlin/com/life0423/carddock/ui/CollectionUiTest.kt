@@ -950,7 +950,8 @@ class CollectionUiTest {
         val ids = base.cards.map { it.id }
         drag(ids[1], ids[0])
         tag("prepare_flow").performClick()
-        base.cards.forEach { ui.onNodeWithText(it.title).assertIsOn() }
+        // 任务卡在底层仍显示同名标题，只对流程里的可选步骤断言。
+        base.cards.forEach { ui.onNode(hasText(it.title) and isToggleable()).assertIsOn() }
         tag("workflow_name").performTextInput("下班")
         ui.onNodeWithText("保存流程").performClick()
         ui.onNodeWithText("执行流程").assertIsDisplayed()

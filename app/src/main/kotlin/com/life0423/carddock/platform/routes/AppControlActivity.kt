@@ -1,5 +1,8 @@
 package com.life0423.carddock.platform.routes
 
+import com.life0423.carddock.platform.navigationPrompt
+import com.life0423.carddock.platform.rememberPageService
+
 import android.app.Activity
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
@@ -89,7 +92,8 @@ class AppControlActivity : ComponentActivity() {
         val label = intent.getStringExtra(Intent.EXTRA_TITLE).orEmpty().ifBlank { target.packageName }
         setContent {
             var requested by rememberSaveable { mutableStateOf(false) }
-            var serviceAvailable by remember { mutableStateOf(PageRouteService.instance != null) }
+            val serviceAvailable = PageRouteService.instance != null
+            val navigationState = rememberPageService(PageRouteService::class.java, serviceAvailable)
             var active by remember { mutableStateOf<PageRouteService?>(null) }
             var observed by remember { mutableStateOf<RouteWindow?>(null) }
             var status by remember { mutableStateOf("") }
@@ -102,7 +106,6 @@ class AppControlActivity : ComponentActivity() {
                     try {
                         while (true) {
                             val service = PageRouteService.instance
-                            serviceAvailable = service != null
                             val candidate = service?.takeIf { requested && isInMultiWindowMode }
                             if (active !== candidate) {
                                 active?.endControls(target.packageName)
@@ -273,7 +276,7 @@ class AppControlActivity : ComponentActivity() {
                                         Text(feedback, style = MaterialTheme.typography.bodySmall, color = DockColors.Error)
                                     }
                                     if (!serviceAvailable) {
-                                        Text("请先在无障碍设置中开启「卡坞 · 页面导航」。", style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
+                                        Text(navigationPrompt(navigationState), style = MaterialTheme.typography.bodySmall, color = DockColors.Muted)
                                         OutlinedButton(
                                             onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

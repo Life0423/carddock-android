@@ -57,6 +57,20 @@ class TaskCreationChatTest {
         compose.onNodeWithText("发送第一个任务后，可以在这里接着聊。").assertIsDisplayed()
     }
 
+    @Test fun interruptedPlanningIsRecoverableAndDoesNotPretendToHaveStarted() {
+        val chats = AssistantConversations(compose.activity.application)
+        val request = "查看学校里的快递"
+        chats.store(TaskCreationThread("retry", messages = listOf(CardMessage(request, true, 1)), pendingRequest = request))
+        val restored = AssistantConversations(compose.activity.application)
+        compose.setContent { CardDockTheme {
+            TaskCreationChat("retry", restored, UiFixture.actions(mutableListOf()), {}, {}, {}, {}, {})
+        } }
+        compose.onNodeWithText(request).assertIsDisplayed()
+        compose.onNodeWithText("上次请求未完成，需求已保留。尚未开始试查。").assertIsDisplayed()
+        compose.onNodeWithText("重新发送给模型").assertIsDisplayed()
+        assertNull(restored.creations.getValue("retry").trialId)
+    }
+
     @Test fun firstDraftCanBeReopenedFromHistoryBeforeAnyRequestIsSent() {
         val text = "  查询课程通知，保留我的原话  "
         compose.setContent { CardDockApp(UiFixture.state(emptyList()), UiFixture.actions(mutableListOf())) }
@@ -73,6 +87,21 @@ class TaskCreationChatTest {
         compose.onNodeWithTag("task_creation_draft").performTextReplacement(" ")
         compose.onNodeWithText("历史").performClick()
         compose.onNodeWithText("草稿").assertDoesNotExist()
+    }
+
+    @Test fun unsentCorrectionNeverBorrowsTheSubmittedTasksReceipt() {
+        val chats = AssistantConversations(compose.activity.application)
+        chats.store(TaskCreationThread("sent", plan = plan, currentPlan = true, trialId = "existing"))
+        chats.editCreation("sent", "另查一个包裹")
+        val restored = AssistantConversations(compose.activity.application)
+        var opened = ""
+        compose.setContent { CardDockTheme { TaskCreationHistory(restored, { opened = it }, {}, {}) } }
+        compose.onNodeWithText("另查一个包裹").assertDoesNotExist()
+        compose.onNodeWithText("未发送草稿", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("未找到试查记录", substring = true).assertIsDisplayed()
+        compose.onNodeWithText(plan.goal).performClick()
+        assertEquals("sent", opened)
+        assertEquals("另查一个包裹", restored.creationDrafts()[opened])
     }
 
     @Test fun modelFreeStartKeepsDraftAndStillOpensLocalTemplates() {

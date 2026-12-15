@@ -96,6 +96,35 @@ class PageRouteActivityTest {
         }
     }
 
+    @Test fun interruptedRouteCannotReopenItsSourceOnResumeOrRecreation() {
+        val connection = Robolectric.buildService(PageRouteService::class.java).create()
+        try {
+            val service = connection.get()
+            ReflectionHelpers.callInstanceMethod<Unit>(service, "onServiceConnected")
+            val component = ComponentName("example.reader", "example.reader.Main")
+            val pm = shadowOf(service.packageManager)
+            pm.addActivityIfNotPresent(component)
+            pm.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+            val route = PageRoute(component.packageName, "阅读", listOf(PageNavigationStep("书架")), "正在读", secondLabel = "收藏")
+            val intent = Intent(service, PageRouteActivity::class.java).putExtra(PageRouteActivity.ROUTE, Json.encodeToString(route))
+            val screen = Robolectric.buildActivity(PageRouteActivity::class.java, intent).create().start().resume()
+            assertEquals(component, shadowOf(screen.get()).nextStartedActivity.component)
+            screen.pause()
+            service.endNavigation(requireNotNull(service.navigationOwner))
+            screen.resume()
+            assertNull(shadowOf(screen.get()).nextStartedActivity)
+            screen.pause().resume()
+            assertNull(shadowOf(screen.get()).nextStartedActivity)
+            screen.recreate()
+            assertNull(shadowOf(screen.get()).nextStartedActivity)
+            assertNull(service.navigationOwner)
+            screen.get().finish()
+            screen.pause().stop().destroy()
+        } finally {
+            connection.destroy()
+        }
+    }
+
     @Test fun finishingCleansOnlyTheOwnedSessionAndRecreationKeepsIt() {
         val controller = Robolectric.buildService(PageRouteService::class.java).create()
         val service = controller.get()
@@ -122,6 +151,15 @@ class PageRouteActivityTest {
 
 @Implements(AccessibilityService::class)
 class NavigationServiceShadow : ShadowAccessibilityService() {
+    private var subscribed = AccessibilityServiceInfo()
+    var visibleRoot: AccessibilityNodeInfo? = null
+
     @Implementation
-    fun getServiceInfo(): AccessibilityServiceInfo = AccessibilityServiceInfo()
+    fun getRootInActiveWindow(): AccessibilityNodeInfo? = visibleRoot
+
+    @Implementation
+    fun setServiceInfo(info: AccessibilityServiceInfo) { subscribed = info }
+
+    @Implementation
+    fun getServiceInfo(): AccessibilityServiceInfo = subscribed
 }

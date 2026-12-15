@@ -159,25 +159,35 @@ internal fun TaskCreationHistory(chats: AssistantConversations, open: (String) -
         val drafts = remember(chats) { chats.creationDrafts() }
         val recent = (chats.creations.keys + drafts.keys).map { chats.creations[it] ?: TaskCreationThread(it) }
             .sortedByDescending { maxOf(it.messages.lastOrNull()?.time ?: 0, chats.drafts.getLong("task-edited:${it.id}", 0)) }
+        val phases = if (recent.any { it.trialId != null }) AssistantTrial.phases() else emptyMap()
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (recent.isEmpty()) item { EmptyCreationHistory("发送第一个任务后，可以在这里接着聊。") }
             items(recent, key = { it.id }) { thread ->
                 val press = remember { MutableInteractionSource() }
                 val draft = drafts[thread.id].takeIf { thread.cardId == null }
+                // 试查状态属于已提交的目标。输入框里尚未发送的修改单独提示，保留原文供继续编辑。
+                val unsentEdit = draft != null && (thread.trialId != null || thread.pendingRequest != null ||
+                    chats.creationBusy[thread.id] == true || chats.creationErrors[thread.id] != null)
                 DockCardFrame(Modifier.fillMaxWidth().dockPressable(press)) {
                     Column(Modifier.fillMaxWidth().clickable(press, LocalIndication.current, role = Role.Button) {
                         open(thread.id)
                     }.padding(16.dp)) {
-                        Text(draft?.trim() ?: thread.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        val title = if (unsentEdit) thread.pendingRequest ?: thread.title else draft?.trim() ?: thread.title
+                        Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(4.dp))
-                        Text(when {
-                            draft != null -> "草稿"
+                        val status = when {
                             chats.cardRemoved(thread) -> "原卡已移除"
                             thread.cardId != null -> "已建卡"
+                            chats.creationBusy[thread.id] == true -> "正在处理"
+                            chats.creationErrors[thread.id] != null -> "本次未完成 · 可重试"
+                            thread.trialId != null -> phases[thread.trialId] ?: "未找到试查记录 · 可重试"
+                            thread.pendingRequest != null -> "需求已保留 · 待重新发送"
+                            draft != null -> "草稿"
                             thread.evidence != null -> "已带回页面结果"
-                            thread.trialId != null -> "查看试查进度"
                             else -> "继续对话"
-                        }, color = if (draft == null) DockColors.Muted else DockColors.Accent,
+                        }
+                        Text(if (unsentEdit) "$status · 有未发送草稿" else status,
+                            color = if (draft == null) DockColors.Muted else DockColors.Accent,
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -238,8 +248,7 @@ internal fun TaskCreationChat(id: String, chats: AssistantConversations, actions
                 val field = if (plan.evidenceKind == TaskEvidenceKind.LATEST_CHAPTER) "最新章节"
                     else plan.fieldName ?: received.fieldId.substringAfterLast('/').ifBlank { "所选内容" }
                 chats.store(thread.reply("${received.appName} · ${received.objectLabel}\n$field · ${received.value.removePrefix(field).trimStart(' ', '：', ':')}")
-                    .copy(evidence = received, trialId = null, plan = if (plan.pickSubjectOnPage)
-                        plan.copy(subject = received.objectLabel, question = null, pickSubjectOnPage = false) else thread.plan))
+                    .copy(evidence = received, trialId = null, plan = plan.withHandoff(received)))
             }
         }
     }
@@ -336,6 +345,9 @@ internal fun TaskCreationChat(id: String, chats: AssistantConversations, actions
                             Text(trial?.phase ?: "没有找到这次试查记录，可以重新尝试。", style = MaterialTheme.typography.titleMedium)
                             trial?.evidence?.let { Text(it) }
                             trial?.issue?.let { Text(it, color = DockColors.Muted) }
+                            if (trial?.issue != null && model.configured == false && !sourceBusy) {
+                                TextButton(onClick = onSettings) { Text("模型设置") }
+                            }
                             if (trial != null) TextButton(onClick = { PhoneTools.receipt(context, route) }) { Text("查看试查详情") }
                             if (trial?.canVerify == true) Button(enabled = !busy, onClick = { chats.runCreation(id) {
                                 AssistantTrial.verify(context, route, plan)
@@ -351,19 +363,24 @@ internal fun TaskCreationChat(id: String, chats: AssistantConversations, actions
                         }
                         if (!thread.localField) Text("亲自到目标页面，再把选中的对象和字段交给卡坞。", color = DockColors.Muted, style = MaterialTheme.typography.bodySmall)
                         if (plan != null && plan.question == null && AssistantTrial.available && (trial == null || (!sourceBusy && !trial.canSave && !trial.canVerify))) {
-                            FilledTonalButton(enabled = !busy, shape = RoundedCornerShape(14.dp), onClick = { chats.runCreation(id) {
-                                val routeId = AssistantTrial.start(context, plan, evidence)
-                                chats.store(thread.copy(trialId = routeId))
-                            } }) { Text(if (evidence == null) "让助手尝试" else "让助手用这条线索复查") }
+                            FilledTonalButton(enabled = !busy, shape = RoundedCornerShape(14.dp), onClick = { chats.submitTrial(thread) }) {
+                                Text(when {
+                                    busy -> "正在提交…"
+                                    route != null -> "重新试查"
+                                    evidence == null -> "让助手尝试"
+                                    else -> "让助手用这条线索复查"
+                                })
+                            }
                             Text("手机助手会查看来源应用，页面内容可能发给手机助手配置的模型。",
                                 color = DockColors.Muted, style = MaterialTheme.typography.bodySmall)
                         }
                         if (!thread.localField && !AssistantTrial.available) Text("此版本仅支持亲自带路。", color = DockColors.Muted)
                     }
-                    if (sourceBusy) Text("手机助手正在使用来源应用。可在试查详情中停止，再修改需求或亲自带路。", color = DockColors.Muted)
+                    if (sourceBusy) Text("返回后可在「助手 → 建卡会话」查看进度，或在试查详情里停止。", color = DockColors.Muted)
                     if (busy && saved != null) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (error != null) Text(error, color = DockColors.palette.error)
                     if (thread.pendingRequest != null && !busy) {
+                        if (error == null) Text("上次请求未完成，需求已保留。尚未开始试查。", color = DockColors.Muted)
                         FlowRow {
                             TextButton(onClick = { model.submit { chats.planCreation(id, null) } }) { Text("重新发送给模型") }
                             TextButton(onClick = onSettings) { Text("模型设置") }

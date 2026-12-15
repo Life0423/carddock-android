@@ -1,5 +1,5 @@
 <resources>
     <string name="accessibility_label">卡坞 · 页面读取</string>
-    <string name="accessibility_description">仅在你主动试运行或刷新时核验菜鸟待取状态，按所选模板读取页面显示的件数、驿站和取件码，或核对美团历史订单、当前可见菜单，或核对番茄书架当前可见的书名、完结状态和阅读进度。页面数据保留在本机。可随时在系统设置关闭。</string>
-    <string name="page_navigation_description">在你开始示范或打开页面卡后，核对所选应用的页面，只重放你选择的导航入口。使用分屏操作卡时，仅在本机读取旁边来源窗口提供的控件，由你逐次点按。可随时结束。</string>
+    <string name="accessibility_description">按你的模板读取菜鸟件数、驿站和取件码，美团订单、配送进度和菜单，或番茄书架的书名和进度。开启定时刷新后，到时仅在目标页可见时补查，不会自动切换应用。页面读数保留在本机。可在系统设置中关闭。</string>
+    <string name="page_navigation_description">按你的示范重放所选导航入口。开启定时刷新后，只在已到期的来源页可见时核对所选字段。使用分屏操作卡时，在本机读取旁边来源窗口提供的控件，由你逐次点按。可随时结束。</string>
 </resources>

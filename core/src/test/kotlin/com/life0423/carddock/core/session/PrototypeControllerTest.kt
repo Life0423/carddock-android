@@ -23,6 +23,7 @@ import com.life0423.carddock.core.testing.FixedCompiler
 import com.life0423.carddock.core.testing.MemoryCardStore
 import com.life0423.carddock.core.testing.ObservedDevice
 import com.life0423.carddock.core.port.PhoneCardSource
+import com.life0423.carddock.core.port.PhoneDispatch
 import com.life0423.carddock.core.port.PhoneCardAction
 import com.life0423.carddock.core.port.CompileResult
 import com.life0423.carddock.core.port.RuleCompiler
@@ -253,6 +254,27 @@ class PrototypeControllerTest {
         finishOperations()
         assertEquals(1, fixture.device.calls)
         assertEquals(RunPhase.CANCELLED, fixture.state.cards[1].run?.phase)
+    }
+
+    @Test fun `only a page service block carries a recoverable connection prompt`() = runTest {
+        val task = savedCard()
+        var response = DeviceResponse.NeedsUser("服务未连接", requiresPageReading = true)
+        val reader = RuleEngine(object : DeviceGateway {
+            override suspend fun inspect(sourceId: String, targetKey: String) = response
+        })
+        val controller = PrototypeController(MemoryCardStore(listOf(task)), FixedCompiler(templates.first()),
+            reader, templates, backgroundScope)
+        controller.initialize()
+        controller.actions.refreshCard(task.id)
+        finishOperations()
+        assertTrue(controller.state.value.cards.single().run!!.requiresPageService)
+        response = DeviceResponse.NeedsUser("请登录")
+        controller.actions.resumeCard(task.id)
+        finishOperations()
+        val card = controller.state.value.cards.single()
+        assertEquals("请登录", card.run?.message)
+        assertFalse(card.run!!.requiresPageService)
+        assertEquals(oldSnapshot, card.snapshot)
     }
 
     @Test fun `cancelling a user handoff also works after the device job has ended`() = runTest {
@@ -518,6 +540,85 @@ class PrototypeControllerTest {
         assertNull(f.store.disk!!.single().refreshSchedule)
     }
 
+    @Test fun `a deferred source resumes after restart once and only verified changes become unread`() = runTest {
+        val daily = CardRefreshSchedule(8, 30)
+        val task = savedCard().copy(refreshSchedule = daily)
+        val locked = fixture(listOf(task), available = { false })
+        locked.initialize()
+        locked.controller.scheduledRefresh(task.id, daily)
+        val blocked = locked.store.disk!!.single()
+        assertTrue(blocked.refreshDeferred)
+        assertFalse(blocked.unreadResult)
+        val restored = fixture(listOf(blocked))
+        restored.initialize()
+        restored.controller.retryPendingScheduledRefresh("other")
+        assertEquals(0, restored.device.calls)
+        repeat(2) { restored.controller.retryPendingScheduledRefresh() }
+        assertEquals(1, restored.device.calls)
+        val refreshed = restored.store.disk!!.single()
+        assertFalse(refreshed.refreshDeferred)
+        assertTrue(refreshed.unreadResult)
+        assertNull(refreshed.refreshPendingAt)
+        restored.actions.markResultSeen(task.id)
+        runCurrent()
+        assertFalse(restored.store.disk!!.single().unreadResult)
+        restored.controller.scheduledRefresh(task.id, daily)
+        assertFalse(restored.store.disk!!.single().unreadResult)
+    }
+
+    @Test fun `a scheduled attempt is not repeated after a failure cancellation or schedule change`() = runTest {
+        val daily = CardRefreshSchedule(8, 30)
+        var ready = false
+        val f = fixture(listOf(savedCard().copy(refreshSchedule = daily)), available = { ready })
+        f.initialize()
+        f.controller.scheduledRefresh("saved", daily)
+        f.actions.cancelCard("saved")
+        runCurrent()
+        ready = true
+        f.controller.retryPendingScheduledRefresh()
+        assertEquals(0, f.device.calls)
+        advanceTimeBy(1000)
+        f.actions.changeScenario(DemoScenario.READ_FAILURE)
+        f.controller.scheduledRefresh("saved", daily)
+        f.controller.retryPendingScheduledRefresh()
+        assertEquals(1, f.device.calls)
+        assertFalse(f.store.disk!!.single().unreadResult)
+        ready = false
+        f.controller.scheduledRefresh("saved", daily)
+        f.actions.setRefreshSchedule("saved", daily.copy(hour = 12))
+        runCurrent()
+        ready = true
+        f.controller.retryPendingScheduledRefresh()
+        assertEquals(1, f.device.calls)
+        assertNull(f.store.disk!!.single().refreshPendingAt)
+    }
+
+    @Test fun `only a missing page defers a scheduled read and cancel revokes it`() = runTest {
+        val schedule = CardRefreshSchedule(9, 20)
+        val task = savedCard().copy(refreshSchedule = schedule)
+        val store = MemoryCardStore(listOf(task))
+        var calls = 0
+        val reader = RuleEngine(object : DeviceGateway {
+            override suspend fun inspect(sourceId: String, targetKey: String): DeviceResponse {
+                calls++
+                return DeviceResponse.NeedsUser("等待目标页", waitingForPage = true)
+            }
+        })
+        val controller = PrototypeController(store, FixedCompiler(templates.first()), reader, templates,
+            backgroundScope, canReadInBackground = { true })
+        controller.initialize()
+        controller.scheduledRefresh(task.id, schedule)
+        assertTrue(store.disk!!.single().refreshDeferred)
+        controller.retryPendingScheduledRefresh(task.rule!!.sourceId)
+        assertEquals(2, calls)
+        controller.actions.cancelCard(task.id)
+        runCurrent()
+        controller.retryPendingScheduledRefresh()
+        assertEquals(2, calls)
+        assertEquals(RunPhase.CANCELLED, store.disk!!.single().run?.phase)
+        assertEquals(oldSnapshot, store.disk!!.single().snapshot)
+    }
+
     @Test fun `foreground-only tasks keep the old result until a successful manual check`() = runTest {
         val daily = CardRefreshSchedule(20, 0)
         val task = savedCard().copy(rule = templates.last().rule, refreshSchedule = daily)
@@ -550,7 +651,10 @@ class PrototypeControllerTest {
         val source = object : PhoneCardSource {
             override val cards = receipts
             override suspend fun perform(id: String, action: PhoneCardAction, taskId: String?) = error("定时不走手动入口")
-            override suspend fun refreshInBackground(id: String) { requested += id }
+            override suspend fun refreshInBackground(id: String): PhoneDispatch {
+                requested += id
+                return PhoneDispatch.STARTED
+            }
         }
         val f = fixture(emptyList(), source)
         f.initialize()
@@ -574,6 +678,91 @@ class PrototypeControllerTest {
         assertEquals(latest, result.snapshot)
     }
 
+    @Test fun `a delayed assistant connection dispatches only one attempt and waits for a receipt`() = runTest {
+        val schedule = CardRefreshSchedule(7, 15)
+        val card = CardRecord("phone", "时钟", phoneRoute = true, snapshot = oldSnapshot,
+            run = RunInfo("base", RunPhase.SUCCEEDED))
+        val requests = mutableListOf<String>()
+        val source = object : PhoneCardSource {
+            var connected = false
+            override val cards = MutableStateFlow(listOf(card))
+            override fun backgroundAvailable() = connected
+            override suspend fun refreshInBackground(id: String): PhoneDispatch {
+                requests += id
+                return PhoneDispatch.STARTED
+            }
+            override suspend fun perform(id: String, action: PhoneCardAction, taskId: String?) = error("不可走前台")
+        }
+        val f = fixture(emptyList(), source)
+        f.initialize()
+        f.actions.setRefreshSchedule(card.id, schedule)
+        runCurrent()
+        f.controller.scheduledRefresh(card.id, schedule)
+        f.controller.retryPendingScheduledRefresh()
+        assertTrue(requests.isEmpty())
+        source.connected = true
+        repeat(3) { f.controller.retryPendingScheduledRefresh() }
+        assertEquals(listOf(card.id), requests)
+        assertNotNull(f.store.disk!!.single().refreshPendingAt)
+        source.cards.value = listOf(card.copy(run = RunInfo("new", RunPhase.CANCELLED)))
+        runCurrent()
+        f.controller.retryPendingScheduledRefresh()
+        assertEquals(1, requests.size)
+        assertFalse(f.store.disk!!.single().unreadResult)
+    }
+
+    @Test fun `disconnect during dispatch defers once but manual routes and stopped attempts are not retried`() = runTest {
+        val schedule = CardRefreshSchedule(9, 15)
+        val phone = CardRecord("phone", "时钟", phoneRoute = true, run = RunInfo("base", RunPhase.SUCCEEDED))
+        val source = object : PhoneCardSource {
+            override val cards = MutableStateFlow(listOf(phone))
+            var answer = PhoneDispatch.WAITING
+            var attempts = 0
+            override suspend fun refreshInBackground(id: String): PhoneDispatch {
+                attempts++
+                return answer
+            }
+            override suspend fun perform(id: String, action: PhoneCardAction, taskId: String?) { assertEquals(PhoneCardAction.CANCEL, action) }
+        }
+        val f = fixture(emptyList(), source)
+        f.initialize()
+        f.actions.setRefreshSchedule(phone.id, schedule)
+        runCurrent()
+        f.controller.scheduledRefresh(phone.id, schedule)
+        assertTrue(f.store.disk!!.single().refreshDeferred)
+        source.answer = PhoneDispatch.STARTED
+        repeat(2) { f.controller.retryPendingScheduledRefresh() }
+        assertEquals(2, source.attempts)
+        assertFalse(f.store.disk!!.single().refreshDeferred)
+        source.cards.value = listOf(phone.copy(run = RunInfo("started", RunPhase.FAILED)))
+        runCurrent()
+        f.controller.retryPendingScheduledRefresh()
+        assertEquals(2, source.attempts)
+        source.answer = PhoneDispatch.SKIPPED
+        f.controller.scheduledRefresh(phone.id, schedule)
+        f.controller.retryPendingScheduledRefresh()
+        assertEquals(3, source.attempts)
+        source.answer = PhoneDispatch.WAITING
+        f.controller.scheduledRefresh(phone.id, schedule)
+        f.actions.cancelCard(phone.id)
+        runCurrent()
+        f.controller.retryPendingScheduledRefresh()
+        assertEquals(4, source.attempts)
+        assertFalse(f.store.disk!!.single().refreshDeferred)
+    }
+
+    @Test fun `only the watched reading changes the dot when assistant wording varies`() {
+        fun chapter(n: String?, note: String, target: String = "长夜") = CardSnapshot(listOf(
+            FieldValue("result", "核验结果", "$target · 第${n}章\n$note"), FieldValue("target", "查询对象", target)
+        ), 20, "书架", observedValue = n)
+        val initial = CardRecord("book", "更新", phoneRoute = true, snapshot = chapter("9", "首次建立基准"))
+        assertFalse(initial.unreadAfter(chapter("9", "未发现新增章节")))
+        assertTrue(initial.unreadAfter(chapter("10", "有新增章节")))
+        assertFalse(initial.copy(snapshot = chapter("10", "有新增章节")).unreadAfter(chapter("10", "未发现新增章节")))
+        assertFalse(initial.copy(unreadResult = true).unreadAfter(chapter("11", "首次建立基准", "远山")))
+        assertFalse(initial.copy(snapshot = chapter(null, "旧版")).unreadAfter(chapter("9", "未发现新增章节")))
+    }
+
     @Test fun `guided book is saved once and only a verified later reading advances it`() = runTest {
         val store = MemoryCardStore(emptyList())
         var visibleChapter: String? = null
@@ -587,7 +776,7 @@ class PrototypeControllerTest {
         }) { testScheduler.currentTime }
         val controller = PrototypeController(store, FixedCompiler(templates.first()),
             reader { activeCalls++; "第130章" }, templates, backgroundScope, {}, now = { testScheduler.currentTime },
-            visibleFieldEngine = reader { visibleChapter })
+            scheduledEngine = reader { visibleChapter }, canReadInBackground = { it.rule?.sourceId == "source" })
         controller.initialize()
         val actions = controller.actions
         suspend fun save(value: String) = actions.saveGuidedTask("chat-1", "远山", "检查新章", rule,
@@ -627,7 +816,8 @@ class PrototypeControllerTest {
     }
 
     private fun TestScope.fixture(stored: List<CardRecord>? = templates.map { CardRecord(it.id, it.title, it.kind, it.rule) },
-                                  phoneCards: PhoneCardSource? = null, compiler: RuleCompiler = FixedCompiler(templates.first())): Fixture {
+                                  phoneCards: PhoneCardSource? = null, compiler: RuleCompiler = FixedCompiler(templates.first()),
+                                  available: (String) -> Boolean = { it == templates.first().rule.sourceId }): Fixture {
         val store = MemoryCardStore(stored)
         val device = ObservedDevice(templates.associate { it.rule.sourceId to it.rule.targetKey })
         var id = 0
@@ -635,7 +825,7 @@ class PrototypeControllerTest {
         val controller = PrototypeController(
             store, compiler, RuleEngine(device) { testScheduler.currentTime }, templates,
             backgroundScope, device::setScenario, now = { testScheduler.currentTime }, newId = { "id-${++id}" },
-            canReadInBackground = { it == templates.first().rule.sourceId }, phoneCards = phoneCards,
+            canReadInBackground = { it.rule?.sourceId?.let(available) == true }, phoneCards = phoneCards,
         )
         return Fixture(controller, store, device, this)
     }

@@ -12,6 +12,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import com.life0423.carddock.CardDockApplication
 import com.life0423.carddock.bindWorkspace
+import com.life0423.carddock.platform.AccessibilityServiceState
+import com.life0423.carddock.platform.navigationPrompt
+import com.life0423.carddock.platform.rememberPageService
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -60,7 +63,6 @@ import java.util.UUID
 
 /** 选择示范来源或打开已保存路线。目标应用在前台，用户可直接处理登录或接管操作。 */
 class PageRouteActivity : ComponentActivity() {
-    private var available by mutableStateOf(false)
     private var note by mutableStateOf("")
     private var navigationId: String? = null
 
@@ -68,6 +70,7 @@ class PageRouteActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (application is CardDockApplication && bindWorkspace() == null) return
         navigationId = savedInstanceState?.getString(NAVIGATION_ID)
+        note = savedInstanceState?.getString(NAVIGATION_NOTE).orEmpty()
         if (intent.action == RETURN) {
             navigationId = intent.getStringExtra(NAVIGATION_ID)
             finishWithRoute()
@@ -87,6 +90,8 @@ class PageRouteActivity : ComponentActivity() {
         setContent {
             CardDockTheme {
                 Box(Modifier.fillMaxSize().background(DockColors.Background)) {
+                    val state = rememberPageService(PageRouteService::class.java, PageRouteService.instance != null)
+                    val available = state == AccessibilityServiceState.CONNECTED
                     val scrollPage = !available || route != null || fixedSource != null
                     Column(Modifier.safeDrawingPadding().padding(horizontal = 16.dp)
                         .then(if (scrollPage) Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp) else Modifier)) {
@@ -122,6 +127,7 @@ class PageRouteActivity : ComponentActivity() {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Icon(DockIcons.Route, null, Modifier.size(24.dp), tint = DockColors.Accent)
                                         Text(when {
+                                            state == AccessibilityServiceState.ENABLED_NOT_BOUND -> "等待页面导航连接"
                                             route != null -> "前往「${route.targetLabel}」"
                                             setup -> "让卡片直达常用页"
                                             else -> "开启页面导航"
@@ -130,6 +136,7 @@ class PageRouteActivity : ComponentActivity() {
                                     }
                                     Text(
                                         text = when {
+                                            state != AccessibilityServiceState.DISABLED -> navigationPrompt(state)
                                             route != null -> "在无障碍设置中开启「卡坞 · 页面导航」。返回后，卡坞会打开应用，按已保存的步骤前往并核对目标页。"
                                             handoff -> "在无障碍设置中开启「卡坞 · 页面导航」，再回来选择应用。带路时，卡坞会读取页面上可见的文字和控件。"
                                             setup -> "在无障碍设置中开启「卡坞 · 页面导航」。返回后会打开「$fixedLabel」，卡坞会读取页面上可见的文字和控件。"
@@ -248,8 +255,16 @@ class PageRouteActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        available = PageRouteService.instance != null
+        // 导航中断或打开失败后，保留提示等待用户点重试。首次从授权页返回仍可继续。
+        if (note.isNotBlank()) return
         val service = PageRouteService.instance
+        val available = service != null
+        if (navigationId != null && navigationId != service?.navigationOwner) {
+            // 旧连接已丢失，不能拿新服务的结果冒充这次操作，也不应自动再打开一次应用。
+            navigationId = null
+            note = "本次导航已中断，请重新选择来源或重试。"
+            return
+        }
         if (navigationId != null && service?.navigationOwner == navigationId && (service?.verified != null || service?.taskEvidence != null || service?.comparisonResult != null)) {
             finishWithRoute()
         } else if (navigationId == null && available && intent.hasExtra(ROUTE)) {
@@ -265,6 +280,7 @@ class PageRouteActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(NAVIGATION_ID, navigationId)
+        outState.putString(NAVIGATION_NOTE, note)
         super.onSaveInstanceState(outState)
     }
 
@@ -288,6 +304,7 @@ class PageRouteActivity : ComponentActivity() {
 
     private fun launchSource(source: String, label: String, route: PageRoute?) {
         val service = PageRouteService.instance ?: return
+        note = ""
         val launch = packageManager.getLaunchIntentForPackage(source)
         if (launch == null) {
             note = "该应用目前无法打开。"
@@ -318,6 +335,7 @@ class PageRouteActivity : ComponentActivity() {
         internal const val TASK_SUBJECT = "task_subject"
         internal const val TASK_EVIDENCE = "task_evidence"
         internal const val NAVIGATION_ID = "page_navigation_session"
+        private const val NAVIGATION_NOTE = "page_navigation_issue"
         internal const val ROUTE = "page_navigation_route"
         internal const val PICK_FIELD = "pick_page_field"
         internal const val FIELD_ID = "selected_page_field"

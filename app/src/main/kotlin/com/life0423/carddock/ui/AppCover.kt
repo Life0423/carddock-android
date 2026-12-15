@@ -141,7 +141,7 @@ internal fun CardPortrait(card: CardRecord, cover: AppCover, modifier: Modifier)
 /** 小组件标题和纸面标题共用相同的命名规则。 */
 @Composable
 internal fun AppCoverLabels(title: String, subtitle: String?, wide: Boolean, modifier: Modifier = Modifier,
-    neighbor: CardRecord? = null) {
+    neighbor: CardRecord? = null, dot: CardDot? = null, summary: Boolean = false) {
     val type = MaterialTheme.typography
     val heading = (if (wide) type.titleLarge else type.titleMedium).copy(fontWeight = FontWeight.SemiBold)
     val gap = 3.dp
@@ -162,9 +162,10 @@ internal fun AppCoverLabels(title: String, subtitle: String?, wide: Boolean, mod
         }
     }
     Column(aligned, verticalArrangement = Arrangement.spacedBy(gap)) {
-        Text(title, style = heading, color = DockColors.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        FaceTitle(title, heading, dot)
         if (subtitle != null) Text(subtitle, style = type.bodySmall,
-            color = DockColors.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            color = if (summary) DockColors.Text else DockColors.Muted,
+            maxLines = if (summary) 1 else 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -178,6 +179,8 @@ internal fun AppCoverFace(
     neighbor: CardRecord? = null,
     photo: ImageBitmap? = null,
     photoCrop: ViewportCrop? = null,
+    dot: CardDot? = null,
+    summary: Boolean = false,
 ) {
     val face = Modifier.fillMaxWidth().paperWash(cover.ink)
     if (photo != null) {
@@ -193,7 +196,7 @@ internal fun AppCoverFace(
                 }
             }
             AppCoverLabels(title, subtitle, wide,
-                Modifier.padding(start = 14.dp, end = 12.dp, top = if (wide) 10.dp else 4.dp, bottom = 13.dp), neighbor)
+                Modifier.padding(start = 14.dp, end = 12.dp, top = if (wide) 10.dp else 4.dp, bottom = 13.dp), neighbor, dot, summary)
         }
         return
     }
@@ -202,7 +205,7 @@ internal fun AppCoverFace(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 SourceMark(cover, 32.dp)
-                AppCoverLabels(title, subtitle, wide)
+                AppCoverLabels(title, subtitle, wide, dot = dot, summary = summary)
             }
             AppCoverPicture(cover, Modifier.size(114.dp))
         }
@@ -213,7 +216,7 @@ internal fun AppCoverFace(
                 AppCoverPicture(cover, Modifier.align(if (cover.printed) Alignment.Center else Alignment.CenterEnd)
                     .fillMaxHeight().aspectRatio(1f))
             }
-            AppCoverLabels(title, subtitle, wide, neighbor = neighbor)
+            AppCoverLabels(title, subtitle, wide, neighbor = neighbor, dot = dot, summary = summary)
         }
     }
 }

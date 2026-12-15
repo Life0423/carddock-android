@@ -29,6 +29,10 @@ internal data class SpaceCaption(
 
 internal fun CardRecord.previewField() = textReadings.firstOrNull()
 
+internal fun CardRecord.pendingCaption(): String? =
+    if (refreshPendingAt != null && !latestPhase().isBusy()) "本次待检查"
+    else latestPhase().takeUnless { it == RunPhase.IDLE || it == RunPhase.SUCCEEDED }?.label()
+
 internal fun CardRecord.spaceCaption(
     fallback: Boolean,
     widget: Boolean,
@@ -38,9 +42,8 @@ internal fun CardRecord.spaceCaption(
     formatTime: (Long) -> String = ::formatShortTimestamp,
 ): SpaceCaption {
     page?.widget?.let { return SpaceCaption(it.appName, null, null, null) }
-    val pending = if (refreshPendingAt != null && !latestPhase().isBusy()) "本次待检查" else latestPhase().takeUnless { it == RunPhase.IDLE || it == RunPhase.SUCCEEDED }?.label()
-    val readings = textReadings
-    val field = readings.firstOrNull()
+    val pending = pendingCaption()
+    val result = snapshot?.let { faceSummary() }
     val wideWidget = widget && singleColumn
     val source = when {
         widget -> "菜鸟物流组件"
@@ -48,12 +51,9 @@ internal fun CardRecord.spaceCaption(
         rule?.sourceId?.startsWith("demo.") == true -> "演示"
         else -> resultSource()
     }
-    val result = if (expanded && field != null) "${field.label} · ${field.value}" else field?.value
     val summary = when {
         fallback && pending != null -> pending
-        fallback -> readings.getOrNull(1)
-            ?.takeUnless { it.key == "reviewSummary" }
-            ?.let { "${it.label} · ${it.value}" }
+        fallback -> null
         wideWidget -> source
         else -> result ?: source
     }
@@ -64,7 +64,7 @@ internal fun CardRecord.spaceCaption(
         else -> null
     }
     val time = snapshot?.fetchedAt ?: page?.verifiedAt?.takeIf { fallback }
-    val timestamp = time?.takeUnless { field != null && (fallback || wideWidget) }?.let {
+    val timestamp = time?.takeUnless { result != null && (fallback || wideWidget) }?.let {
         val formatted = formatTime(it)
         when {
             pending == null && fallback && snapshot == null && sourceRoute() != null -> "已核对 · $formatted"

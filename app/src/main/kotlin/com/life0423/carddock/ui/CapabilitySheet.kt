@@ -13,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.life0423.carddock.R
+import com.life0423.carddock.platform.AccessibilityServiceState
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
 import com.life0423.carddock.ui.theme.DockSheetHeader
@@ -24,8 +25,8 @@ internal enum class Capability { Pages, Phone }
 @Composable
 internal fun CapabilitySheet(
     capability: Capability,
-    reading: Boolean,
-    navigation: Boolean,
+    reading: AccessibilityServiceState,
+    navigation: AccessibilityServiceState,
     onDismiss: () -> Unit,
     onContinue: () -> Unit,
 ) {
@@ -84,15 +85,29 @@ internal fun CapabilitySheet(
 
 /** 只有两个页面服务显示实时连接状态，不用是否完成设置来推断连接。 */
 @Composable
-private fun CapabilityDetail(title: String, connected: Boolean?, description: String) {
+private fun CapabilityDetail(title: String, state: AccessibilityServiceState?, description: String) {
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                 color = DockColors.Text, fontWeight = FontWeight.SemiBold)
-            if (connected != null) Text(if (connected) "已连接" else "未连接",
-                style = MaterialTheme.typography.labelMedium, color = if (connected) DockColors.Success else DockColors.Muted)
+            if (state != null) Text(
+                when (state) {
+                    AccessibilityServiceState.CONNECTED -> "已连接"
+                    AccessibilityServiceState.ENABLED_NOT_BOUND -> "已开启，未连接"
+                    AccessibilityServiceState.UNAVAILABLE -> "状态未知"
+                    AccessibilityServiceState.DISABLED -> "未开启"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = when (state) {
+                    AccessibilityServiceState.CONNECTED -> DockColors.Success
+                    AccessibilityServiceState.ENABLED_NOT_BOUND -> DockColors.Amber
+                    else -> DockColors.Muted
+                },
+            )
         }
-        Text(description, style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
+        Text(if (state == AccessibilityServiceState.ENABLED_NOT_BOUND)
+            "请稍等片刻。若仍未连接，请在系统无障碍设置中关闭后重新开启这项服务。" else description,
+            style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
     }
 }

@@ -48,14 +48,19 @@ class CainiaoDeviceGateway internal constructor(
         { details -> CardDockAccessibilityService.instance?.observe(details) },
     )
 
-    override suspend fun inspect(sourceId: String, targetKey: String): DeviceResponse {
+    override suspend fun inspect(sourceId: String, targetKey: String): DeviceResponse =
+        inspectPage(sourceId, targetKey, visibleOnly = false)
+
+    /** 定时补查只看这一刻的窗口，不占用设备通道等待用户切页。 */
+    internal suspend fun inspectPage(sourceId: String, targetKey: String, visibleOnly: Boolean): DeviceResponse {
         if (sourceId != CAINIAO_PACKAGE || targetKey !in setOf(CAINIAO_EMPTY_TARGET, CAINIAO_PENDING_TARGET)) {
             return DeviceResponse.Failed("当前规则的菜鸟目标无法识别。")
         }
         return withTimeoutOrNull(20_000) {
             var result: DeviceResponse? = null
             while (result == null) {
-                if (!connected()) return@withTimeoutOrNull pageReadingRequired
+                if (!connected()) return@withTimeoutOrNull if (visibleOnly)
+                    DeviceResponse.NeedsUser("等待读取服务连接。", waitingForPage = true) else pageReadingRequired
                 val page = observe(targetKey == CAINIAO_PENDING_TARGET)
                 when (page?.let(::classifyCainiaoPage)) {
                     CainiaoPage.AUTH -> result = DeviceResponse.NeedsUser("请在菜鸟完成登录或验证，打开「取包裹」后回卡坞重新读取。")
@@ -74,8 +79,13 @@ class CainiaoDeviceGateway internal constructor(
                         result = DeviceResponse.Ready(DeviceSnapshot(sourceId, targetKey,
                             mapOf("status" to "有待取包裹", "count" to page.counts.single().toString(), "details" to details),
                             "菜鸟 · 当前取包裹页"))
-                    } else delay(250)
-                    else -> delay(250)
+                    } else if (visibleOnly) result = DeviceResponse.NeedsUser("当前有待取包裹，这张卡只核验空状态。")
+                    else -> Unit
+                }
+                if (result == null) {
+                    if (visibleOnly) return@withTimeoutOrNull DeviceResponse.NeedsUser(
+                        "等待菜鸟「取包裹」页可见。", waitingForPage = true)
+                    delay(250)
                 }
             }
             result

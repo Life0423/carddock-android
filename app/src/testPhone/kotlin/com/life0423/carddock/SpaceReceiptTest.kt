@@ -25,6 +25,7 @@ import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.core.model.StopReason
 import com.wangzan101.mika.core.model.ToolSpec
 import com.wangzan101.mika.core.remote.RemoteTaskService
+import com.wangzan101.mika.core.replay.Route
 import com.wangzan101.mika.core.run.RunId
 import com.wangzan101.mika.core.run.RunPhase
 import com.wangzan101.mika.core.run.StoredRun
@@ -33,6 +34,7 @@ import com.wangzan101.mika.core.workspace.NioFdSys
 import com.wangzan101.mika.core.workspace.WorkspaceFileGate
 import com.wangzan101.mika.i18n.ResourceTexts
 import com.wangzan101.mika.i18n.UiText
+import com.wangzan101.mika.task.DockRoute
 import com.wangzan101.mika.task.DockRoutes
 import com.wangzan101.mika.task.QueuedFollowUp
 import com.wangzan101.mika.task.TaskNotice
@@ -41,6 +43,7 @@ import com.wangzan101.mika.task.TaskService
 import com.wangzan101.mika.task.TriggerRuntime
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -350,6 +353,54 @@ class SpaceReceiptTest {
         assertEquals(setOf("guest.example"), guest.challengedSites())
         assertEquals("member.example", moved.list().single().host)
         assertTrue(WebSites.registry(app).list().isEmpty())
+    }
+
+    @Test fun scheduledCardsRespectManualBoundariesAndEnqueueOnlyOnce() {
+        val routes = DockRoutes(app)
+        val route = Route("clock", "检查时钟", 0, listOf("example.clock"), emptyMap(), emptyList(), lastUsedMs = 1)
+        val card = DockRoute("clock-card", "检查时钟", "old", DockRoute.Phase.Ready,
+            route = route, saved = true, templateId = "t", openPageOnRun = false)
+        fun save(row: DockRoute) {
+            assertTrue(routes.prefs.edit().putString(row.id, Json.encodeToString(DockRoute.serializer(), row)).commit())
+        }
+        for (restricted in listOf(
+            card.copy(openPageOnRun = true),
+            card.copy(askEachTime = true, slots = listOf("现在")),
+            card.copy(route = route.copy(disabled = true)),
+            card.copy(isTemplate = true),
+        )) {
+            save(restricted)
+            assertNull(routes.execute(card.id, cardSchedule = true))
+        }
+        assertTrue(tasks.list().isEmpty())
+        save(card)
+        val id = requireNotNull(routes.execute(card.id, cardSchedule = true))
+        assertTrue(requireNotNull(routes.get(card.id)).scheduledRun)
+        assertEquals("检查时钟", tasks.get(id).goal)
+        assertNull(routes.execute(card.id, cardSchedule = true))
+        assertEquals(1, tasks.list().size)
+    }
+
+    @Test fun trialIsLinkedBeforeSubmissionAndStorageFailureDoesNotLaunch() {
+        val routes = DockRoutes(app)
+        assertThrows(IllegalStateException::class.java) {
+            routes.trial("检查日历", linkTrial = { error("会话保存失败") })
+        }
+        assertTrue(routes.all().isEmpty())
+        assertTrue(tasks.list().isEmpty())
+        var linked: String? = null
+        val id = routes.trial("检查日历", linkTrial = {
+            assertTrue(tasks.list().isEmpty())
+            linked = it
+        })
+        assertEquals(id, linked)
+        assertEquals(id, DockRoutes(app).get(id)?.taskId)
+        assertEquals("检查日历", tasks.get(id).goal)
+        app.routePrefix = LocalSpace.fresh().prefix
+        assertThrows(IllegalStateException::class.java) {
+            routes.trial("切号后", linkTrial = { fail("不能再关联旧空间") })
+        }
+        assertNull(DockRoutes(app).get(id))
     }
 
     @Test fun receiptSubmittedBeforeLogoutIsCancelledInsteadOfRunningInNextSpace() {

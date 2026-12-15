@@ -1,6 +1,7 @@
 package com.life0423.carddock.ui
 
 import android.app.TimePickerDialog
+import android.os.Build
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -16,6 +17,9 @@ import androidx.compose.ui.unit.sp
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CardRefreshSchedule
 import com.life0423.carddock.core.session.PrototypeActions
+import com.life0423.carddock.platform.LUNCH_SOURCE
+import com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE
+import com.life0423.carddock.platform.signalSource
 import com.life0423.carddock.ui.theme.DockColors
 import com.life0423.carddock.ui.theme.DockDialog
 import com.life0423.carddock.ui.theme.DockSegmentedToggle
@@ -30,6 +34,9 @@ internal fun TaskRefreshSettings(card: CardRecord, actions: PrototypeActions, on
     val schedule = card.refreshSchedule
     var expanded by remember(card.id) { mutableStateOf(false) }
     var editing by rememberSaveable(card.id) { mutableStateOf(false) }
+    val signals = LocalCardSignals.current?.takeIf { card.signalSource() != null }
+    var editingSignals by rememberSaveable(card.id) { mutableStateOf(false) }
+    if (editingSignals && signals != null) CardSignalDialog(card, signals) { editingSignals = false }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (card.refreshPendingAt != null) Text("本次待检查", color = DockColors.Muted, fontSize = 12.sp)
         Box {
@@ -52,6 +59,10 @@ internal fun TaskRefreshSettings(card: CardRecord, actions: PrototypeActions, on
                         Text(status, color = DockColors.Muted, fontSize = 13.sp)
                     }
                 }, onClick = { expanded = false; editing = true })
+                if (signals != null) DropdownMenuItem(text = { Text("来源通知提醒") }, onClick = {
+                    expanded = false
+                    editingSignals = true
+                })
             }
         }
     }
@@ -88,9 +99,20 @@ internal fun TaskRefreshSettings(card: CardRecord, actions: PrototypeActions, on
                         Spacer(Modifier.weight(1f))
                         Text(timeLabel(hour, minute))
                     }
-                    Text(if (card.guidedComparison != null) "按手机本地时间检查。到点时需已解锁且目标页可见，否则保留上次结果，等待手动刷新。" else "按手机本地时间安排，系统可能延后执行。", color = DockColors.Muted, fontSize = 13.sp)
+                    Text(refreshExplanation(card), color = DockColors.Muted, fontSize = 13.sp)
                 }
             }
         }
     }
+}
+
+/** 定时检查的能力按真实来源说明，避免用户把等待当成已在后台执行。 */
+internal fun refreshExplanation(card: CardRecord): String = when {
+    card.phoneRoute -> "已复验的路线可在解锁、助手连接后后台检查。需要填参或打开原页面的路线请手动刷新。"
+    card.rule?.sourceId?.startsWith("demo.") == true -> "按手机本地时间更新演示数据，系统可能延后执行。"
+    card.rule?.sourceId == LUNCH_SOURCE -> "选午餐需要手动操作，到点只标记待检查。"
+    card.rule?.sourceId == PAGE_FIELD_SOURCE && Build.VERSION.SDK_INT < 33 ->
+        "这台手机需要手动刷新页面字段。到点只标记待检查，保留上次结果。"
+    card.rule?.sourceId == PAGE_FIELD_SOURCE -> "仅在已解锁且目标页可见时读取。解锁或服务恢复时会补查，无法核验时保留上次结果。"
+    else -> "到点后在来源页面可见时补查，不会自动切换应用。未核验前保留上次结果。"
 }

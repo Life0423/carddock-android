@@ -24,6 +24,8 @@ data class CardSnapshot(
     val fields: List<FieldValue>,
     val fetchedAt: Long,
     val sourceLabel: String = "模拟设备 · 演示数据",
+    /** 助手跟踪任务的本次实测值，不含首次建立基准、与上次相同等轮次文案。 */
+    val observedValue: String? = null,
 )
 
 /**
@@ -59,6 +61,8 @@ data class RunInfo(
     val totalSteps: Int = 0,
     val startedAt: Long = 0,
     val endedAt: Long? = null,
+    // 只用于当前接管页。冷启动时未完成的运行会变成已中断，不能把上次连接状态带到新进程。
+    @kotlinx.serialization.Transient val requiresPageService: Boolean = false,
 )
 
 /** 卡片的持久化形态。snapshot 为空表示还没有核验通过的结果。run 是最近一次尝试，可以没有。 */
@@ -85,8 +89,29 @@ data class CardRecord(
     val guidedComparison: GuidedComparison? = null,
     val comparisonReadings: List<ComparisonFieldReading> = emptyList(),
     val comparisonExpectedObject: String? = null,
+    /** 只有尚未获得读取条件的定时任务可以补查，失败或被取消的任务不能靠解锁重启。 */
+    val refreshDeferred: Boolean = false,
+    /** 仅核验值发生变化才置位。时间、进度和通知都不算新结果。 */
+    val unreadResult: Boolean = false,
 ) {
     val comparisonSourcePackage: String? get() = comparisonReadings.firstOrNull()?.packageName
+
+    /** 对比相同查询的实际字段。忽略随轮次变化的比较说明和展示标签。 */
+    internal fun unreadAfter(next: CardSnapshot?): Boolean {
+        if (next == null || snapshot == null) return false
+        if (next == snapshot) return unreadResult
+        fun values(data: CardSnapshot) = data.fields.filterNot { it.key == "comparison" || it.key == "reviewSummary" }
+            .associate { it.key to it.value }
+        val before = values(snapshot)
+        val after = values(next)
+        if (before["target"] != after["target"]) return false
+        if (unreadResult) return true
+        // 旧版助手卡首次补齐结构化读数时没有可靠的比较基准。
+        if (snapshot.observedValue != null || next.observedValue != null) {
+            return snapshot.observedValue != null && next.observedValue != null && snapshot.observedValue != next.observedValue
+        }
+        return before != after
+    }
 }
 
 @Serializable

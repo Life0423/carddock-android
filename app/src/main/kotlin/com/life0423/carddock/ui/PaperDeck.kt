@@ -410,13 +410,17 @@ internal fun DeckStage(
                         Text(if (example || compact) pageNumber else "$kind  ·  $pageNumber",
                             color = DockColors.Muted, style = MaterialTheme.typography.labelLarge)
                     }
-                    Text(entry.title, Modifier.fillMaxWidth(textWidth),
-                        style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val dot = card?.cardDot()
+                    val linked = card?.let { LocalCardSignals.current?.linked(it) }
+                    Box(Modifier.fillMaxWidth(textWidth)) {
+                        FaceTitle(entry.title, MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), dot)
+                    }
                     val summary = when {
                         card == null -> "滑动切换"
+                        dot == CardDot.Notification -> card.summaryLine(dot)
+                        linked != null -> linked.summaryLine(dot)
                         page?.route != null -> card.routeSubtitle ?: "直达此页  ›"
-                        card.snapshot != null -> card.previewField()?.let { "${it.label} · ${it.value}" } ?: "查看详情"
+                        card.snapshot != null -> card.summaryLine(dot)
                         page?.url != null -> android.net.Uri.parse(page.url).host.orEmpty()
                         page?.widget != null -> page.widget?.appName.orEmpty()
                         page != null -> "打开应用  ›"

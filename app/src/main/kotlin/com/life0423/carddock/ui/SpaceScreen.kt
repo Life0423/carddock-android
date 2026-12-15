@@ -127,6 +127,7 @@ import androidx.core.graphics.drawable.toBitmap
 import com.life0423.carddock.R
 import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.FieldValue
+import com.life0423.carddock.core.model.PageRoute
 import com.life0423.carddock.data.textReadings
 import com.life0423.carddock.core.model.RunPhase
 import com.life0423.carddock.core.model.TemplateKind
@@ -134,13 +135,10 @@ import com.life0423.carddock.core.session.PrototypeActions
 import com.life0423.carddock.core.session.PrototypeState
 import com.life0423.carddock.core.session.groupAppPackage
 import com.life0423.carddock.platform.CAINIAO_PACKAGE
-import com.life0423.carddock.platform.FANQIE_PACKAGE
-import com.life0423.carddock.platform.LUNCH_SOURCE
-import com.life0423.carddock.platform.MEITUAN_PACKAGE
+import com.life0423.carddock.platform.nativeSourcePackage
 import com.life0423.carddock.platform.mika.NativeLiveCover
 import com.life0423.carddock.platform.mika.nativePreviewUnavailableReason
-import com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE
-import com.life0423.carddock.platform.routes.PageFieldTarget
+import com.life0423.carddock.platform.routes.savedFieldTarget
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockCheckCircle
 import com.life0423.carddock.ui.theme.DockColors
@@ -155,7 +153,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 
 /** 本机视图共用一张背景。切换时，标题栏下面的天色保持不变。 */
 @Composable
@@ -756,7 +753,14 @@ private fun AppCardTile(card: CardRecord, wide: Boolean, boundWidget: BoundWidge
     val interaction = remember { MutableInteractionSource() }
     val widgetPage = card.page?.widget
     val website = card.page?.url
-    val subtitle = if (website != null) "网页链接" else widgetPage?.appName ?: card.routeSubtitle ?: if (wide) "打开应用" else null
+    val linked = LocalCardSignals.current?.linked(card)
+    val dot = card.cardDot()
+    val summary = linked != null || dot == CardDot.Notification
+    val subtitle = when {
+        summary -> (linked ?: card).summaryLine(dot)
+        website != null -> "网页链接"
+        else -> widgetPage?.appName ?: card.routeSubtitle ?: if (wide) "打开应用" else null
+    }
     val open = Modifier.testTag(if (widgetPage == null) "preview_${card.id}" else "details_${card.id}")
         .clickable(interaction, indication = null, role = Role.Button,
             onClickLabel = if (widgetPage == null && website == null) "打开应用卡" else "查看详情", onClick = onOpen)
@@ -777,14 +781,15 @@ private fun AppCardTile(card: CardRecord, wide: Boolean, boundWidget: BoundWidge
                             }
                             WidgetZoomButton(card, expanded, onExpand)
                         }
-                        AppCoverLabels(card.spaceTitle, subtitle, wide, Modifier.fillMaxWidth().heightIn(min = 48.dp))
+                        AppCoverLabels(card.spaceTitle, subtitle, wide, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            dot = dot, summary = summary)
                     }
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Row(Modifier.weight(1f).then(open).heightIn(min = 48.dp).padding(start = 6.dp, top = 10.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             CardSourceIcon(card, 31.dp)
-                            AppCoverLabels(card.spaceTitle, subtitle, wide, Modifier.weight(1f))
+                            AppCoverLabels(card.spaceTitle, subtitle, wide, Modifier.weight(1f), dot = dot, summary = summary)
                         }
                         WidgetZoomButton(card, expanded, onExpand)
                     }
@@ -795,49 +800,58 @@ private fun AppCardTile(card: CardRecord, wide: Boolean, boundWidget: BoundWidge
                 else rememberAppCover(null, card.title, templateArt = PaperArt.Globe)
             AppCoverFace(cover, card.spaceTitle, subtitle, wide, neighbor,
                 photo = rememberCover(card.coverUri, maxSide = if (wide) 1200 else 760),
-                photoCrop = LocalViewportCrops.current?.get(card.id))
+                photoCrop = LocalViewportCrops.current?.get(card.id), dot = dot, summary = summary)
         }
     }
 }
 
-/** 有核验结果的通栏任务卡。只有真实保存的字段参与排版，演示标识和核验时间保持可见。 */
+/** 有核验结果的任务卡。沿用应用卡的纸面、插画和一行摘要，显示来源和上次核验时间。 */
 @Composable
-private fun PaperTaskTile(card: CardRecord, art: PaperArt, fields: List<FieldValue>) {
+private fun PaperTaskTile(card: CardRecord, art: PaperArt, wide: Boolean, dot: CardDot?, route: PageRoute?) {
     val snapshot = requireNotNull(card.snapshot)
-    val main = fields.first()
-    val detail = fields.drop(1).firstOrNull { it.key != "reviewSummary" }
-    val source = if (card.rule?.sourceId?.startsWith("demo.") == true) "演示" else card.resultSource()
+    val pending = card.pendingCaption()
+    val source = when {
+        route != null -> pending ?: "上次核验"
+        card.rule?.sourceId?.startsWith("demo.") == true -> "演示"
+        else -> card.resultSource()
+    }
     val compact = LocalDensity.current.fontScale > 1.2f
-    val tone = if (art == PaperArt.Meal || art == PaperArt.Books) DockColors.AmberSoft else DockColors.AccentSoft
-    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(DockColors.Surface, tone)))
-        .padding(start = 18.dp, end = 8.dp, top = 15.dp, bottom = 15.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(card.title, style = MaterialTheme.typography.titleLarge, color = DockColors.Text,
-                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(main.label, style = MaterialTheme.typography.bodySmall, color = DockColors.Muted, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-            Text(main.value, fontSize = if (main.value.length <= 8) 28.sp else 20.sp,
-                lineHeight = if (main.value.length <= 8) 32.sp else 26.sp,
-                fontWeight = FontWeight.Bold, color = DockColors.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (detail != null) Text(detail.value, style = MaterialTheme.typography.bodyMedium,
-                color = DockColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOf(source, formatShortTimestamp(snapshot.fetchedAt)).filter { it.isNotBlank() }.joinToString("  ·  "),
-                style = MaterialTheme.typography.labelMedium, color = DockColors.Muted)
+    val paper = Modifier.fillMaxWidth().paperWash(art.ink)
+    val caption: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            AppCoverLabels(card.title, card.summaryLine(dot), wide, dot = dot, summary = true)
+            Text("$source · ${formatShortTimestamp(snapshot.fetchedAt)}",
+                style = MaterialTheme.typography.labelSmall, color = if (pending != null) DockColors.Amber else DockColors.Muted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (route != null) {
+                val context = LocalContext.current
+                Row(Modifier.testTag("source_${card.id}").heightIn(min = 44.dp)
+                    .clickable(role = Role.Button, onClickLabel = "打开保存的页面") { context.openRecordedRoute(route) },
+                    horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("打开 ${route.appName}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
+                        color = DockColors.Mint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(painterResource(R.drawable.ic_open_source), null, Modifier.size(14.dp), tint = DockColors.Mint)
+                }
+            }
         }
-        PaperPicture(art, Modifier.size(if (compact) 86.dp else 122.dp))
+    }
+    if (wide) {
+        Row(paper.padding(start = 18.dp, end = 9.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            caption(Modifier.weight(1f).padding(vertical = 6.dp))
+            PaperPicture(art, Modifier.size(if (compact) 86.dp else 114.dp))
+        }
+    } else {
+        Column(paper.padding(start = 14.dp, end = 12.dp, top = 8.dp, bottom = 13.dp)) {
+            PaperPicture(art, Modifier.size(92.dp).align(Alignment.End))
+            caption(Modifier.fillMaxWidth())
+        }
     }
 }
 
-internal fun CardRecord.livePackage(): String? = when (val source = rule?.sourceId) {
-    CAINIAO_PACKAGE, MEITUAN_PACKAGE, FANQIE_PACKAGE -> source
-    LUNCH_SOURCE -> MEITUAN_PACKAGE
-    else -> null
-}
+internal fun CardRecord.livePackage(): String? = rule?.nativeSourcePackage()
 
-internal fun CardRecord.sourceRoute() = page?.route ?: rule?.takeIf { it.sourceId == PAGE_FIELD_SOURCE }?.let {
-    Json.decodeFromString<PageFieldTarget>(it.targetKey).route
-}
+internal fun CardRecord.sourceRoute() = page?.route ?: rule?.savedFieldTarget()?.route
 
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -876,8 +890,11 @@ private fun SpaceCard(
     val fallback = nativePreviewUnavailable?.takeIf { card.coverUri == null && appPackage != null && widget == null }
     val live = widget == null && card.coverUri == null && fallback == null && (appPackage != null || url != null)
     val hasRouteShortcut = fallback != null && route != null
-    val fields = card.textReadings
-    val field = fields.firstOrNull()
+    val dot = card.cardDot()
+    val field = card.snapshot?.let {
+        card.pickupPieces()?.let { count -> FieldValue("count", "待取件数", count.toString()) }
+            ?: FieldValue("summary", "核验结果", card.faceSummary())
+    }
     val readingTime = card.snapshot?.fetchedAt?.takeIf { field != null && (fallback != null || widget != null && singleColumn) }
     val widgetOffer = logisticsProvider?.takeIf { fallback != null && appPackage == CAINIAO_PACKAGE }
     val tag = Modifier.testTag("preview_${card.id}")
@@ -887,15 +904,17 @@ private fun SpaceCard(
     val hasPersonalPhoto = card.coverUri != null || lunchPhotoUrl(card.rule, card.snapshot?.fields) != null
     val hasSourcePhoto = hasPersonalPhoto || hasDemoPhoto
     val taskArt = if (card.page == null && !hasPersonalPhoto && viewportCrop == null &&
-        !expanded && !live && widget == null && fallback == null) {
-        card.templateArt ?: remember(card.title) { paperArtFor(card.title) }
+        !expanded && !live && widget == null && widgetOffer == null) {
+        card.templateArt ?: if (card.pickupPieces() != null) PaperArt.Parcel
+        else remember(card.title) { paperArtFor(card.title) } ?: PaperArt.Checklist.takeIf { hasRouteShortcut }
     } else null
+    val paperRoute = route?.takeIf { hasRouteShortcut && taskArt != null && field != null }
     val showHeroDataStage = widget == null && !live && fallback == null &&
         wide && card.pinOrder != null && !hasSourcePhoto && field != null
     val showEditorialDataStage = widget == null && !live && fallback == null &&
         !showHeroDataStage && !hasSourcePhoto && card.page == null && field != null
     val interaction = remember { MutableInteractionSource() }
-    val cardClickable = !(widget != null || live || hasRouteShortcut)
+    val cardClickable = !(widget != null || live || hasRouteShortcut && paperRoute == null)
 
     DockCardFrame(
         modifier = Modifier
@@ -913,8 +932,8 @@ private fun SpaceCard(
         val pageHeight = availableHeight.takeIf { expanded && it > 0.dp && widgetPage == null }
         val phase = card.latestPhase()
         val pendingResult = card.refreshPendingAt != null || phase != RunPhase.IDLE && phase != RunPhase.SUCCEEDED
-        if (wide && taskArt != null && field != null && !pendingResult) {
-            PaperTaskTile(card, taskArt, fields)
+        if (taskArt != null && field != null && (!pendingResult || paperRoute != null)) {
+            PaperTaskTile(card, taskArt, wide, dot, paperRoute)
             return@DockCardFrame
         }
         val fullBleedHero = showHeroDataStage && !pendingResult && !expanded
@@ -1067,44 +1086,12 @@ private fun SpaceCard(
                                         Icon(painterResource(R.drawable.ic_open_source), null, Modifier.size(13.dp), tint = accent)
                                     }
                                 }
-                                if (wide && fields.size >= 2) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                        verticalAlignment = Alignment.Bottom,
-                                    ) {
-                                        Column(Modifier.weight(1.2f)) {
-                                            Text(field?.label ?: "核心状态", style = MaterialTheme.typography.labelSmall, color = DockColors.Muted)
-                                            Text(
-                                                text = field?.value.orEmpty().ifBlank { "待首次核验" },
-                                                fontSize = 24.sp,
-                                                lineHeight = 28.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = DockColors.Text,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            fields.drop(1).take(2).forEach { extra ->
-                                                Text(
-                                                    text = "${extra.label} · ${extra.value}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = DockColors.Muted,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    SourceReading(
-                                        label = field?.label ?: if (route != null) "已保存页面" else "核验结果",
-                                        value = field?.value ?: route?.targetLabel ?: "待首次核验",
-                                        verifiedAt = readingTime,
-                                        valueSize = if (wide) 22.sp else 19.sp,
-                                    )
-                                }
+                                SourceReading(
+                                    label = field?.label ?: if (route != null) "已保存页面" else "核验结果",
+                                    value = field?.value ?: route?.targetLabel ?: "待首次核验",
+                                    verifiedAt = readingTime,
+                                    valueSize = if (wide) 22.sp else 19.sp,
+                                )
                             }
                         }
                     }
@@ -1165,7 +1152,7 @@ private fun SpaceCard(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = fields.getOrNull(1)?.let { "${card.title} · ${it.value}" } ?: card.title,
+                                    text = card.title,
                                     color = Color.White.copy(alpha = 0.85f),
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
@@ -1230,7 +1217,7 @@ private fun SpaceCard(
                                 }
                             }
                             Text(
-                                text = fields.getOrNull(1)?.value ?: card.resultSource(),
+                                text = card.resultSource(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DockColors.Muted,
                                 maxLines = 1,
@@ -1249,7 +1236,11 @@ private fun SpaceCard(
                 // 网页浏览时始终显示实际来源。放大后域名与卡名交换位置，同一名称只展示一次。
                 val currentHost = visibleHost?.takeIf { live }
                 val captionTitle = if (expanded) currentHost ?: card.title else card.title
-                val summary = if (currentHost != null) (if (expanded) card.title else currentHost) else labels.summary
+                val summary = when {
+                    dot == CardDot.Notification && !pendingResult -> card.summaryLine(dot)
+                    currentHost != null -> if (expanded) card.title else currentHost
+                    else -> labels.summary
+                }
                 val caption = if (expanded || wide) Modifier else Modifier.heightIn(min = captionHeight)
                 Column(
                     caption.then(
@@ -1271,6 +1262,7 @@ private fun SpaceCard(
                     ) {
                         if (live && previousPage != null) WebBackButton(previousPage, Modifier.size(36.dp))
                         else if (live && (url == null || visibleHost != null)) LiveBreathDot()
+                        dot?.Mark()
                         Text(
                             text = captionTitle,
                             modifier = Modifier.weight(1f).padding(top = 9.dp, bottom = 3.dp),

@@ -70,6 +70,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.life0423.carddock.ui.CardSignalDialog
+import com.life0423.carddock.ui.formatShortTimestamp
+import com.life0423.carddock.ui.rememberNoticeTime
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -120,7 +123,7 @@ internal fun Context.supportsCardActivityEmbedding(): Boolean =
     Build.VERSION.SDK_INT >= 33 && WindowSdkExtensions.getInstance().extensionVersion >= 2 &&
         SplitController.getInstance(this).splitSupportStatus == SplitController.SplitSupportStatus.SPLIT_AVAILABLE
 
-private const val MENU_HEIGHT_DP = 160
+private const val MENU_HEIGHT_DP = 208
 
 /** 系统嵌入的来源 Activity 自行接收触摸，卡坞只绘制工具栏与不可用状态。 */
 class CardActivityHost : ComponentActivity() {
@@ -130,6 +133,7 @@ class CardActivityHost : ComponentActivity() {
     private var visibleSplit by mutableStateOf<SplitInfo?>(null)
     private var expanded by mutableStateOf(false)
     private var inlineMenu by mutableStateOf(false)
+    private var editingSignals by mutableStateOf(false)
     private var primaryHeightDp by mutableFloatStateOf(0f)
     private var appliedLayout: SplitAttributes? = null
     private var resizable = false
@@ -162,8 +166,10 @@ class CardActivityHost : ComponentActivity() {
         val materials = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             if (it.resultCode == Activity.RESULT_OK) finish() // 卡片已删除。
         }
+        editingSignals = savedInstanceState?.getBoolean("editingSignals") == true
         fun selectMenuItem(result: Int) {
             when (result) {
+                EDIT_SIGNALS -> editingSignals = true
                 CardActivityHost.TOGGLE_PIN -> if (cardId != null) controller?.actions?.togglePin?.invoke(cardId)
                 RESULT_RECORD_ROUTE -> { setResult(result); finish() }
                 EDIT_MATERIALS -> {
@@ -247,9 +253,16 @@ class CardActivityHost : ComponentActivity() {
                             val state = controller?.state?.collectAsState()?.value
                             val card = state?.cards?.find { it.id == cardId }
                             val pinned = card?.pinOrder != null
+                            val signals = active?.signals
+                            val noticeTime = if (card != null && signals != null) {
+                                if (editingSignals) CardSignalDialog(card, signals) { editingSignals = false }
+                                rememberNoticeTime(card, signals)
+                            } else null
                             SourceToolbar(
                                 title = if (route != null && verified && routeStatus == null) "$title · ${route.targetLabel}" else title,
-                                status = routeStatus, appCard = appCard,
+                                status = routeStatus ?: noticeTime?.let {
+                                    "来源通知 · ${formatShortTimestamp(it)} · 待核实"
+                                }, appCard = appCard,
                                 expanded = expanded,
                                 canResize = unavailable == null && visibleSplit != null && resizable,
                                 onClose = ::finish,
@@ -502,6 +515,7 @@ class CardActivityHost : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("editingSignals", editingSignals)
         outState.putBoolean("expanded", expanded)
         outState.putString("routeStatus", if (routeJob?.isActive == true) null else routeStatus)
         outState.putBoolean("verified", verified)
@@ -519,6 +533,7 @@ class CardActivityHost : ComponentActivity() {
         internal const val EDIT_MATERIALS = Activity.RESULT_FIRST_USER
         const val RESULT_RECORD_ROUTE = Activity.RESULT_FIRST_USER + 1
         const val RESULT_OPENED_EXTERNALLY = Activity.RESULT_FIRST_USER + 3
+        internal const val EDIT_SIGNALS = Activity.RESULT_FIRST_USER + 4
         internal const val CARD_ID = "cardId"
         private const val TARGET = "component"
         private const val TITLE = "title"
@@ -609,6 +624,7 @@ private fun WindowAction(icon: ImageVector, label: String, description: String, 
 private fun cardMenuOptions(pinned: Boolean, hasRoute: Boolean) = listOf(
     (if (pinned) "取消置顶" else "置顶") to CardActivityHost.TOGGLE_PIN,
     (if (hasRoute) "更改直达页面" else "设置直达页面") to CardActivityHost.RESULT_RECORD_ROUTE,
+    "卡面与提醒" to CardActivityHost.EDIT_SIGNALS,
     "封面与资料" to CardActivityHost.EDIT_MATERIALS,
 )
 

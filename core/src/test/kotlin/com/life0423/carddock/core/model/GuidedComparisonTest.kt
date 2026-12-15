@@ -26,6 +26,7 @@ class GuidedComparisonTest {
         val baseline = comparison.compare(null, sample("已发货"))!!
         assertEquals("与上次相同", comparison.compare(baseline, sample("已发货"))!!.fields.first().value)
         assertEquals("字段已变化", comparison.compare(baseline, sample("已签收"))!!.fields.first().value)
+        assertEquals("所选内容", comparison.compare(baseline, sample("已签收"))!!.fields.last().label)
         assertNull(comparison.compare(baseline, sample("  ")))
     }
 }

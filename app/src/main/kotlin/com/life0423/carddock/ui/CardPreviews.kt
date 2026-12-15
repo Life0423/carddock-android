@@ -56,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.compositionLocalOf
@@ -108,6 +109,7 @@ import com.life0423.carddock.ui.theme.DockMotion
 import com.life0423.carddock.ui.theme.DockSegmentedToggle
 import com.life0423.carddock.ui.theme.DockSheetHeader
 import com.life0423.carddock.ui.theme.DockSwitch
+import com.life0423.carddock.platform.signalSource
 import com.life0423.carddock.ui.theme.dockSharedContainer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -283,13 +285,52 @@ private fun rememberRouteRecorder(
     }
 }
 
+/** 只有透明的原生窗口需要保留下层页面。纸面摘要必须独占共享元素和返回键。 */
+internal data class CardWindowState(val card: CardRecord, val target: ComponentName?, val summary: MutableState<Boolean>) {
+    val keepBackground: Boolean get() = target != null && !summary.value
+}
+
+/** 只在打开时选择初始模式。在原生窗口中首次关联不能提前展示或签收摘要。 */
+@Composable
+internal fun rememberCardWindow(card: CardRecord): CardWindowState {
+    val signals = LocalCardSignals.current
+    val summary = rememberSaveable(card.id) { mutableStateOf(card.page?.widget == null && signals?.linked(card) != null) }
+    return CardWindowState(card, rememberWindowTarget(card), summary)
+}
+
 /** 应用卡尝试进入原生小窗，已保存的直达路线随卡片传入。 */
 @Composable
-internal fun CardWindow(card: CardRecord, actions: PrototypeActions, onBack: () -> Unit, sharedKey: String? = null,
-                        target: ComponentName? = rememberWindowTarget(card), onCreationChat: (() -> Unit)? = null) {
+internal fun CardWindow(window: CardWindowState, actions: PrototypeActions, onBack: () -> Unit, sharedKey: String? = null,
+                        onCreationChat: (() -> Unit)? = null) {
+    val (card, target, summaryMode) = window
     val page = card.page
     val context = LocalContext.current
-    if (target != null) {
+    val signals = LocalCardSignals.current
+    val linked = signals?.linked(card)
+    if (summaryMode.value && linked == null) {
+        // 用户刚取消关联，收起详情，不能顺势启动外部应用窗口。
+        LaunchedEffect(card.id) { onBack() }
+    } else if (summaryMode.value && linked != null) {
+        PreviewWindow(
+            title = card.spaceTitle, onBack = onBack, closeLabel = "收起", modifier = Modifier.dockSharedContainer(sharedKey),
+            trailing = { CardSignalButton(card, signals) },
+        ) {
+            CardReadReceipt(card, actions, linked) { noticePending ->
+                if (linked.title != linked.resultSource() && linked.title != card.spaceTitle) {
+                    Text(linked.title, style = MaterialTheme.typography.titleMedium, color = DockColors.Text)
+                }
+                // 刷新的是关联任务，不把移除任务、改名等操作放在应用卡里。
+                FunctionCard(linked, onRefresh = { actions.refreshCard(linked.id) },
+                    onCancel = { actions.cancelCard(linked.id) }, onResume = { actions.resumeCard(linked.id) },
+                    onDelete = null, noticePending = noticePending)
+            }
+            if (target != null) OutlinedButton(onClick = { summaryMode.value = false },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(page?.route?.let { "打开${it.targetLabel.ifBlank { "直达页面" }}" } ?: "打开应用窗口",
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    } else if (target != null) {
         val album = LocalAlbum.current
         val origins = LocalCardOrigins.current
         val view = LocalView.current
@@ -320,8 +361,13 @@ internal fun CardWindow(card: CardRecord, actions: PrototypeActions, onBack: () 
     } else {
         PreviewWindow(
             title = card.title, onBack = onBack, closeLabel = "收起", modifier = Modifier.dockSharedContainer(sharedKey),
-            trailing = { if (card.rule != null || card.phoneRoute) TaskRefreshSettings(card, actions, onCreationChat) },
-        ) { CardDetail(card, actions) }
+            trailing = {
+                if (card.rule != null || card.phoneRoute) TaskRefreshSettings(card, actions, onCreationChat)
+                else if (signals != null && card.signalSource() != null) CardSignalButton(card, signals)
+            },
+        ) {
+            CardReadReceipt(card, actions) { noticePending -> CardDetail(card, actions, noticePending) }
+        }
     }
 }
 
@@ -359,7 +405,7 @@ internal val CardRecord.reviewedPhoneTitle: String
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
+internal fun CardDetail(card: CardRecord, actions: PrototypeActions, noticePending: Boolean = false) {
     val album = LocalAlbum.current
     // 记录本次打开时是否已检查，即使打开时没有结果，旋屏也不能把后台刷新算作主动查看。
     var checkedOnEntry by rememberSaveable(card.id) { mutableStateOf(false) }
@@ -421,7 +467,7 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
             goal = demand,
             sourcePackage = snapshot.sourceLabel.takeIf { '.' in it },
             at = snapshot.fetchedAt,
-            title = if (card.refreshPendingAt != null) "上次核验结果" else null,
+            title = if (noticePending || card.refreshPendingAt != null) "上次核验结果" else null,
             numbered = true,
             originalLabel = "查看结果原文",
         )
@@ -438,6 +484,7 @@ internal fun CardDetail(card: CardRecord, actions: PrototypeActions) {
     } else if (rule != null || card.phoneRoute) {
         FunctionCard(
             card = card,
+            noticePending = noticePending,
             onRefresh = { request(actions.refreshCard) },
             onCancel = { requestedAfter = null; actions.cancelCard(card.id) },
             onResume = { request(actions.resumeCard) },
@@ -711,9 +758,9 @@ internal fun GroupPreview(
     val active = members.firstOrNull { it.id == memberId }
     // 来源窗口由透明 Activity 承载。保持其下方的组内页面和焦点，避免出现空白底。
     if (active != null) {
-        val target = rememberWindowTarget(active)
-        CardWindow(active, actions, { memberId = null }, target = target)
-        if (target == null) return
+        val window = rememberCardWindow(active)
+        CardWindow(window, actions, { memberId = null })
+        if (!window.keepBackground) return
     }
     if (!managing) {
         pages.SaveableStateProvider("comparison") {

@@ -14,7 +14,9 @@ data class DeviceSnapshot(
 /** 一次观察的三种结果。Ready 仍要经过引擎的来源和目标核对，不能直接写成卡片快照。 */
 sealed interface DeviceResponse {
     data class Ready(val snapshot: DeviceSnapshot) : DeviceResponse
-    data class NeedsUser(val message: String, val requiresPageReading: Boolean = false) : DeviceResponse
+    /** 仅定时只读入口可表示尚未等到来源。登录、拒绝授权、核验失败都需要用户处理。 */
+    data class NeedsUser(val message: String, val requiresPageReading: Boolean = false,
+                         val waitingForPage: Boolean = false) : DeviceResponse
     data class Failed(val message: String) : DeviceResponse
 }
 

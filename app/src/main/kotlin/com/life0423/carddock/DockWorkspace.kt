@@ -9,6 +9,7 @@ import com.life0423.carddock.core.session.PrototypeController
 import com.life0423.carddock.data.LocalSpace
 import com.life0423.carddock.data.SpaceSelection
 import com.life0423.carddock.data.SquareIdentity
+import com.life0423.carddock.platform.CardSignals
 import com.life0423.carddock.ui.CoverWidgets
 import com.life0423.carddock.ui.pageSession
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,7 @@ internal class DockWorkspace(
     val widgets by lazy { CoverWidgets(context, space) }
     // 带入只接管卡片，网站凭据留在原身份，不让新账号沿用游客的登录态。
     val serviceProfile = webProfileName(space, identity)
+    val signals = CardSignals(context, serviceProfile)
     val webSession = lazy { pageSession(serviceProfile) }
 
     fun close() {

@@ -16,4 +16,9 @@ internal fun CardSnapshot.textReadings(rule: RuleSpec?): List<FieldValue> = fiel
 }
 
 internal val CardRecord.textReadings: List<FieldValue>
-    get() = snapshot?.textReadings(rule).orEmpty()
+    get() {
+        val readings = snapshot?.textReadings(rule).orEmpty()
+        // 旧版重放结果可能用了 text1 等系统控件名。只修正展示，不重写历史快照。
+        val label = guidedComparison?.valueLabel ?: return readings
+        return readings.map { if (it.key == "value" && it.label != label) it.copy(label = label) else it }
+    }

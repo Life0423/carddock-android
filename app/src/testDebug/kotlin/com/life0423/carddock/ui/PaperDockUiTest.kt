@@ -272,16 +272,20 @@ class PaperDockUiTest {
         assertTrue(events.isEmpty())
     }
 
-    @Test fun wideTaskShowsTheSavedReadingWithDemoAndTimestamp() {
-        val card = UiFixture.card.copy(pinOrder = 1, rule = UiFixture.card.rule!!.copy(sourceId = "demo.express"))
+    @Test fun wideTaskShowsOnlySafeStatusWithDemoAndTimestampAndDetailsKeepTheReading() {
+        val fields = UiFixture.snapshot.fields + com.life0423.carddock.core.model.FieldValue("status", "包裹状态", "待取件")
+        val card = UiFixture.card.copy(pinOrder = 1, rule = UiFixture.card.rule!!.copy(sourceId = "demo.express"),
+            snapshot = UiFixture.snapshot.copy(fields = fields))
         val snapshot = requireNotNull(card.snapshot)
         ui.setContent { CardDockApp(empty.copy(cards = listOf(card)), UiFixture.actions(events)) }
         ui.onNodeWithText(card.title, useUnmergedTree = true).assertIsDisplayed()
-        ui.onNodeWithText(snapshot.fields.first().label, useUnmergedTree = true).assertIsDisplayed()
-        ui.onNodeWithText(snapshot.fields.first().value, useUnmergedTree = true).assertIsDisplayed()
-        ui.onNodeWithText(snapshot.fields[1].value, useUnmergedTree = true).assertIsDisplayed()
-        ui.onNodeWithText("演示  ·  ${formatShortTimestamp(snapshot.fetchedAt)}", useUnmergedTree = true).assertIsDisplayed()
+        ui.onNodeWithText("待取件", useUnmergedTree = true).assertIsDisplayed()
+        ui.onNodeWithText(snapshot.fields.first().value, useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithText(snapshot.fields[1].value, useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithText("演示 · ${formatShortTimestamp(snapshot.fetchedAt)}", useUnmergedTree = true).assertIsDisplayed()
         ui.onNodeWithTag("preview_${card.id}").performClick()
+        ui.onNodeWithText(snapshot.fields.first().value, useUnmergedTree = true).assertExists()
+        ui.onNodeWithText(snapshot.fields[1].value, useUnmergedTree = true).assertExists()
         ui.onNodeWithTag("pin_${card.id}").assertExists()
     }
 

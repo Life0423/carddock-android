@@ -13,6 +13,18 @@ import org.junit.Test
 class CainiaoDeviceGatewayTest {
     private val empty = CainiaoObservation(CAINIAO_PACKAGE, setOf("取包裹", "暂无待取包裹"), false)
 
+    @Test fun scheduledReadsNeverWaitForNavigationAndDoNotRetryAuthentication() = runTest {
+        var page = empty.copy(packageName = "other")
+        val source = CainiaoDeviceGateway({ true }, { page })
+        suspend fun inspect() = source.inspectPage(CAINIAO_PACKAGE, CAINIAO_PENDING_TARGET, visibleOnly = true)
+        assertTrue((inspect() as DeviceResponse.NeedsUser).waitingForPage)
+        page = empty.copy(password = true)
+        assertFalse((inspect() as DeviceResponse.NeedsUser).waitingForPage)
+        page = empty
+        assertEquals("0", (inspect() as DeviceResponse.Ready).snapshot.fields["count"])
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
     @Test fun onlyExplicitSameAppEvidenceSucceeds() {
         assertEquals(CainiaoPage.EMPTY, classifyCainiaoPage(empty))
         assertEquals(CainiaoPage.UNKNOWN, classifyCainiaoPage(empty.copy(labels = setOf("暂无待取包裹"))))

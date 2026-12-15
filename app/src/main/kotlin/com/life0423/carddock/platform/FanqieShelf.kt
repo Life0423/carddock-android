@@ -85,13 +85,15 @@ private fun readEmptyShelf(root: AccessibilityNodeInfo): DeviceResponse? {
 }
 
 @Suppress("DEPRECATION")
-internal suspend fun inspectShelf(target: String): DeviceResponse {
+internal suspend fun inspectShelf(target: String, visibleOnly: Boolean = false): DeviceResponse {
     if (target != SHELF_TARGET) return DeviceResponse.Failed("未接入该番茄书架任务。")
     return withTimeoutOrNull(25_000) {
         var result: DeviceResponse? = null
         while (result == null) {
             val service = CardDockAccessibilityService.instance ?: return@withTimeoutOrNull pageReadingRequired
             service.rootInActiveWindow?.let { root -> try { result = readShelf(root) } finally { root.recycle() } }
+            if (result == null && visibleOnly) return@withTimeoutOrNull DeviceResponse.NeedsUser(
+                "等待番茄书架可见。", waitingForPage = true)
             if (result == null) delay(450)
         }
         result

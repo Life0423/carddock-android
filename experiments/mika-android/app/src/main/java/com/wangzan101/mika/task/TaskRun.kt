@@ -612,6 +612,58 @@ class TaskRun(
                 CoroutineExceptionHandler { _, e -> Log.w(TAG, "task side job failed", e) },
         )
         sideScope = side
+        // 将挂起式清理保留在单独方法中。内联到各个退出路径会使 execute 在 Android 14、16 上无法通过字节码校验。
+        suspend fun releaseTaskResources() {
+            if (resultReadyAtMs == 0L) resultReadyAtMs = SystemClock.elapsedRealtime()
+            handoffUnconsumed()
+            side.cancel()
+            _frames.value = null
+            _webOpen.value = false
+            synchronized(publishLock) { ended = true }
+            if (awake != null && service.hasQueuedRuns()) wakeHandoff = service.wakeLock.lease().also { it.acquire() }
+            awake?.close()
+            awake = null
+            shellDeath?.let { d -> runCatching { shellBinder?.unlinkToDeath(d, 0) } }
+            loop = null
+            children = null
+            // 早点关:后面收尾要等屏和网页;resources 关时还会再关一次(只关一次,不重复)
+            mcpConnections?.close()
+            mcpConnections = null
+            mcpEvents?.close()
+            liveFeed?.close()
+            approval?.let { approvalControl.end(it) }
+            gate = null
+            takeover = null
+            handoverRef = null
+            sideScope = null
+            // 借来的页面还回浏览器页(在关掉网页这一套之前)
+            withContext(Dispatchers.Main + NonCancellable) { runCatching { UserBrowser.existing()?.loans?.end(key) } }
+            withContext(Dispatchers.IO + NonCancellable) {
+                // 前面哪步抛错,屏和网页显示也照放(按建的反序)
+                try {
+                    // 先定 Mika 屏上 App 的去留(留下的挪到主屏后面、正在出声的关掉)并释放屏,再还原静音:留下的不会突然出声
+                    val apps = phone?.takeIf { !shellDied }?.let { p ->
+                        p.display.current?.let { d -> AppsAfterTaskEnd.finish(p.shell, d.displayId, afterTask) }
+                    }
+                    record?.let { r ->
+                        apps?.let { r.event(RunEvent.State(System.currentTimeMillis(), "apps_after_task", it.detail)) }
+                        r.event(tally.event(System.currentTimeMillis()))
+                        r.close()
+                        if (BuildConfig.DEBUG) runStore?.mirrorToExternal(r.runId)
+                    }
+                    // 恢复抛错也要撤掉「在跑」的登记,否则这份记录永远不归恢复处理
+                    try { mute?.restoreAll() } finally { recovery.endRun(key) }
+                    watcher?.close()
+                } finally {
+                    resources.close()
+                }
+            }
+            phone = null
+            // 屏释放后、对外报结束前清掉:界面看到任务结束时已经没有屏了
+            _displayId.value = -1
+            _appShown.value = false
+            if (connection != null) phoneServices.sharedShell.release()
+        }
         try {
             // 用户在「干活时」关掉了常亮就不拿唤醒锁;开跑就按此刻的状态(准备中)拿上:
             // 开模型、读知识、选路线、判断意图这些第一步之前的准备和推理期间屏幕也不熄
@@ -620,7 +672,9 @@ class TaskRun(
             wakeHandoff?.release()
             wakeHandoff = null
             if (!attached) return TaskState.Cancelled
-            val model = env.modelFactory(service, session) ?: return TaskState.Failed(tr(R.string.fail_no_main_model), FailKind.Environment)
+            val model = env.modelFactory(service, session) ?: return TaskState.Failed(
+                if (isDockTask) "手机助手没有可用模型。请在「我的 → 模型配置」中设置支持工具调用的模型后重试。"
+                else tr(R.string.fail_no_main_model), FailKind.Environment)
             // 用户在浏览器页上对着一页问的:那一页借给这个任务当当前网页标签(见 PageLoans);开跑时页面还开着才借得到
             val pageLoan = if (dockPrefix == null && provenance.origin == RunOrigin.Ui) withContext(Dispatchers.Main) { UserBrowser.existing()?.claim(conversationId, key) } else null
             val light = env.lightModelFactory(service, session)
@@ -1258,55 +1312,7 @@ class TaskRun(
             }
             return finishCardPage(end, codeScreen, identityGoal, apps, sink)
         } finally {
-            if (resultReadyAtMs == 0L) resultReadyAtMs = SystemClock.elapsedRealtime()
-            handoffUnconsumed()
-            side.cancel()
-            _frames.value = null
-            _webOpen.value = false
-            synchronized(publishLock) { ended = true }
-            if (awake != null && service.hasQueuedRuns()) wakeHandoff = service.wakeLock.lease().also { it.acquire() }
-            awake?.close()
-            awake = null
-            shellDeath?.let { d -> runCatching { shellBinder?.unlinkToDeath(d, 0) } }
-            loop = null
-            children = null
-            // 早点关:后面收尾要等屏和网页;resources 关时还会再关一次(只关一次,不重复)
-            mcpConnections?.close()
-            mcpConnections = null
-            mcpEvents?.close()
-            liveFeed?.close()
-            approval?.let { approvalControl.end(it) }
-            gate = null
-            takeover = null
-            handoverRef = null
-            sideScope = null
-            // 借来的页面还回浏览器页(在关掉网页这一套之前)
-            withContext(Dispatchers.Main + NonCancellable) { runCatching { UserBrowser.existing()?.loans?.end(key) } }
-            withContext(Dispatchers.IO + NonCancellable) {
-                // 前面哪步抛错,屏和网页显示也照放(按建的反序)
-                try {
-                    // 先定 Mika 屏上 App 的去留(留下的挪到主屏后面、正在出声的关掉)并释放屏,再还原静音:留下的不会突然出声
-                    val apps = phone?.takeIf { !shellDied }?.let { p ->
-                        p.display.current?.let { d -> AppsAfterTaskEnd.finish(p.shell, d.displayId, afterTask) }
-                    }
-                    record?.let { r ->
-                        apps?.let { r.event(RunEvent.State(System.currentTimeMillis(), "apps_after_task", it.detail)) }
-                        r.event(tally.event(System.currentTimeMillis()))
-                        r.close()
-                        if (BuildConfig.DEBUG) runStore?.mirrorToExternal(r.runId)
-                    }
-                    // 恢复抛错也要撤掉「在跑」的登记,否则这份记录永远不归恢复处理
-                    try { mute?.restoreAll() } finally { recovery.endRun(key) }
-                    watcher?.close()
-                } finally {
-                    resources.close()
-                }
-            }
-            phone = null
-            // 屏释放后、对外报结束前清掉:界面看到任务结束时已经没有屏了
-            _displayId.value = -1
-            _appShown.value = false
-            if (connection != null) phoneServices.sharedShell.release()
+            releaseTaskResources()
         }
     }
 

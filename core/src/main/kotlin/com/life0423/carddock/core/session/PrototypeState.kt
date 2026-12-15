@@ -124,6 +124,7 @@ data class PrototypeActions(
     val saveWidgetPage: suspend (String, PageTarget) -> String? = { _, _ -> null },
     val saveGuidedTask: suspend (String, String, String, RuleSpec, CardSnapshot, GuidedComparison) -> String? = { _, _, _, _, _, _ -> null },
     val setRefreshSchedule: (String, CardRefreshSchedule?) -> Unit = { _, _ -> },
+    val markResultSeen: (String) -> Unit = {},
     val saveCompareGroup: suspend (sessionId: String, name: String, criterion: String, fields: List<CompareGroupField>,
                                    memberIds: List<String>, newCards: List<CardRecord>) -> String? = { _, _, _, _, _, _ -> null },
     val saveAppGroup: suspend (name: String, apps: List<AppShortcut>) -> String? = { _, _ -> null },

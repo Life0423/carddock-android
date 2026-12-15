@@ -27,6 +27,7 @@ import java.util.UUID
 @Serializable
 data class DockSourceHint(val pkg: String, val appName: String, val subject: String, val fieldId: String, val comparison: Boolean = false) {
     val instruction get() = if (comparison) "用户为本次独立核对选定了 $appName（$pkg）中的「$subject」。只读该来源，不使用历史值。"
+        else if (fieldId.isBlank()) "用户在 $appName（$pkg）选中了「$subject」。请从普通入口重新寻路，在同一对象下按字段文字核实当前读数。"
         else "用户曾到达 $appName（$pkg）的目标页，选中了对象「$subject」的控件 $fieldId。请从普通入口重新寻路，在同一应用核实当前对象、范围和字段。"
 }
 
@@ -126,11 +127,17 @@ class DockRoutes(context: Context, val prefix: String = (context.applicationCont
     fun all() = prefs.all.values.filterIsInstance<String>().map { Json.decodeFromString(DockRoute.serializer(), it) }
     fun forTask(taskId: String?) = taskId?.let { id -> all().find { it.taskId == id && it.busy } }
     fun get(id: String) = prefs.getString(id, null)?.let { Json.decodeFromString(DockRoute.serializer(), it) }
-    private fun put(row: DockRoute) {
+    private fun put(row: DockRoute, linkTrial: ((String) -> Unit)? = null) {
         // 手动单次查询的临时槽只属于本次回执；终态还原卡片默认值，成功对象留在 resultGoal。
         val stored = if (!row.busy && row.defaultsAfterRun != null)
             row.withParameters(row.defaultsAfterRun).copy(defaultsAfterRun = null) else row
-        prefs.edit().putString(row.id, Json.encodeToString(DockRoute.serializer(), stored)).apply()
+        val edit = prefs.edit().putString(row.id, Json.encodeToString(DockRoute.serializer(), stored))
+        if (linkTrial == null) edit.apply() else {
+            // 建卡会话在 IO 线程提交。先保存会话指针和路线，再启动可能立即退出进程的执行器。
+            check(attached) { "已退出原空间，请重新打开建卡会话。" }
+            linkTrial(row.id)
+            check(edit.commit()) { "试查记录保存失败，任务未启动。请检查本机空间后重试。" }
+        }
     }
     /** 只存本机需求；保存草稿时不启动试查，也不覆盖仍可使用的模板。 */
     fun saveGoal(goal: String, editing: DockRoute? = null): String = synchronized(lock) {
@@ -144,13 +151,14 @@ class DockRoutes(context: Context, val prefix: String = (context.applicationCont
             fieldOrder = current?.fieldOrder.orEmpty(), tone = current?.tone ?: "默认"))
         id
     }
-    fun trial(goal: String, isolated: Boolean = false, templateId: String? = null, watch: DockFieldWatch? = null, handoff: DockSourceHint? = null): String {
+    fun trial(goal: String, isolated: Boolean = false, templateId: String? = null, watch: DockFieldWatch? = null,
+              handoff: DockSourceHint? = null, linkTrial: ((String) -> Unit)? = null): String {
         val id = UUID.randomUUID().toString()
-        beginTrial(DockRoute(id, goal.trim(), id, isolated = isolated, templateId = templateId, watch = watch, handoff = handoff))
+        beginTrial(DockRoute(id, goal.trim(), id, isolated = isolated, templateId = templateId, watch = watch, handoff = handoff), linkTrial)
         return id
     }
     /** 宿主处理触发方式及展示位置；多个取件来源可选时，先在草稿里选定。 */
-    private fun beginTrial(row: DockRoute) {
+    private fun beginTrial(row: DockRoute, linkTrial: ((String) -> Unit)? = null) {
         // 成员试读的共同字段由用户确认。即使其中有价格，也不应变成只验证商品报价的任务。
         val intent = DockCardIntent.interpret(row.goal).let {
             if (row.handoff?.comparison == true && it.price) DockCardIntent.Query else it
@@ -164,8 +172,8 @@ class DockRoutes(context: Context, val prefix: String = (context.applicationCont
             daily = intent == DockCardIntent.DailyPrice, price = null, previousPrice = null, sourceChoices = emptyList(),
             sourcePackage = row.handoff?.pkg ?: explicit?.first ?: if (intent == DockCardIntent.PickupPage) couriers.singleOrNull()?.first else null)
         if (intent == DockCardIntent.PickupPage && rowWithIntent.sourcePackage == null && couriers.size > 1)
-            put(rowWithIntent.copy(phase = DockRoute.Phase.Draft, sourceChoices = couriers.map { it.first }, issue = "从哪个应用打开官方取件页？"))
-        else launch(rowWithIntent)
+            put(rowWithIntent.copy(phase = DockRoute.Phase.Draft, sourceChoices = couriers.map { it.first }, issue = "从哪个应用打开官方取件页？"), linkTrial)
+        else launch(rowWithIntent, linkTrial)
     }
     fun chooseSource(id: String, pkg: String) = synchronized(lock) {
         val draft = requireNotNull(get(id))
@@ -488,9 +496,9 @@ class DockRoutes(context: Context, val prefix: String = (context.applicationCont
         receipt
     }
     /** 先持久化对应关系，再进普通 Mika 本机任务入口，服务启动时就能取到固定路线。 */
-    private fun launch(row: DockRoute) = synchronized(lock) {
+    private fun launch(row: DockRoute, linkTrial: ((String) -> Unit)? = null) = synchronized(lock) {
         check(attached) { "已退出原空间，请重新打开卡片。" }
-        put(row.copy(stopping = false, deleteAfterStop = false, lastAnswer = ""))
+        put(row.copy(stopping = false, deleteAfterStop = false, lastAnswer = ""), linkTrial)
         try { tasks.start(row.demand(), requestId = row.taskId) }
         catch (e: Exception) { fail(row.taskId, e.localizedMessage ?: "无法启动 Mika") }
     }
@@ -616,10 +624,17 @@ class DockRoutes(context: Context, val prefix: String = (context.applicationCont
         val readPackage = row.sourcePackage ?: (candidate ?: row.route)?.packages?.singleOrNull()
         val value = watch?.read(events, readPackage)
         val prior = row.observedValue.takeIf { row.resultGoal == row.demand() }
-        if (watch != null && (candidate != null || done) && (value == null || !sampleVerified ||
-            watch.chapter && prior != null && value.toLong() < prior.toLong())) {
-            put(row.copy(stopping = false, phase = DockRoute.Phase.Failed, issue = "待核对：本次来源未核实同一对象及其字段，或最新章号出现回退。上次成功记录已保留。"))
-            return@synchronized
+        if (watch != null && (candidate != null || done)) {
+            val problem = when {
+                value == null || !sampleVerified -> "未能在同一对象上核实「${watch.field}」，请确认来源和字段。"
+                watch.chapter && prior != null && value.toLong() < prior.toLong() -> "最新章号比上次小，请核对书名和章节。"
+                else -> null
+            }
+            if (problem != null) {
+                val retained = if (row.resultAt > 0) "已保留上次结果。" else ""
+                put(row.copy(stopping = false, phase = DockRoute.Phase.Failed, issue = "待核对：$problem$retained"))
+                return@synchronized
+            }
         }
         if (row.phase == DockRoute.Phase.Trial) {
             put(row.copy(price = quote, stopping = false, trialTaskId = taskId, phase = if (candidate != null) DockRoute.Phase.Scope else DockRoute.Phase.Failed,

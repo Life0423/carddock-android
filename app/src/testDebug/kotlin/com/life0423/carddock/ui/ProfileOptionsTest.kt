@@ -1,5 +1,7 @@
 package com.life0423.carddock.ui
 
+import com.life0423.carddock.platform.AccessibilityServiceState
+
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
@@ -39,16 +41,28 @@ class ProfileOptionsTest {
         ui.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.35f)) {
                 CardDockTheme(darkTheme = true) {
-                    CapabilitySheet(Capability.Pages, reading = true, navigation = false,
+                    CapabilitySheet(Capability.Pages, reading = AccessibilityServiceState.CONNECTED, navigation = AccessibilityServiceState.DISABLED,
                         onDismiss = {}, onContinue = {})
                 }
             }
         }
         ui.onNodeWithText("已连接").assertExists()
-        ui.onNodeWithText("未连接").assertExists()
+        ui.onNodeWithText("未开启").assertExists()
         ui.onNodeWithText("暂不设置").performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("accessibility_settings").assertIsDisplayed()
         ui.onNodeWithTag("phone_helper_continue").assertDoesNotExist()
+    }
+
+    @Test fun pageServicesShowStaleBindingState() {
+        ui.setContent {
+            CardDockTheme {
+                CapabilitySheet(Capability.Pages, reading = AccessibilityServiceState.ENABLED_NOT_BOUND,
+                    navigation = AccessibilityServiceState.DISABLED, onDismiss = {}, onContinue = {})
+            }
+        }
+        ui.onNodeWithText("已开启，未连接").assertExists()
+        ui.onNodeWithText("关闭后重新开启", substring = true).assertExists()
+        ui.onNodeWithText("未开启").assertExists()
     }
 
     @Test

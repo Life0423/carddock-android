@@ -59,6 +59,7 @@ internal class AssistantConversations(
     var visibleCard: String? = null
     private var cardIds by mutableStateOf<Set<String>?>(null)
 
+    private val prefix = space.prefix
     private val creationPrefs = space.preferences(application, "task-creation-chats-v1")
     val creations = mutableStateMapOf<String, TaskCreationThread>().apply {
         creationPrefs.all.forEach { (id, value) -> put(id, Json.decodeFromString<TaskCreationThread>(value as String)) }
@@ -113,6 +114,17 @@ internal class AssistantConversations(
                 creationBusy.remove(id)
             }
         }
+    }
+
+    /** 在执行器启动之前落盘。只有路线保存并返回后，当前界面才显示对应回执。 */
+    fun submitTrial(thread: TaskCreationThread) = runCreation(thread.id) {
+        val id = AssistantTrial.start(getApplication(), prefix, requireNotNull(thread.plan), thread.evidence) { reserved ->
+            val linked = thread.copy(trialId = reserved)
+            check(creationPrefs.edit().putString(thread.id, Json.encodeToString(linked)).commit()) {
+                "建卡会话保存失败，任务未提交。请检查本机空间后重试。"
+            }
+        }
+        creations[thread.id] = thread.copy(trialId = id)
     }
 
     fun planCreation(id: String, correction: String?, planner: suspend (Context, String, TaskUnderstanding?) -> TaskUnderstanding = ::understandTask) {

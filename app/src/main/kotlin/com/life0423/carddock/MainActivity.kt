@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.ViewModel
 import com.life0423.carddock.ui.LocalCoverWidgets
+import com.life0423.carddock.ui.LocalCardSignals
 import com.life0423.carddock.ui.LocalDockLanding
 import com.life0423.carddock.ui.LocalDockSpace
 import com.life0423.carddock.ui.LocalPageSession
@@ -117,6 +118,7 @@ class MainActivity : ComponentActivity() {
                     LocalPageSession provides active.webSession,
                     LocalDockLanding provides landing,
                     LocalCoverWidgets provides widgets,
+                    LocalCardSignals provides active.signals,
                 ) {
                     val model: CardDockViewModel = viewModel(factory = CardDockViewModel.factory(active.controller))
                     val state by model.state.collectAsStateWithLifecycle()

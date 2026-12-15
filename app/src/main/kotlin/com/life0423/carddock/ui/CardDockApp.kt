@@ -587,8 +587,9 @@ private fun CardDockAppContent(
     @Composable
     fun AppShellScaffold(sharedScope: androidx.compose.animation.SharedTransitionScope?) {
         // 缓存最近打开的卡片/组，以便退出共享元素动画期间保持内容完整不闪白。
-        var lastCard by remember { mutableStateOf(card) }
-        if (card != null) lastCard = card
+        val window = card?.let { rememberCardWindow(it) }
+        var lastWindow by remember { mutableStateOf(window) }
+        if (window != null) lastWindow = window
         var lastGroup by remember { mutableStateOf(group) }
         if (group != null) lastGroup = group
 
@@ -656,7 +657,7 @@ private fun CardDockAppContent(
                     // 主界面层：独立 AnimatedVisibility 保证 SaveableStateProvider 永不重复挂载，同时与详情层共享物理边界。
                     AnimatedVisibility(
                         modifier = mainInput,
-                        visible = library == null && !showExample && group == null && (card == null || card.page?.let { it.controlActivity != null || it.embeddedActivity != null || it.route != null } == true),
+                        visible = library == null && !showExample && group == null && (window == null || window.keepBackground),
                         enter = fadeIn(tween(200)),
                         exit = fadeOut(tween(180)),
                     ) {
@@ -710,10 +711,11 @@ private fun CardDockAppContent(
                         }
                     }
                     PreviewLayer(visible = card != null) {
-                        val activeCard = card ?: lastCard
-                        if (activeCard != null) {
+                        val current = window ?: lastWindow
+                        if (current != null) {
+                            val activeCard = current.card
                             val creation = conversations.creations.values.find { it.cardId == activeCard.id }
-                            CardWindow(activeCard, actions, { cardId = null }, "card_${activeCard.id}",
+                            CardWindow(current, actions, { cardId = null }, "card_${activeCard.id}",
                                 onCreationChat = creation?.let { thread -> {
                                     returnToSpace = tab == DockTab.Space
                                     library = null

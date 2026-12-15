@@ -52,7 +52,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import com.life0423.carddock.platform.AccessibilityServiceState
 import com.life0423.carddock.platform.CardDockAccessibilityService
+import com.life0423.carddock.platform.rememberPageService
 import com.life0423.carddock.platform.routes.PageRouteService
 import com.life0423.carddock.platform.mika.nativePreviewUnavailableReason
 import androidx.compose.ui.semantics.Role
@@ -97,8 +99,8 @@ internal fun ProfileScreen(
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { restoreFailed = true }
     }
-    val reading = CardDockAccessibilityService.instance != null
-    val navigation = PageRouteService.instance != null
+    val reading = rememberPageService(CardDockAccessibilityService::class.java, CardDockAccessibilityService.instance != null)
+    val navigation = rememberPageService(PageRouteService::class.java, PageRouteService.instance != null)
     var capability by rememberSaveable { mutableStateOf<Capability?>(null) }
     var showDemo by rememberSaveable { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
@@ -191,9 +193,11 @@ internal fun ProfileScreen(
                             PaperArt.Notes,
                             "页面服务",
                             when {
-                                reading && navigation -> "已连接"
-                                reading -> "已连接读取"
-                                navigation -> "已连接导航"
+                                reading == AccessibilityServiceState.ENABLED_NOT_BOUND || navigation == AccessibilityServiceState.ENABLED_NOT_BOUND -> "等待连接"
+                                reading == AccessibilityServiceState.UNAVAILABLE || navigation == AccessibilityServiceState.UNAVAILABLE -> "请检查设置"
+                                reading == AccessibilityServiceState.CONNECTED && navigation == AccessibilityServiceState.CONNECTED -> "已连接"
+                                reading == AccessibilityServiceState.CONNECTED -> "已连接读取"
+                                navigation == AccessibilityServiceState.CONNECTED -> "已连接导航"
                                 else -> null
                             },
                             "page_access",

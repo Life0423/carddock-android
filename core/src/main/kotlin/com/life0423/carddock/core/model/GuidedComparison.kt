@@ -4,8 +4,8 @@ import kotlinx.serialization.Serializable
 
 /** 用户已确认的判定口径。保存原始字段，只有新的核验读数才能推进基准。 */
 @Serializable
-enum class GuidedComparison {
-    FIELD_CHANGE, LATEST_CHAPTER;
+enum class GuidedComparison(val valueLabel: String) {
+    FIELD_CHANGE("所选内容"), LATEST_CHAPTER("最新章节");
 
     fun compare(previous: CardSnapshot?, current: CardSnapshot): CardSnapshot? {
         val reading = current.fields.singleOrNull { it.key == "value" } ?: return null
@@ -28,7 +28,8 @@ enum class GuidedComparison {
                 }
             }
         }
-        val field = if (this == LATEST_CHAPTER) reading.copy(label = "最新章节") else reading
+        // 重放时采集端的字段名可能是系统控件 ID。维持用户建卡时看到的名称。
+        val field = reading.copy(label = valueLabel)
         return current.copy(fields = listOf(FieldValue("comparison", "检查结果", result), field))
     }
 }
