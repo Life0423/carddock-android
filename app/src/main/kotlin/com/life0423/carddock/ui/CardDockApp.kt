@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.life0423.carddock.DockLanding
+import com.life0423.carddock.core.model.CardRecord
 import com.life0423.carddock.core.model.CloudCardKey
 import com.life0423.carddock.core.session.PrototypeActions
 import com.life0423.carddock.core.session.PrototypeState
@@ -189,8 +190,24 @@ private fun CardDockAppContent(
     val snackbar = remember { SnackbarHostState() }
     val application = LocalContext.current.applicationContext as Application
     val album = remember(application, localSpace) { CardAlbum(application, localSpace) }
+    var receipt by remember(album) { mutableStateOf<CardReceipt?>(null) }
+    var previousCards by remember(album) { mutableStateOf<Map<String, CardRecord>?>(null) }
+    fun visibleOnDesk(card: CardRecord) = album.entry(card.id).onDesk(
+        state.groups.any { card.id in it.memberCardIds }, card.pinOrder != null)
+
+    // 两个入口都可以重用普通应用卡。隐藏的旧卡归位不产生新的收录记录。
+    fun revealApp(id: String, existing: CardRecord?) {
+        val returning = existing != null && !visibleOnDesk(existing)
+        if (returning || existing == null) album.place(id, Placement.Shown)
+        if (returning) receipt = CardReceipt(existing, album.entry(id), acquired = true, restored = true)
+        openLocalCards()
+        deskRevision++
+        addedAppId = id
+    }
+
     val priceBook = remember(application, localSpace) { PriceBook(application, localSpace) }
-    val origins = remember { CardOrigins() }
+    val origins = remember(album) { CardOrigins() }
+    var pendingTile by remember(album) { mutableStateOf<HomeImprint?>(null) }
     fun showPack(item: Starter = Starter.Meal) {
         packOrigin = library == LibraryPage.Album
         packFocus = item
@@ -251,14 +268,34 @@ private fun CardDockAppContent(
     }
 
     LaunchedEffect(state.cards, state.groups, state.loading, state.collectionLoadFailed) {
-        if (state.loading || state.collectionLoadFailed) return@LaunchedEffect
-        val validIds = state.cards.map { it.id }.toSet()
+        if (state.loading || state.collectionLoadFailed) {
+            previousCards = null
+            pendingTile = null
+            receipt = null
+            return@LaunchedEffect
+        }
+        val currentCards = state.cards.associateBy { it.id }
+        // 在清理卡册之前记下旧卡纸色，只有实际增删才触发动效。
+        cardReceipt(previousCards, currentCards, album)?.let { change ->
+            receipt = change.copy(imprint = pendingTile?.takeIf { !change.acquired && it.id == change.card.id })
+            pendingTile = null
+        }
+        previousCards = currentCards
+        val validIds = currentCards.keys
         album.reconcile(validIds, state.groups.mapTo(mutableSetOf()) { it.id })
         conversations.updateCards(validIds)
         viewportCrops.retain(validIds)
         if (webHistory.isNotEmpty()) {
             val pages = state.cards.mapNotNull { record -> record.page?.url?.let { record.id to it } }.toSet()
             webHistory.keys.retainAll(pages)
+        }
+    }
+
+    // 写盘失败时没有增删事件。短暂保留的原卡画面不参与下一次操作。
+    LaunchedEffect(pendingTile) {
+        if (pendingTile != null) {
+            kotlinx.coroutines.delay(2500L)
+            pendingTile = null
         }
     }
 
@@ -335,12 +372,7 @@ private fun CardDockAppContent(
             },
             onSaved = { id ->
                 closePicker()
-                if (!single) openSavedGroup(id) else {
-                    album.place(id, Placement.Shown)
-                    addedAppId = id
-                    openLocalCards()
-                    deskRevision++
-                }
+                if (!single) openSavedGroup(id) else revealApp(id, ordinary.values.firstOrNull { it.id == id })
             },
             onClose = ::closePicker,
         )
@@ -418,6 +450,10 @@ private fun CardDockAppContent(
                                     onStack = { groupSelection = it },
                                     addedAppId = addedAppId,
                                     onAppLocated = { addedAppId = null },
+                                    onShatter = { id, tile ->
+                                        pendingTile = tile
+                                        actions.deleteCard(id)
+                                    },
                                 )
                             }
                             SpacePage.Tasks, SpacePage.Groups -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -705,6 +741,7 @@ private fun CardDockAppContent(
                             }
                             LibraryPage.Album -> AlbumScreen(state, album,
                                 onOpen = { cardId = it }, onPack = ::showPack, onUnpin = actions.togglePin,
+                                onDelete = actions.deleteCard,
                                 onClose = { library = null })
                             null -> Unit
                             }
@@ -784,7 +821,7 @@ private fun CardDockAppContent(
         LocalFullScreenOverlay provides overlayHost,
     ) {
         Box(Modifier.fillMaxSize()) {
-            val backgroundSemantics = if (overlayHost.content != null) Modifier.clearAndSetSemantics {} else Modifier
+            val backgroundSemantics = if (overlayHost.content != null || receipt != null) Modifier.clearAndSetSemantics {} else Modifier
             Box(Modifier.fillMaxSize().then(backgroundSemantics)) {
                 if (enableSharedTransitions) {
                     // 真机与模拟器硬件加速环境启用完整 SharedTransitionLayout 共享元素容器转场；
@@ -802,6 +839,20 @@ private fun CardDockAppContent(
                     overlay()
                 }
             }
+            val onHome = tab == DockTab.Space && space == SpacePage.Cards && library == null &&
+                card == null && group == null && overlayHost.content == null
+            LaunchedEffect(onHome) { if (!onHome) pendingTile = null }
+            androidx.lifecycle.compose.LifecycleResumeEffect(album) {
+                onPauseOrDispose {
+                    pendingTile = null
+                    receipt = null
+                }
+            }
+            // 列表已经更新，但状态差分尚未送出回执的那一帧，仍显示原位卡面。
+            if (onHome && receipt == null) pendingTile?.let { imprint ->
+                if (state.cards.none { it.id == imprint.id }) ImprintedTile(imprint)
+            }
+            receipt?.let { notice -> CardReceiptOverlay(notice, onHome) { receipt = null } }
         }
 
         state.draft?.let { draft ->
@@ -842,14 +893,7 @@ private fun CardDockAppContent(
                 entry = pageEntry,
                 savedApplication = { component ->
                     existing[component]?.let { card ->
-                        val grouped = state.groups.any { card.id in it.memberCardIds }
-                        val visible = album.entry(card.id).onDesk(grouped, card.pinOrder != null)
-                        SavedApplication(card.title, visible) {
-                            if (!visible) album.place(card.id, Placement.Shown)
-                            openLocalCards()
-                            deskRevision++
-                            addedAppId = card.id
-                        }
+                        SavedApplication(card.title, visibleOnDesk(card)) { revealApp(card.id, card) }
                     }
                 },
                 save = { title, target ->

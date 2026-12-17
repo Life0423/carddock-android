@@ -309,11 +309,23 @@ class CollectionUiTest {
         }
         choose()
         ui.onNodeWithText("已有「起床」").assertIsDisplayed()
-        tag("reveal_control_page").assertTextContains("将已有卡片放回首页").performClick()
+        ui.mainClock.autoAdvance = false
+        try {
+            tag("reveal_control_page").assertTextContains("将已有卡片放回首页").performClick()
+            ui.mainClock.advanceTimeBy(1440)
+            ui.onNodeWithText("卡片已归位").assertIsDisplayed()
+            ui.onNodeWithText("获得新卡").assertDoesNotExist()
+            ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
+            ui.mainClock.advanceTimeBy(64)
+            tag("card_receipt").assertDoesNotExist()
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
         tag("preview_alarm").assertIsDisplayed()
         ui.runOnIdle {
             assertEquals(Placement.Shown, album().entry(saved.id).place)
             assertEquals(1, album().entry(saved.id).days)
+            assertEquals(CardFinish.Green, album().entry(saved.id).face)
             assertTrue(events.isEmpty())
             assertNull(shadowOf(ui.activity).nextStartedActivity)
         }

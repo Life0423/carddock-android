@@ -50,6 +50,7 @@ import com.life0423.carddock.platform.routes.AppControlActivity
 import com.life0423.carddock.platform.routes.NavigationServiceShadow
 import com.life0423.carddock.platform.routes.PageRouteActivity
 import com.life0423.carddock.platform.routes.PageRouteService
+import com.life0423.carddock.ui.CardMaterialsActivity
 import com.life0423.carddock.ui.PageEntry
 import com.life0423.carddock.ui.PageCreator
 import com.life0423.carddock.ui.theme.CardDockTheme
@@ -449,19 +450,22 @@ class EmbeddedTargetsTest {
     @Test fun closingMaterialsLeavesTheSameHostRunningWithoutLaunchingTheAppAgain() {
         val intent = CardActivityHost.openIntent(compose.activity, install("Book"), "阅读", cardId = "book")
         ActivityScenario.launch<CardActivityHost>(intent).use { scenario ->
-            compose.onNodeWithContentDescription("卡片设置").performClick()
-            compose.onNodeWithText("封面与资料").performClick()
-            scenario.onActivity { host ->
-                val launch = shadowOf(host).nextStartedActivityForResult
-                assertEquals(com.life0423.carddock.ui.CardMaterialsActivity::class.java.name, launch.intent.component?.className)
-                assertEquals("book", launch.intent.getStringExtra(CardActivityHost.CARD_ID))
-                assertFalse(host.isFinishing)
-                assertEquals(launch.intent, shadowOf(host).nextStartedActivity)
-                host.activityResultRegistry.dispatchResult(launch.requestCode, android.app.Activity.RESULT_CANCELED, null)
-                assertFalse(host.isFinishing)
-                assertNull(shadowOf(host).nextStartedActivity)
+            for ((label, deletion) in listOf("删除卡片" to true, "封面与资料" to false)) {
+                compose.onNodeWithContentDescription("卡片设置").performClick()
+                compose.onNodeWithText(label).performClick()
+                scenario.onActivity { host ->
+                    val launch = shadowOf(host).nextStartedActivityForResult
+                    assertEquals(CardMaterialsActivity::class.java.name, launch.intent.component?.className)
+                    assertEquals("book", launch.intent.getStringExtra(CardActivityHost.CARD_ID))
+                    assertEquals(deletion, launch.intent.getBooleanExtra(CardMaterialsActivity.CONFIRM_DELETE, false))
+                    assertFalse(host.isFinishing)
+                    assertEquals(launch.intent, shadowOf(host).nextStartedActivity)
+                    host.activityResultRegistry.dispatchResult(launch.requestCode, Activity.RESULT_CANCELED, null)
+                    assertFalse(host.isFinishing)
+                    assertNull(shadowOf(host).nextStartedActivity)
+                }
+                compose.onNodeWithContentDescription("卡片设置").assertIsDisplayed()
             }
-            compose.onNodeWithContentDescription("卡片设置").assertIsDisplayed()
         }
     }
 
@@ -473,7 +477,8 @@ class EmbeddedTargetsTest {
                 onSelect = { selected = it }, onSettings = { error("旧设备不支持调整分区") })
         }
         for ((label, action) in listOf("取消置顶" to CardActivityHost.TOGGLE_PIN,
-            "更改直达页面" to CardActivityHost.RESULT_RECORD_ROUTE, "封面与资料" to CardActivityHost.EDIT_MATERIALS)) {
+            "更改直达页面" to CardActivityHost.RESULT_RECORD_ROUTE, "封面与资料" to CardActivityHost.EDIT_MATERIALS,
+            "删除卡片" to CardActivityHost.DELETE_CARD)) {
             compose.onNodeWithContentDescription("卡片设置").performClick()
             compose.onNodeWithText(label).performScrollTo().performClick()
             compose.onNodeWithText("阅读").assertIsDisplayed()

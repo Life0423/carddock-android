@@ -53,7 +53,7 @@ internal fun SpaceIntroduction(
     }
 }
 
-/** 用户已有第一张应用卡时，示例在真实卡片下方。收起后仍可从「我的」练习。 */
+/** 空间为空也能收起示例。只隐藏引导，保留建卡入口和「我的」里的练习。 */
 @Composable
 internal fun FirstGroupGuide(
     firstCardAdded: Boolean,
@@ -61,24 +61,27 @@ internal fun FirstGroupGuide(
     onAdd: () -> Unit,
     onGroup: () -> Unit,
 ) {
+    val preferences = rememberSpacePreferences("space-intro")
+    var hidden by remember(preferences) { mutableStateOf(preferences.getBoolean("group-dismissed", false)) }
+    if (hidden) {
+        if (!firstCardAdded) FirstSpaceActions(false, onAdd, onGroup)
+        return
+    }
     if (firstCardAdded) {
-        val preferences = rememberSpacePreferences("space-intro")
-        var hidden by remember { mutableStateOf(preferences.getBoolean("group-dismissed", false)) }
-        if (hidden) return
         // 动作紧跟用户刚添加的卡片，避免「用这张建组」被误解为套用下方示例。
         FirstSpaceActions(true, onAdd, onGroup)
         Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth().padding(start = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("试试卡组", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                color = DockColors.Text, fontWeight = FontWeight.SemiBold)
-            IconButton(
-                onClick = {
-                    hidden = true
-                    preferences.edit().putBoolean("group-dismissed", true).apply()
-                },
-                modifier = Modifier.testTag("dismiss_group_hint"),
-            ) { Icon(Icons.Rounded.Close, "收起卡组引导", Modifier.size(18.dp), tint = DockColors.Muted) }
-        }
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("试试卡组", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+            color = DockColors.Text, fontWeight = FontWeight.SemiBold)
+        IconButton(
+            onClick = {
+                hidden = true
+                preferences.edit().putBoolean("group-dismissed", true).apply()
+            },
+            modifier = Modifier.testTag("dismiss_group_hint"),
+        ) { Icon(Icons.Rounded.Close, "收起卡组引导", Modifier.size(18.dp), tint = DockColors.Muted) }
     }
     PaperDeckCover("今天吃什么", lunchExample, "lunch_example", "example_deck",
         example = true, open = onExample)

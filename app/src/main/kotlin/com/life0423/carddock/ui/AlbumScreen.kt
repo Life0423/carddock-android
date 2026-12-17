@@ -101,7 +101,7 @@ internal fun CollectionLinks(cards: List<CardRecord>, album: CardAlbum, openAlbu
 @Composable
 internal fun AlbumScreen(
     state: PrototypeState, album: CardAlbum, onOpen: (String) -> Unit, onPack: (Starter) -> Unit,
-    onClose: () -> Unit, onUnpin: (String) -> Unit,
+    onClose: () -> Unit, onUnpin: (String) -> Unit, onDelete: (String) -> Unit,
 ) {
     var selection by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = state.cards.find { it.id == selection }
@@ -114,7 +114,7 @@ internal fun AlbumScreen(
         CollectionHeader(if (selected == null) "我的卡册" else "卡片收藏", ::back) {
             if (selected == null) {
                 TextButton({ onPack(Starter.Meal) }, Modifier.testTag("album_pack")) { Text("卡包") }
-            }
+            } else DeleteCardButton(selected, onDelete, compact = false)
         }
         if (selected != null) {
             val groups = state.groups.filter { selected.id in it.memberCardIds }.map { it.name }

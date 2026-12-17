@@ -139,9 +139,7 @@ class PrototypeController(
         },
         deleteCard = { id ->
             if (!dispatchPhone(id, PhoneCardAction.DELETE)) scope.launch {
-                // 先等待普通任务停止，再移除卡片。
-                runs.cancelAndJoin(id)
-                if (cards.update { it.filterNot { card -> card.id == id } }) notify("卡片已移除")
+                if (deleteLocalCard(id)) notify("卡片已移除")
             }
         },
         changeScenario = ::changeScenario,
@@ -471,6 +469,13 @@ class PrototypeController(
         // 普通任务由 RunCoordinator 在排队写盘的同一步认领，一张卡同一时刻只会有一个读取任务。
         val work = runs.start(id, scheduledEngine) ?: return
         try { work.join() } finally { if (work.isActive) work.cancel() }
+    }
+
+    /** 小窗与主界面共用的本机删除操作。先停止任务，再等待写盘，供独立确认窗口判断是否提交。 */
+    suspend fun deleteLocalCard(id: String): Boolean {
+        if (cards.find(id)?.phoneRoute != false) return false
+        runs.cancelAndJoin(id)
+        return cards.update { it.filterNot { card -> card.id == id } }
     }
 
     /** 停止和移除由手机助手确认，空间随回执更新。 */

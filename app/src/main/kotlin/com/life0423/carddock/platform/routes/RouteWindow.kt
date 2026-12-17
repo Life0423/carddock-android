@@ -69,6 +69,46 @@ internal class RouteWindow(
         private data class TabLabel(val name: String, val selected: Boolean, val semantic: Boolean, val id: String?,
             val bounds: Rect, val action: AccessibilityNodeInfo?, val isText: Boolean, val parent: AccessibilityNodeInfo?)
 
+        /** 标签可能借用祖先的点击动作，需保留标签本身的来源才能区分重复描述与独立入口。 */
+        private class ActionMatch(val node: AccessibilityNodeInfo, val action: AccessibilityNodeInfo,
+            val parent: AccessibilityNodeInfo?, val crossesScroll: Boolean)
+
+        private fun isPrivateControl(node: AccessibilityNodeInfo) =
+            privateAction.containsMatchIn(node.viewIdResourceName.orEmpty().replace('_', ' ')) ||
+                privateAction.containsMatchIn(node.text ?: "") || privateAction.containsMatchIn(node.contentDescription ?: "")
+
+        private fun uniqueAction(label: String, matches: List<ActionMatch>): AccessibilityNodeInfo? {
+            val first = matches.first().action
+            if (matches.all { it.action == first }) {
+                if (isPrivateControl(first)) return null
+                if (matches.any { it.node == first }) return first
+                // 内部按钮禁用或消失后，外壳的朗读说明可能是唯一剩余标签。它只描述自身区域，
+                // 不能借给更大的祖先。普通行标题仍能命名同一滚动区域内的可点击行。
+                for (match in matches) {
+                    if (match.crossesScroll || !match.node.isEnabled || isPrivateControl(match.node)) return null
+                    if (match.node.contentDescription?.toString()?.trim() == label) {
+                        val area = Rect().also(match.node::getBoundsInScreen)
+                        if (area.isEmpty || area != Rect().also(first::getBoundsInScreen)) return null
+                    }
+                }
+                return first
+            }
+
+            // 非点击外壳与内部按钮有时重复声明同一个名称。只排除外壳借来的大容器动作，
+            // 不按屏幕位置合并兄弟节点，也不在两个自带名称的可点击入口间猜测。
+            val button = matches.singleOrNull { it.node == it.action } ?: return null
+            val wrapper = matches.singleOrNull { it.action != button.action } ?: return null
+            if (wrapper.node != button.parent || !wrapper.node.isEnabled) return null
+            for (node in listOf(wrapper.node, button.node)) {
+                if (isPrivateControl(node) ||
+                    listOfNotNull(node.text, node.contentDescription).any { it.isNotBlank() && it.toString().trim() != label }) return null
+            }
+            val bounds = Rect().also(button.node::getBoundsInScreen)
+            if (bounds.isEmpty || bounds != Rect().also(wrapper.node::getBoundsInScreen)) return null
+            val container = Rect().also(wrapper.action::getBoundsInScreen)
+            return button.action.takeIf { container != bounds && container.contains(bounds) }
+        }
+
         /** 同一基线上的显式标签优先。未声明角色时，仅采信底边同排、具有唯一选中态的兄弟入口或同资源 ID 标签。 */
         private fun navigationTabs(nodes: List<TabLabel>, window: Rect,
             actions: Map<String, AccessibilityNodeInfo>): Map<String, Boolean> {
@@ -118,7 +158,7 @@ internal class RouteWindow(
             if (root.packageName?.toString() != source) return null
             val labels = mutableSetOf<String>()
             val headings = mutableSetOf<String>()
-            val byLabel = mutableMapOf<String, MutableSet<AccessibilityNodeInfo>>()
+            val byLabel = mutableMapOf<String, MutableList<ActionMatch>>()
             // Files 的一行由可点击布局和独立的标题节点构成。只能用唯一的子标题给无名按钮命名。
             val childNames = if (manualControls) mutableMapOf<AccessibilityNodeInfo, MutableSet<String>>() else null
             val scrolls = mutableMapOf<PageNavigationStep, MutableSet<AccessibilityNodeInfo>>()
@@ -135,7 +175,8 @@ internal class RouteWindow(
             var locked = false
 
             fun collect(node: AccessibilityNodeInfo, ancestor: AccessibilityNodeInfo?, list: AccessibilityNodeInfo?,
-                        inTabs: Boolean, selectedItem: Boolean, parent: AccessibilityNodeInfo?, inheritedRow: AccessibilityNodeInfo?) {
+                        inTabs: Boolean, selectedItem: Boolean, parent: AccessibilityNodeInfo?, inheritedRow: AccessibilityNodeInfo?,
+                        inheritedAcrossScroll: Boolean = false) {
                 if (!node.isVisibleToUser || node.packageName?.toString() != source) return
                 if (node.isPassword) {
                     locked = true
@@ -171,6 +212,7 @@ internal class RouteWindow(
                 }
                 val listNode = if (node.isScrollable) node else list
                 val action = if (node.isClickable) node.takeIf { it.isEnabled } else ancestor
+                val crossesScroll = !node.isClickable && (inheritedAcrossScroll || node.isScrollable)
                 val tabName = (node.text?.takeIf { it.isNotBlank() } ?: node.contentDescription)?.toString()?.trim()
                 for (label in values) {
                     if (node != action && action != null && label.isNotEmpty())
@@ -203,9 +245,11 @@ internal class RouteWindow(
                             }
                         }
                     }
-                    if (action != null) byLabel.getOrPut(label) { mutableSetOf() }.add(action)
+                    if (action != null) byLabel.getOrPut(label) { mutableListOf() }.add(ActionMatch(node, action, parent, crossesScroll))
                 }
-                for (i in 0 until node.childCount) node.getChild(i)?.let { collect(it, action, listNode, tab, selected, node, row) }
+                for (i in 0 until node.childCount) node.getChild(i)?.let {
+                    collect(it, action, listNode, tab, selected, node, row, crossesScroll)
+                }
             }
             collect(root, null, null, false, false, null, null)
             if (locked) return null
@@ -215,7 +259,7 @@ internal class RouteWindow(
                 return null
             }
             val actions = byLabel.mapNotNull { (label, matches) ->
-                val button = matches.singleOrNull() ?: return@mapNotNull null
+                val button = uniqueAction(label, matches) ?: return@mapNotNull null
                 if (manualControls) {
                     val names = listOfNotNull(button.text, button.contentDescription).map { it.toString().trim() }.filter { it.isNotEmpty() }
                     if (if (names.isEmpty()) childNames?.get(button)?.singleOrNull() != label else label !in names) return@mapNotNull null

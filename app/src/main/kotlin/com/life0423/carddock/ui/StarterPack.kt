@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,6 +35,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -43,6 +45,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,7 +94,12 @@ internal fun CollectionHeader(title: String, close: () -> Unit, action: @Composa
     }
 }
 
-/** 卡包里的每一项都是待配置的建议。激活之后只允许打开真实对象，不能“碎掉”已建的卡。 */
+/** 只在当前界面暂留收起前的建议，离开界面后不重放。 */
+private class TearingPick(val item: Starter, val face: PackPick) {
+    val progress = Animatable(0f)
+}
+
+/** 卡包里的每一项都是待配置的建议。激活之后只允许打开真实对象，不能操作已建的卡。 */
 @Composable
 internal fun StarterPack(
     album: CardAlbum,
@@ -103,12 +113,20 @@ internal fun StarterPack(
 ) {
     LaunchedEffect(album) { album.markPackShown() }
     var recovering by rememberSaveable { mutableStateOf(false) }
+    var tearing by remember(album) { mutableStateOf<TearingPick?>(null) }
     val broken = Starter.entries.filter { album.pick(it).state == PickState.Broken }
-    val available = Starter.entries - broken.toSet()
+    // 动效期间保持分页数量、位置和原卡面不变，结束后才移除占位并切换到相邻建议。
+    val available = Starter.entries.filter { it !in broken || it == tearing?.item }
     var undo by rememberSaveable { mutableStateOf<Starter?>(null) }
     var focus by rememberSaveable { mutableStateOf(initial) }
+    LaunchedEffect(tearing) {
+        val leaving = tearing ?: return@LaunchedEffect
+        leaving.progress.animateTo(1f, tween(930, easing = LinearEasing))
+        tearing = null
+    }
     fun back() { if (recovering) recovering = false else onClose() }
     fun restore(item: Starter) {
+        tearing = null
         album.restore(item)
         undo = null
         focus = item
@@ -119,7 +137,10 @@ internal fun StarterPack(
         CollectionHeader(if (recovering) "找回建议" else "初始卡包", ::back) {
             when {
                 !album.opened -> TextButton({ album.defer(); onClose() }, Modifier.testTag("pack_skip")) { Text("稍后再说") }
-                !recovering && broken.isNotEmpty() -> TextButton({ recovering = true }, Modifier.testTag("recover_picks")) {
+                !recovering && broken.isNotEmpty() -> TextButton({
+                    tearing = null
+                    recovering = true
+                }, Modifier.testTag("recover_picks")) {
                     Text("找回 · ${broken.size}")
                 }
                 !recovering -> TextButton(onAlbum) { Text("我的卡册") }
@@ -155,9 +176,11 @@ internal fun StarterPack(
                     Text("建议已全部收起", style = MaterialTheme.typography.titleLarge, color = DockColors.Text)
                     TextButton({ recovering = true }) { Text("找回建议") }
                 } else key(available) {
-                    OpenPack(available, focus, album, space, onActivate, onOpen, onTrial,
+                    OpenPack(available, focus, album, space, onActivate, onOpen, onTrial, tearing,
                         focusChanged = { focus = it },
-                        onBreak = { item ->
+                        onBreak = { item, animate ->
+                            // 点击即提交。返回、旋转或撤销可以取消绘制，不会丢失收起状态。
+                            if (animate) tearing = TearingPick(item, album.pick(item))
                             undo = item
                             focus = available.getOrNull(available.indexOf(item) + 1)
                                 ?: available.dropLast(1).lastOrNull() ?: initial
@@ -165,9 +188,11 @@ internal fun StarterPack(
                         })
                 }
                 val removed = undo
-                if (removed != null) {
+                // 给撤销行留位，收起首张时居中布局不会突然上移。
+                if (removed == null) Spacer(Modifier.height(48.dp)) else {
                     Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("已收起「${removed.title}」", Modifier.weight(1f, fill = false),
+                        Text("已收起「${removed.title}」", Modifier.weight(1f, fill = false)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
                         TextButton({ restore(removed) }, Modifier.testTag("undo_shatter")) { Text("撤销") }
                     }
@@ -229,26 +254,27 @@ private fun OpenPack(
     onActivate: (Starter) -> Unit,
     onOpen: (Starter, String) -> Unit,
     onTrial: (() -> Unit)?,
+    tearing: TearingPick?,
     focusChanged: (Starter) -> Unit,
-    onBreak: (Starter) -> Unit,
+    onBreak: (Starter, Boolean) -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = items.indexOf(initial).coerceAtLeast(0)) { items.size }
     val current = items[pager.settledPage]
-    val pick = album.pick(current)
+    val pick = tearing?.takeIf { it.item == current }?.face ?: album.pick(current)
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    val shards = remember { Animatable(0f) }
-    var breaking by remember { mutableStateOf(false) }
-    val ready = !breaking && !pager.isScrollInProgress
+    val motion = scope.coroutineContext[MotionDurationScale]
+    var celebrating by remember(current) { mutableStateOf(false) }
+    val ready = tearing == null && !pager.isScrollInProgress
     LaunchedEffect(current) { focusChanged(current) }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val side = maxOf(34.dp, (maxWidth - 276.dp) / 2)
         HorizontalPager(pager, contentPadding = PaddingValues(horizontal = side), pageSpacing = 12.dp,
-            userScrollEnabled = !breaking, key = { items[it].name },
+            userScrollEnabled = tearing == null, key = { items[it].name },
             modifier = Modifier.fillMaxWidth().testTag("pack_pages")) { index ->
             val item = items[index]
-            val choice = album.pick(item)
-            val shatter = if (current == item) shards.value else 0f
+            val shatter = tearing?.takeIf { it.item == item }
+            val choice = shatter?.face ?: album.pick(item)
             Box(Modifier.fillMaxWidth().graphicsLayer {
                 val offset = index - pager.currentPage - pager.currentPageOffsetFraction
                 val distance = abs(offset).coerceAtMost(1f)
@@ -256,13 +282,21 @@ private fun OpenPack(
                 rotationZ = offset.coerceIn(-1f, 1f) * 3f
                 alpha = 1f - .43f * distance
             }, contentAlignment = Alignment.Center) {
-                StarterFace(item, choice, space, Modifier.graphicsLayer {
-                    val press = (shatter * 6).coerceAtMost(1f)
-                    scaleX = 1f - press * .05f
-                    scaleY = scaleX
-                    alpha = (1f - shatter * 5f).coerceAtLeast(0f)
-                })
-                if (shatter > 0f) PaperShards(item.art, shatter, Modifier.matchParentSize())
+                // 只给刚操作的这一页附加效果。翻页、取消收藏或收起时自动结束收藏动效。
+                val effect = when {
+                    shatter != null -> Modifier.tearPaperCard { shatter.progress.value }
+                    current == item && celebrating && choice.state == PickState.Saved -> {
+                        val shine = remember { Animatable(0f) }
+                        LaunchedEffect(Unit) {
+                            shine.animateTo(1f, tween(1050, easing = LinearEasing))
+                            celebrating = false
+                        }
+                        Modifier.collectPaperCard(item.art.ink) { shine.value }
+                    }
+                    else -> Modifier
+                }
+                StarterFace(item, choice, space, effect)
+                if (shatter != null) PaperShards(item.art, { shatter.progress.value }, Modifier.matchParentSize())
             }
         }
     }
@@ -294,24 +328,26 @@ private fun OpenPack(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val saved = pick.state == PickState.Saved
-                TextButton({ album.setAside(current, if (saved) PickState.Available else PickState.Saved) },
+                TextButton({
+                    // 先写入，动效期间也能继续翻页、进入卡册或撤回收藏。
+                    album.setAside(current, if (saved) PickState.Available else PickState.Saved)
+                    celebrating = !saved && motion?.scaleFactor != 0f
+                    if (!saved) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                },
                     Modifier.weight(1.35f).testTag("save_pick"), enabled = ready) {
                     Icon(if (saved) Icons.Rounded.Check else DockIcons.Bookmark, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(5.dp))
                     Text(if (saved) "已存卡册" else "存入卡册")
                 }
                 TextButton({
-                    breaking = true
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    scope.launch {
-                        shards.animateTo(1f, tween(570))
-                        onBreak(current)
-                    }
+                    celebrating = false
+                    onBreak(current, motion?.scaleFactor != 0f)
                 }, Modifier.weight(1f).testTag("shatter_pick"), enabled = ready) {
-                    Text("碎卡", color = DockColors.Muted)
+                    Text("收起", color = DockColors.Muted)
                 }
             }
-            Text(if (pick.state == PickState.Saved) "已存为待启用建议，碎卡后仍可找回。" else "只添加你选定的应用，直达页可稍后设置。",
+            Text(if (pick.state == PickState.Saved) "已存为待启用建议，收起后仍可找回。" else "只添加你选定的应用，直达页可稍后设置。",
                 style = MaterialTheme.typography.bodySmall, color = DockColors.Muted, textAlign = TextAlign.Center)
         } else {
             Text("已加入卡坞", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodyMedium, color = DockColors.Muted)
@@ -342,13 +378,14 @@ private fun StarterFace(item: Starter, pick: PackPick, space: PrototypeState, mo
             val active = state == PickState.Active
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Icon(if (active) Icons.Rounded.Check else Icons.Rounded.Lock, null, Modifier.size(15.dp),
+                Icon(if (active || state == PickState.Saved) Icons.Rounded.Check else Icons.Rounded.Lock, null, Modifier.size(15.dp),
                     tint = DockColors.Text)
                 Text(when (state) {
                     PickState.Active -> "已启用"
                     PickState.Saved -> "已收藏 · 待启用"
                     else -> "待启用"
-                }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = DockColors.Text)
+                }, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.labelMedium, color = DockColors.Text)
                 Text(if (item.group) "卡组" else "单卡", style = MaterialTheme.typography.labelMedium, color = DockColors.Text)
             }
             // 启用后展示用户实际保存的名称和成员。替换了来源的卡组不再承诺原建议的业务。

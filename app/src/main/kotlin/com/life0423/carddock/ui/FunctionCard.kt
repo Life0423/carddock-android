@@ -57,7 +57,6 @@ import com.life0423.carddock.platform.routes.PAGE_FIELD_SOURCE
 import com.life0423.carddock.platform.routes.PageRouteService
 import com.life0423.carddock.ui.theme.DockCardFrame
 import com.life0423.carddock.ui.theme.DockColors
-import com.life0423.carddock.ui.theme.DockDialog
 
 internal fun CardRecord.resultSource(): String = snapshot?.sourceLabel ?: when (val source = rule?.sourceId) {
     FANQIE_PACKAGE -> "番茄免费小说"
@@ -188,16 +187,10 @@ internal fun FunctionCard(
     }
 
     if (confirmDelete && onDelete != null) {
-        DockDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = "移除这张卡片？",
-            message = cardRemovalMessage(card),
-            confirmText = "移除",
-            confirmDestructive = true,
-            confirmTag = "confirm_remove_${card.id}",
-            dismissText = "保留",
-            onConfirm = { confirmDelete = false; onDelete() },
-        )
+        ConfirmCardDeletion(card, { confirmDelete = false }) {
+            confirmDelete = false
+            onDelete()
+        }
     }
 }
 

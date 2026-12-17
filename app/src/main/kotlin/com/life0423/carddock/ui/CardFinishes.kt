@@ -135,6 +135,7 @@ internal fun AlbumPortrait(
 internal fun PrintedCard(
     card: CardRecord, entry: AlbumEntry, finish: CardFinish, placed: Boolean,
     compact: Boolean = true, tilt: () -> Float = { 0f }, back: Boolean = false, groups: List<String> = emptyList(),
+    newCard: Boolean = false,
 ) {
     val paper = DockColors.Surface
     val dark = DockColors.isDark
@@ -226,7 +227,14 @@ internal fun PrintedCard(
                         style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
                         maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(4.dp))
-                    Text("使用 ${entry.days} 天", color = DockColors.Muted,
+                    val caption = when {
+                        !newCard -> "使用 ${entry.days} 天"
+                        card.page?.widget != null -> "小组件"
+                        card.page?.url != null -> "网页卡"
+                        card.page == null -> "任务卡"
+                        else -> "应用卡"
+                    }
+                    Text(caption, color = DockColors.Muted,
                         style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium)
                 }
             }

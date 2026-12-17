@@ -123,7 +123,7 @@ internal fun Context.supportsCardActivityEmbedding(): Boolean =
     Build.VERSION.SDK_INT >= 33 && WindowSdkExtensions.getInstance().extensionVersion >= 2 &&
         SplitController.getInstance(this).splitSupportStatus == SplitController.SplitSupportStatus.SPLIT_AVAILABLE
 
-private const val MENU_HEIGHT_DP = 208
+private const val MENU_HEIGHT_DP = 256
 
 /** 系统嵌入的来源 Activity 自行接收触摸，卡坞只绘制工具栏与不可用状态。 */
 class CardActivityHost : ComponentActivity() {
@@ -172,12 +172,14 @@ class CardActivityHost : ComponentActivity() {
                 EDIT_SIGNALS -> editingSignals = true
                 CardActivityHost.TOGGLE_PIN -> if (cardId != null) controller?.actions?.togglePin?.invoke(cardId)
                 RESULT_RECORD_ROUTE -> { setResult(result); finish() }
-                EDIT_MATERIALS -> {
+                EDIT_MATERIALS, DELETE_CARD -> {
+                    // 让确认框和资料编辑器一样占满任务窗口，避免被分区裁切，取消后仍回到原应用。
                     val editor = ComponentName(this, CardMaterialsActivity::class.java)
                     if (rule != null) RuleController.getInstance(this).addRule(
                         ActivityRule.Builder(setOf(ActivityFilter(editor, null)))
                             .setTag("carddock-materials-editor").setAlwaysExpand(true).build())
-                    materials.launch(Intent().setComponent(editor).putExtra(CARD_ID, cardId))
+                    materials.launch(Intent().setComponent(editor).putExtra(CARD_ID, cardId)
+                        .putExtra(CardMaterialsActivity.CONFIRM_DELETE, result == DELETE_CARD))
                 }
             }
         }
@@ -534,6 +536,7 @@ class CardActivityHost : ComponentActivity() {
         const val RESULT_RECORD_ROUTE = Activity.RESULT_FIRST_USER + 1
         const val RESULT_OPENED_EXTERNALLY = Activity.RESULT_FIRST_USER + 3
         internal const val EDIT_SIGNALS = Activity.RESULT_FIRST_USER + 4
+        internal const val DELETE_CARD = Activity.RESULT_FIRST_USER + 5
         internal const val CARD_ID = "cardId"
         private const val TARGET = "component"
         private const val TITLE = "title"
@@ -569,7 +572,9 @@ internal fun SourceToolbar(title: String, status: String?, appCard: Boolean, exp
         if (legacyMenu) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
                 for ((label, action) in cardMenuOptions(pinned, hasRoute)) {
-                    TextButton(onClick = { legacyMenu = false; onSelect(action) }) { Text(label, maxLines = 1) }
+                    TextButton(onClick = { legacyMenu = false; onSelect(action) }) {
+                        Text(label, maxLines = 1, color = if (action == CardActivityHost.DELETE_CARD) DockColors.Error else DockColors.Text)
+                    }
                 }
             }
         } else Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
@@ -626,11 +631,14 @@ private fun cardMenuOptions(pinned: Boolean, hasRoute: Boolean) = listOf(
     (if (hasRoute) "更改直达页面" else "设置直达页面") to CardActivityHost.RESULT_RECORD_ROUTE,
     "卡面与提醒" to CardActivityHost.EDIT_SIGNALS,
     "封面与资料" to CardActivityHost.EDIT_MATERIALS,
+    "删除卡片" to CardActivityHost.DELETE_CARD,
 )
 
 @Composable
 private fun CardMenuItems(pinned: Boolean, hasRoute: Boolean, onSelect: (Int) -> Unit) {
     for ((label, action) in cardMenuOptions(pinned, hasRoute)) {
-        DropdownMenuItem(text = { Text(label) }, onClick = { onSelect(action) })
+        DropdownMenuItem(text = {
+            Text(label, color = if (action == CardActivityHost.DELETE_CARD) DockColors.Error else DockColors.Text)
+        }, onClick = { onSelect(action) })
     }
 }

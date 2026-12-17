@@ -4,15 +4,15 @@
 
 本文是开发期的共同约定，供产品、设计、开发和验收使用。**纸境体验版的一级入口是「卡坞｜助手｜模板｜我的」。** 发布前继续在这里更新进度，产品完成后再改成面向使用者的 README。
 
-## 下载 0.1.14
+## 下载 0.1.16
 
-[GitHub Release 与校验文件](https://github.com/Life0423/carddock-android/releases/tag/v0.1.14-prototype) · Android 公开测试版。首次安装可选手机版。升级时请按原包名覆盖安装，卸载会删除本机数据。
+[GitHub Release 与校验文件](https://github.com/Life0423/carddock-android/releases/tag/v0.1.16-prototype) · Android 公开测试版。首次安装可选手机版。升级时请按原包名覆盖安装，卸载会删除本机数据。
 
 | 下载 | 系统 | 包名 |
 | --- | --- | --- |
-| [手机版，内置 Mika](https://github.com/Life0423/carddock-android/releases/download/v0.1.14-prototype/carddock-v0.1.14-phone.apk) | Android 11+ | `com.life0423.carddock.merged` |
-| [基础版](https://github.com/Life0423/carddock-android/releases/download/v0.1.14-prototype/carddock-v0.1.14-split.apk) | Android 8+ | `com.life0423.carddock` |
-| [调试版](https://github.com/Life0423/carddock-android/releases/download/v0.1.14-prototype/carddock-v0.1.14-prototype.apk) | Android 8+ | `com.life0423.carddock.prototype` |
+| [手机版，内置 Mika](https://github.com/Life0423/carddock-android/releases/download/v0.1.16-prototype/carddock-v0.1.16-phone.apk) | Android 11+ | `com.life0423.carddock.merged` |
+| [基础版](https://github.com/Life0423/carddock-android/releases/download/v0.1.16-prototype/carddock-v0.1.16-split.apk) | Android 8+ | `com.life0423.carddock` |
+| [调试版](https://github.com/Life0423/carddock-android/releases/download/v0.1.16-prototype/carddock-v0.1.16-prototype.apk) | Android 8+ | `com.life0423.carddock.prototype` |
 
 三个公开包沿用 0.1.5 的测试签名，数据各自独立。打开即用本机空间，支持建卡、分组和手动比价。账号、共享空间与模板广场服务仅在配置相应服务的构建中开放。升级前的本机卡片会保留，请在当前空间重新配置模型密钥。内测包 `.paperphone` 独立安装，公开包无法读取它的卡片。
 
@@ -20,8 +20,8 @@
 
 | 在哪里 | 已有实现和证据 | 下一步 |
 | --- | --- | --- |
-| 主线 `main` · v0.1.14-prototype | 在首页拨动「今天吃什么」体验卡组，点「＋ → 新建卡组」添加自己的应用。展开卡组记价，或从组内发起助手对比。助手能在本机查找并打开卡片或卡组。 | 手机助手的试读能力取决于来源应用、模型和设备授权。 |
-| 内测版 `codex/paper-dock-1213` · 0.1.13 | 基于 `main` 的 `3b50be4`，沿用 `.paperphone` 包名后缀。首次打开可试滑「今天吃什么」、登录注册或进入[游客空间](docs/superpowers/plans/2026-12-15-first-run.md)。轻点[首页](docs/superpowers/plans/2026-12-13-paper-dock.md)标题切换卡片、卡组和流程。保留[卡包、卡册与原生小窗](docs/superpowers/plans/2026-12-14-collection.md)及[分屏切换与手动比价](docs/superpowers/plans/2026-12-14-everyday.md)。 | 公网 HTTPS 和账号接口已验证，真机及第三方业务页面待验。 |
+| 主线 `main` · v0.1.16-prototype | 新建和放回卡片时显示落位反馈。可从首页选择卡组内的单张卡碎卡，也可从详情或卡册删除。改进淘宝首页的小程序入口识别。 | 直达页需从来源首页复查，应用改版后可能需要重新设置。 |
+| 手机内测版 · 0.1.16 | 沿用 `.paperphone` 包名。vivo 保留数据升级后，已验证获卡、淘宝首页直达菜鸟驿站并核对「待取件」、删除测试卡及重启保留原卡。 | 公开手机版使用 `.merged` 包名，两者不共享本机数据。 |
 | 历史版本 · v0.1.5-prototype | 创建对比组会打开助手会话。确认比较目标和字段后，可从零逐张带路或试读，核对各张再一起保存。退出后可在创建入口继续草稿。[发布与下载](https://github.com/Life0423/carddock-android/releases/tag/v0.1.5-prototype) | 来源应用需提供可读取内容；页面缺项或比较条件不一致时，预览会提示限制。 |
 | 协作分支 `dev` · beta.37 · `8d914ab` | 该分支把 Mika 0.1.38 和手机配对向导编进同一个 APK。后台执行使用用户启用的手机助手；人工接管会把来源任务移回主屏。主线另提供内建该助手的手机版，基础兼容包仍可单独安装。[构建依赖](https://github.com/Life0423/carddock-android/blob/8d914abd773745fdc3ed91187160e5856e1fe749/app/build.gradle.kts#L81) · [人工接管](https://github.com/Life0423/carddock-android/blob/8d914abd773745fdc3ed91187160e5856e1fe749/experiments/mika-android/app/src/main/java/com/wangzan101/mika/takeover/Takeover.kt#L92-L95) | 通用窗口的验收需记录启用条件，并在卡坞保持前台时实际点按来源页面，回到原应用核对同一结果。 |
 | 应用操作卡 · 普通与调试两种方式 | 在「卡坞 → ＋ → 添加应用」选择已安装应用。普通版按设备和应用支持情况提供原生小窗、分屏和原应用入口。Android 14+ 的调试版可另接 ADB 助手。[操作和实测](docs/verification.md#应用操作卡) | 用目标手机和常用 App 核验窗口、键盘和安全页面的兼容性。 |
@@ -54,6 +54,14 @@
 **助手与对比。** 已选好两张卡时，可就地发起对比。想「今晚读完一本」和想「找一部长期追更的小说」需要不同指标；助手按任务建议指标，允许增删，每个值都能追到来源，缺失时写「未取得」。对「整理一下空间」这样范围较大的委托，先给调整方案；对象与动作都明确的建组指令可以直接执行并提供撤销。置顶仍由用户决定。
 
 **设计参考。** 番茄书架给首页的启发是靠稳定的封面认出自己的内容；豆包手机助手给建卡的启发是把眼前页面直接作为任务输入。Mika 的后台屏是通用执行的技术参考。人和助手交接参考 Grok Bot：用户可以看当前进度、查看现场、主动接手；交回助手后才恢复执行。
+
+## 0.1.16 公开测试版
+
+**获卡与归位。** 保存新卡后可以看到卡片翻面和落位。连点保存不会跳过首次展示。想暂时整理首页，可把卡片收回卡册，再从「我的卡册」放回首页，保留原来的进度。
+
+**碎卡与删除。** 在首页选择「碎卡」，点选单卡或进入卡组单独选择成员。确认框会说明卡面进度、关联卡组、手记价格和流程受哪些影响。点「保留」可取消。确认碎卡会永久删除选中的卡片。卡册、卡片详情和应用小窗也提供删除入口。
+
+**淘宝内页直达。** 设置直达时可搜索「菜」选择菜鸟驿站，再从淘宝首页验证「待取件」。同名入口不能唯一识别时，卡坞不会猜选。首次复查可能需要点一次「继续」。入口是否可用取决于淘宝版本、登录状态和系统授权。
 
 ## 0.1.14 公开测试版
 
@@ -109,7 +117,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 基础调试包的包名为 `com.life0423.carddock.prototype`。手机版另需 Android SDK Platform 36。使用 `./gradlew -PcarddockPhone=true -PcarddockPhoneSuffix=.merged :app:testPhoneUnitTest :app:assemblePhone` 生成 `app/build/outputs/apk/phone/app-phone.apk`，包名为 `com.life0423.carddock.merged`。手机试读使用用户配置的模型和设备授权；请先核对将要打开的来源与读取的字段。
 
-0.1.14 内测版面向 Android 11 及以上设备，沿用 0.1.13 的包名 `com.life0423.carddock.paperphone` 和开发测试签名。升级时请直接覆盖安装，卸载会丢失本机内容。
+0.1.16 内测版面向 Android 11 及以上设备，沿用 0.1.13 的包名 `com.life0423.carddock.paperphone` 和开发测试签名。升级时请直接覆盖安装，卸载会丢失本机内容。
 
 从「模板 → 演示模板」选择演示任务，经试运行确认后保存。也可以从「卡坞 → ＋ → 创建任务卡」描述任务。用「添加网页」粘贴 HTTPS 分享链接，打开并核对目标再保存。自定义任务匹配、助手提案和指标推荐使用「我的」中配置的 HTTPS OpenAI 兼容服务。导出规则在「模板 → 规则文件」。
 

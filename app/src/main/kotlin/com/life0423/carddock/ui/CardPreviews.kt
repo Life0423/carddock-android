@@ -40,12 +40,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -313,7 +315,11 @@ internal fun CardWindow(window: CardWindowState, actions: PrototypeActions, onBa
     } else if (summaryMode.value && linked != null) {
         PreviewWindow(
             title = card.spaceTitle, onBack = onBack, closeLabel = "收起", modifier = Modifier.dockSharedContainer(sharedKey),
-            trailing = { CardSignalButton(card, signals) },
+            trailing = {
+                // 摘要展示的是关联任务，删除入口始终属于打开的应用卡。
+                DeleteCardButton(card, actions.deleteCard)
+                CardSignalButton(card, signals)
+            },
         ) {
             CardReadReceipt(card, actions, linked) { noticePending ->
                 if (linked.title != linked.resultSource() && linked.title != card.spaceTitle) {
@@ -362,6 +368,7 @@ internal fun CardWindow(window: CardWindowState, actions: PrototypeActions, onBa
         PreviewWindow(
             title = card.title, onBack = onBack, closeLabel = "收起", modifier = Modifier.dockSharedContainer(sharedKey),
             trailing = {
+                DeleteCardButton(card, actions.deleteCard)
                 if (card.rule != null || card.phoneRoute) TaskRefreshSettings(card, actions, onCreationChat)
                 else if (signals != null && card.signalSource() != null) CardSignalButton(card, signals)
             },
@@ -679,15 +686,10 @@ internal fun CardMaterialsSheet(card: CardRecord, actions: PrototypeActions, onC
                         border = BorderStroke(0.8.dp, DockColors.Error.copy(alpha = 0.45f)),
                     ) { Text("移除卡片", color = DockColors.Error, fontWeight = FontWeight.Medium) }
                     if (confirmRemoval) {
-                        DockDialog(
-                            onDismissRequest = { confirmRemoval = false },
-                            title = "移除这张卡片？",
-                            message = cardRemovalMessage(card),
-                            confirmText = "移除",
-                            confirmDestructive = true,
-                            dismissText = "保留",
-                            onConfirm = { actions.deleteCard(card.id); confirmRemoval = false },
-                        )
+                        ConfirmCardDeletion(card, { confirmRemoval = false }) {
+                            confirmRemoval = false
+                            actions.deleteCard(card.id)
+                        }
                     }
                 }
             }
@@ -697,6 +699,44 @@ internal fun CardMaterialsSheet(card: CardRecord, actions: PrototypeActions, onC
 
 internal val LocalCardGroups = compositionLocalOf { emptyList<CompareGroup>() }
 
+/** 卡册用文字区分收回与删除，详情工具栏给设置和标题留出空间。 */
+@Composable
+internal fun DeleteCardButton(card: CardRecord, onDelete: (String) -> Unit, compact: Boolean = true) {
+    var confirming by rememberSaveable(card.id) { mutableStateOf(false) }
+    if (compact) {
+        IconButton({ confirming = true }, Modifier.testTag("delete_${card.id}")) {
+            Icon(Icons.Rounded.Delete, "删除卡片", tint = DockColors.Error)
+        }
+    } else {
+        TextButton({ confirming = true }, Modifier.testTag("album_delete_${card.id}")) {
+            Text("删除卡片", color = DockColors.Error)
+        }
+    }
+    if (confirming) ConfirmCardDeletion(card, { confirming = false }) {
+        confirming = false
+        onDelete(card.id)
+    }
+}
+
+/** 所有入口按当前卡片、所在空间和卡组展示相同后果。取消不会更改卡片。 */
+@Composable
+internal fun ConfirmCardDeletion(
+    card: CardRecord, onDismiss: () -> Unit, deleting: Boolean = false, failure: String? = null,
+    shatter: Boolean = false, onConfirm: () -> Unit,
+) {
+    DockDialog(
+        onDismissRequest = { if (!deleting) onDismiss() },
+        title = if (shatter) "碎卡并永久删除" else "删除这张卡片？",
+        message = failure ?: cardRemovalMessage(card),
+        confirmText = if (deleting) "正在删除…" else if (shatter) "确认碎卡" else "删除",
+        confirmEnabled = !deleting,
+        confirmDestructive = true,
+        confirmTag = "confirm_remove_${card.id}",
+        dismissText = if (deleting) null else "保留",
+        onConfirm = onConfirm,
+    )
+}
+
 @Composable
 internal fun cardRemovalMessage(card: CardRecord): String {
     val book = PriceBook(LocalContext.current, LocalDockSpace.current)
@@ -705,12 +745,16 @@ internal fun cardRemovalMessage(card: CardRecord): String {
     val count = affected.sumOf { book.removedCount(it, card.id) }
     val workflows = workflowRemovalWarning(card)
     return buildString {
-        append("「${card.title}」将从卡坞和卡册移除，卡面进度也会清除。")
+        append("「${card.spaceTitle}」")
+        card.routeSubtitle?.let { append("（$it）") }
+        append("将从卡坞和卡册移除，卡面进度也会清除。")
         if (dissolved.isNotEmpty()) {
             append(dissolved.take(2).joinToString("、") { "「${it.name}」" })
             if (dissolved.size > 2) append("等 ${dissolved.size} 个卡组")
             append("将解散，其他卡片保留。")
         }
+        val remaining = affected.size - dissolved.size
+        if (remaining > 0) append("这张卡片也会从 $remaining 个仍保留的卡组中移出。")
         append(priceRemovalWarning(count))
         append(workflows)
     }

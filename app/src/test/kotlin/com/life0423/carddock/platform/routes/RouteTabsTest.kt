@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Rect
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import com.life0423.carddock.core.model.PageNavigationStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -108,5 +109,111 @@ class RouteTabsTest {
         val screen = window(root)
         assertEquals(mapOf("栏目0" to true, "栏目2" to false), screen.tabs)
         assertFalse("栏目1" in screen.actions)
+    }
+
+    @Test fun sameNameWrapperAndButtonResolveToTheInnerButtonOnlyWhileUnique() {
+        val root = node(clickable = true)
+        val strip = node().apply { isScrollable = true }
+        val bounds = Rect(720, 400, 900, 600)
+        val wrapper = node(bounds = bounds).apply { contentDescription = "阅读记录" }
+        val button = node(bounds = bounds, clickable = true).apply { contentDescription = "阅读记录" }
+        val clicks = mutableListOf<String>()
+        shadowOf(root).setOnPerformActionListener { _, _ -> clicks += "容器"; true }
+        shadowOf(button).setOnPerformActionListener { _, _ -> clicks += "按钮"; true }
+        button.child(node(bounds = Rect(730, 550, 890, 600)).apply { contentDescription = "阅读记录" })
+        wrapper.child(button)
+        strip.child(wrapper)
+        root.child(strip)
+
+        val step = PageNavigationStep("阅读记录", windowTitle = "阅读")
+        assertEquals(button, window(root).actions[step.label])
+        assertFalse(window(root).perform(step.copy(windowTitle = "另一个页面")))
+        assertTrue(window(root).perform(step))
+        // 重放前页面新增独立同名入口，即使重叠在原位置也必须停下。
+        root.child(node(step.label, bounds = bounds, clickable = true))
+        val changed = window(root)
+        assertFalse(step.label in changed.actions)
+        assertFalse(changed.perform(step))
+        assertEquals(listOf("按钮"), clicks)
+    }
+
+    @Test fun nestedActionsWithDifferentBoundsOrIndependentNamesStayAmbiguous() {
+        val bounds = Rect(100, 400, 300, 600)
+        val step = PageNavigationStep("书架")
+        fun rejected(wrapper: AccessibilityNodeInfo, button: AccessibilityNodeInfo) {
+            val root = node(clickable = true)
+            wrapper.child(button)
+            root.child(wrapper)
+            val screen = window(root)
+            assertFalse(step.label in screen.actions)
+            assertFalse(screen.perform(step))
+        }
+        rejected(node(step.label, bounds = bounds), node(step.label, bounds = Rect(100, 420, 300, 600), clickable = true))
+        rejected(node(step.label, bounds = bounds, clickable = true), node(step.label, bounds = bounds, clickable = true))
+        rejected(node(step.label, bounds = bounds), node(step.label, bounds = bounds, clickable = true).apply {
+            contentDescription = "购买"
+        })
+    }
+
+    @Test fun disabledOrMissingButtonNeverRedirectsReplayToTheOuterContainer() {
+        val step = PageNavigationStep("阅读记录", windowTitle = "阅读")
+        val clicks = mutableListOf<String>()
+        fun observe(enabled: Boolean?, name: String = "", id: String? = null): RouteWindow {
+            val root = node(name, id, clickable = true)
+            shadowOf(root).setOnPerformActionListener { _, _ -> clicks += "外层"; true }
+            val strip = node().apply { isScrollable = true }
+            val bounds = Rect(720, 400, 900, 600)
+            val wrapper = node(bounds = bounds).apply { contentDescription = step.label }
+            if (enabled != null) {
+                val button = node(bounds = bounds, clickable = true).apply {
+                    contentDescription = step.label
+                    isEnabled = enabled
+                }
+                shadowOf(button).setOnPerformActionListener { _, _ -> clicks += "内部"; true }
+                wrapper.child(button)
+            }
+            strip.child(wrapper)
+            root.child(strip)
+            return window(root)
+        }
+        assertTrue(observe(true).perform(step))
+        for (enabled in listOf(false, null)) {
+            for (page in listOf(observe(enabled), observe(enabled, name = "购买"), observe(enabled, id = "buy_now"))) {
+                assertTrue(step.label in page.labels)
+                assertFalse(step.label in page.actions)
+                assertFalse(page.perform(step))
+            }
+        }
+        assertEquals(listOf("内部"), clicks)
+    }
+
+    @Test fun ordinaryRowTitlesAndSameAreaDescriptionsCannotNameSensitiveOrUnrelatedControls() {
+        val root = node()
+        val row = node(clickable = true)
+        val caption = Rect(30, 40, 130, 80)
+        row.child(node("书架", bounds = caption))
+        root.child(row)
+        val icon = node(bounds = caption, clickable = true)
+        icon.child(node(bounds = caption).apply { contentDescription = "收藏" })
+        root.child(icon)
+        val outer = node(clickable = true)
+        outer.child(node(bounds = caption).apply { contentDescription = "历史" })
+        val strip = node().apply { isScrollable = true }
+        strip.child(node("目录", bounds = caption))
+        outer.child(strip)
+        root.child(outer)
+        val purchase = node("购买", clickable = true)
+        purchase.child(node("说明"))
+        root.child(purchase)
+        val payment = node(id = "buy_now", clickable = true)
+        payment.child(node("详情"))
+        root.child(payment)
+        root.child(node("查看", clickable = true).apply { contentDescription = "确认支付" })
+
+        val screen = window(root)
+        assertEquals(mapOf("书架" to row, "收藏" to icon), screen.actions)
+        for (label in listOf("历史", "目录", "说明", "详情", "查看")) {
+            assertFalse(screen.perform(PageNavigationStep(label)))
+        }
     }
 }

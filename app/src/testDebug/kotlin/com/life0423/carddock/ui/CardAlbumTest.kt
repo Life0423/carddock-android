@@ -2,6 +2,7 @@ package com.life0423.carddock.ui
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.life0423.carddock.core.model.CardRecord
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,6 +14,27 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class CardAlbumTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
+
+    @Test fun receiptsDistinguishStoredChangesFromStartupRefreshAndDemoReset() {
+        val album = CardAlbum(context) { 20_000L }
+        val original = CardRecord("clock", "时钟", coverUri = "content://test/cropped")
+        val clock = mapOf(original.id to original)
+        assertNull(cardReceipt(null, clock, album))
+        assertNull(cardReceipt(clock, clock, album))
+        assertNull(cardReceipt(clock, mapOf(original.id to original.copy(title = "闹钟")), album))
+        assertNull(cardReceipt(emptyMap(), mapOf("starter-clock" to original.copy(id = "starter-clock")), album))
+        val pair = clock + ("day" to CardRecord("day", "日历"))
+        val added = requireNotNull(cardReceipt(emptyMap(), pair, album))
+        assertTrue(added.acquired)
+        assertEquals(2, added.count)
+        album.reconcile(clock.keys, emptySet())
+        album.used(original.id)
+        val removed = requireNotNull(cardReceipt(clock, emptyMap(), album))
+        assertFalse(removed.acquired)
+        assertEquals(CardFinish.Green, removed.entry.face)
+        assertEquals(original.id, removed.card.id)
+        assertNull(removed.card.coverUri)
+    }
 
     @Test fun onlyDistinctActiveDaysEarnFinishesAndTheSelectedFinishSurvives() {
         var day = 20_000L

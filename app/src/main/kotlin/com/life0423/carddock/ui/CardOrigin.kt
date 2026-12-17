@@ -31,9 +31,11 @@ internal class CardOrigins {
         if (items[id] === coordinates) items.remove(id)
     }
 
+    /** 在运动开始时或落位前读取，滚动过程中不把坐标写进 Compose 状态。 */
+    fun bounds(id: String) = items[id]?.takeIf { it.isAttached }?.boundsInRoot()?.takeUnless { it.isEmpty }
+
     fun animation(id: String, root: View): ActivityOptionsCompat? {
-        val bounds = items[id]?.takeIf { it.isAttached }?.boundsInRoot() ?: return null
-        if (bounds.isEmpty) return null
+        val bounds = bounds(id) ?: return null
         return ActivityOptionsCompat.makeScaleUpAnimation(root, bounds.left.roundToInt(), bounds.top.roundToInt(),
             bounds.width.roundToInt(), bounds.height.roundToInt())
     }

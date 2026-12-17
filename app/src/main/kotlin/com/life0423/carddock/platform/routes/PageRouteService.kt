@@ -1,6 +1,7 @@
 package com.life0423.carddock.platform.routes
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityWindowInfo
@@ -60,6 +61,7 @@ class PageRouteService : AccessibilityService() {
     private var pendingSources = emptySet<String>()
     @Volatile private var controlSource: String? = null
     private var source = ""
+    private var includeShortcutButtons = false
     private var appName = ""
     private val steps = mutableListOf<PageNavigationStep>()
     private val seenBefore = mutableSetOf<String>()
@@ -88,6 +90,7 @@ class PageRouteService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        subscribeToSources()
         val container = (application as? com.life0423.carddock.CardDockApplication)?.container ?: return
         watchPending(container.workspace?.controller?.state?.value?.cards.orEmpty())
         container.retryScheduled(PAGE_FIELD_SOURCE)
@@ -145,7 +148,10 @@ class PageRouteService : AccessibilityService() {
     internal fun start(owner: String, packageName: String, label: String, route: PageRoute?, pickField: Boolean = false,
                        taskHandoff: Boolean = false, subject: String? = null, latestChapter: Boolean = false,
                        compareFields: List<String> = emptyList()) {
-        prepareSource(packageName, label)
+        // 淘宝首页的可点击小程序按钮在精简树里可能只剩不带操作的朗读外壳。
+        // 只在用户设置或重放直达页时请求该层级，任务交接、字段读取和补查保持原状。
+        prepareSource(packageName, label, includeButtons = packageName == "com.taobao.taobao" &&
+            !pickField && !taskHandoff && !latestChapter && compareFields.isEmpty())
         navigationOwner = owner
         choosingField = pickField
         this.taskHandoff = taskHandoff
@@ -157,10 +163,11 @@ class PageRouteService : AccessibilityService() {
         else replayRoute(route)
     }
 
-    private fun prepareSource(packageName: String, label: String) {
+    private fun prepareSource(packageName: String, label: String, includeButtons: Boolean = false) {
         navigationOwner = null
         stop()
         source = packageName
+        includeShortcutButtons = includeButtons
         subscribeToSources()
         appName = label
         verified = null
@@ -346,6 +353,10 @@ class PageRouteService : AccessibilityService() {
                     } else {
                         // 回放也须在页面特征匹配后交回原路线。只打开应用或中途取消不会产出回执。
                         verified = route
+                        if (includeShortcutButtons) {
+                            includeShortcutButtons = false
+                            subscribeToSources()
+                        }
                         show("已核对目标 · ${route.targetLabel}", listOf("收起" to ::stop, "返回卡坞" to ::returnToCardDock))
                     }
                 }
@@ -822,6 +833,9 @@ class PageRouteService : AccessibilityService() {
         val watching = active.isEmpty() && pendingSources.isNotEmpty()
         // 系统断开无障碍连接时会先清空 serviceInfo，晚到的面板清理无需再更新订阅。
         val info = serviceInfo ?: return
+        val include = AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        info.flags = if (includeShortcutButtons && previewSources.isEmpty() && controlSource == null)
+            info.flags or include else info.flags and include.inv()
         info.packageNames = if (watching) pendingSources.toTypedArray()
             else active.ifEmpty { listOf(packageName) }.distinct().toTypedArray()
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
@@ -843,6 +857,7 @@ class PageRouteService : AccessibilityService() {
         }
         if (source.isNotEmpty()) {
             source = ""
+            includeShortcutButtons = false
             if (instance === this) subscribeToSources(resumeChecks = true)
         }
         running?.cancel()

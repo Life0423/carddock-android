@@ -40,8 +40,8 @@ android {
         applicationId = "com.life0423.carddock"
         minSdk = if (phoneEnabled) 30 else 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.1.14"
+        versionCode = 17
+        versionName = "0.1.16"
         buildConfigField("String", "SERVICE_URL", if (preview == null) "\"$serviceUrl\"" else "\"\"")
         buildConfigField("String", "PREVIEW_CHANNEL", "\"\"")
     }

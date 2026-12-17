@@ -278,9 +278,11 @@ internal fun SpaceScreen(
     onStack: (List<String>) -> Unit = {},
     addedAppId: String? = null,
     onAppLocated: () -> Unit = {},
+    onShatter: (String, HomeImprint?) -> Unit = { id, _ -> actions.deleteCard(id) },
 ) {
     val album = LocalAlbum.current
     val hasCards = state.cards.isNotEmpty()
+    val shatter = remember { HomeShatter() }
     var search by rememberSaveable { mutableStateOf<String?>(null) }
     val query = search.orEmpty()
     LaunchedEffect(hasCards) { if (!hasCards) search = null }
@@ -360,6 +362,10 @@ internal fun SpaceScreen(
         }
     }
     val groupedIds = state.groups.flatMap { it.memberCardIds }.toSet()
+    shatter.Dialogs(byId, state.groups, onShatter)
+    val hasVisibleCard = state.cards.any {
+        it.id in groupedIds || it.pinOrder != null || album?.entry(it.id)?.place != Placement.Stored
+    }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         SpaceCategories(
@@ -371,28 +377,31 @@ internal fun SpaceScreen(
                 SpaceCompactTopBar(
                     selector = selector,
                     searching = search != null,
-                    onSearchClick = if (hasCards) ({ search = if (search == null) "" else null }) else null,
+                    onSearchClick = if (hasCards && !shatter.choosing) ({ search = if (search == null) "" else null }) else null,
                     trailing = {
-                        manageButton()
-                        val interaction = remember { MutableInteractionSource() }
-                        Surface(
-                            onClick = { creating = true },
-                            interactionSource = interaction,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .dockPressable(interaction, pressedScale = 0.92f)
-                                .testTag("open_creator"),
-                            shape = CircleShape,
-                            color = DockColors.Surface,
-                            contentColor = DockColors.Text,
-                            shadowElevation = 3.dp,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "新建",
-                                    modifier = Modifier.size(24.dp),
-                                )
+                        if (hasVisibleCard || shatter.choosing || search != null) shatter.Toggle()
+                        if (!shatter.choosing) {
+                            manageButton()
+                            val interaction = remember { MutableInteractionSource() }
+                            Surface(
+                                onClick = { creating = true },
+                                interactionSource = interaction,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .dockPressable(interaction, pressedScale = 0.92f)
+                                    .testTag("open_creator"),
+                                shape = CircleShape,
+                                color = DockColors.Surface,
+                                contentColor = DockColors.Text,
+                                shadowElevation = 3.dp,
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "新建",
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
                             }
                         }
                     },
@@ -535,7 +544,7 @@ internal fun SpaceScreen(
                     state = gridState,
                     modifier = with(stack) {
                         Modifier.fillMaxSize().testTag("space_list")
-                            .listen(onDesk.size >= 2 && expandedId == null, byId, onStack)
+                            .listen(!shatter.choosing && onDesk.size >= 2 && expandedId == null, byId, onStack)
                     },
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = top, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -548,7 +557,7 @@ internal fun SpaceScreen(
                             key = { _, it -> "card:${it.id}" },
                             span = { _, _ -> GridItemSpan(maxLineSpan) },
                         ) { _, card ->
-                            Box(with(stack) { cardMotion().cardOrigin(card.id).tile(card.id).showLocation(card.id) }) {
+                            shatter.Tile(card, with(stack) { cardMotion().cardOrigin(card.id).tile(card.id).showLocation(card.id) }) {
                                 SpaceCard(
                                     card = card,
                                     wide = true,
@@ -577,19 +586,22 @@ internal fun SpaceScreen(
                             Box(cardMotion()) {
                                 val members = group.memberCardIds.mapNotNull { byId[it] }
                                 val hits = members.filter { it.id in matchingIds }
-                                PaperDeckCover(
-                                    title = group.name,
-                                    entries = members.map { DeckEntry(it.id, it.spaceTitle, it) },
-                                    initialIndex = members.indexOfFirst { it.id in matchingIds }.coerceAtLeast(0),
-                                    key = "group_${group.id}", tag = "preview_${group.id}",
-                                    match = if (query.isNotBlank() && hits.isNotEmpty()) {
-                                        "匹配 " + hits.joinToString(" · ") { it.spaceTitle }
-                                    } else null,
-                                    footer = {
-                                        PriceRoundLink(group, members, priceBook) { onOpenGroup(group.id, it, true) }
-                                    },
-                                    open = { onOpenGroup(group.id, it, null) },
-                                )
+                                Box(if (shatter.choosing) Modifier.clearAndSetSemantics { } else Modifier) {
+                                    PaperDeckCover(
+                                        title = group.name,
+                                        entries = members.map { DeckEntry(it.id, it.spaceTitle, it) },
+                                        initialIndex = members.indexOfFirst { it.id in matchingIds }.coerceAtLeast(0),
+                                        key = "group_${group.id}", tag = "preview_${group.id}",
+                                        match = if (query.isNotBlank() && hits.isNotEmpty()) {
+                                            "匹配 " + hits.joinToString(" · ") { it.spaceTitle }
+                                        } else null,
+                                        footer = {
+                                            PriceRoundLink(group, members, priceBook) { onOpenGroup(group.id, it, true) }
+                                        },
+                                        open = { onOpenGroup(group.id, it, null) },
+                                    )
+                                }
+                                if (shatter.choosing) with(shatter) { GroupChoice(group) }
                             }
                         }
                     }
@@ -605,7 +617,7 @@ internal fun SpaceScreen(
                                 GridItemSpan(if (singleColumn || card.id !in appNeighbors) maxLineSpan else 1)
                             },
                         ) { _, card ->
-                            Box(with(stack) { cardMotion().cardOrigin(card.id).tile(card.id).showLocation(card.id) }) {
+                            shatter.Tile(card, with(stack) { cardMotion().cardOrigin(card.id).tile(card.id).showLocation(card.id) }) {
                                 val neighbor = if (singleColumn) null else appNeighbors[card.id]
                                 AppCardTile(card, neighbor == null, boundWidgets[card.id], neighbor = neighbor,
                                     availableHeight = availableHeight,
@@ -629,7 +641,7 @@ internal fun SpaceScreen(
                             },
                         ) { _, card ->
                             val isWide = expandedId == card.id || singleColumn || card.id in wideContentIds
-                            Box(with(stack) { cardMotion().cardOrigin(card.id).tile(card.id).showLocation(card.id) }) {
+                            shatter.Tile(card, with(stack) { cardMotion().cardOrigin(card.id).tile(card.id).showLocation(card.id) }) {
                                 SpaceCard(
                                     card = card,
                                     wide = isWide,

@@ -33,6 +33,40 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, shadows = [NavigationServiceShadow::class])
 class PageRouteActivityTest {
+    /** 仅手动淘宝直达需要保留图标里的点击层。普通读取和交接任务仍使用精简层级。 */
+    @Test fun expandedShortcutTreeIsScopedToTaobaoNavigation() {
+        val controller = Robolectric.buildService(PageRouteService::class.java).create()
+        val service = controller.get()
+        val base = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        val detailed = base or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        val shop = "com.taobao.taobao"
+        try {
+            service.serviceInfo = AccessibilityServiceInfo().apply { flags = base }
+            ReflectionHelpers.callInstanceMethod<Unit>(service, "onServiceConnected")
+            service.start("first", shop, "淘宝", null)
+            assertEquals(detailed, service.serviceInfo.flags)
+            assertEquals(listOf(shop), service.serviceInfo.packageNames.toList())
+            service.endNavigation("first")
+            assertEquals(base, service.serviceInfo.flags)
+            val route = PageRoute(shop, "淘宝", listOf(PageNavigationStep("菜鸟驿站")), "待取件", secondLabel = "追踪中")
+            service.start("replay", shop, "淘宝", route)
+            assertEquals(detailed, service.serviceInfo.flags)
+            service.start("switch", "example.reader", "阅读", null)
+            assertEquals(base, service.serviceInfo.flags)
+            service.start("field", shop, "淘宝", null, pickField = true)
+            assertEquals(base, service.serviceInfo.flags)
+            service.start("task", shop, "淘宝", null, taskHandoff = true)
+            assertEquals(base, service.serviceInfo.flags)
+            service.endNavigation("task")
+            service.beginControls(shop)
+            assertEquals(base, service.serviceInfo.flags)
+            service.endControls(shop)
+            assertEquals(base, service.serviceInfo.flags)
+        } finally {
+            controller.destroy()
+        }
+    }
+
     @Test fun recordingFromACardStartsOnlyTheSelectedApp() {
         val connection = Robolectric.buildService(PageRouteService::class.java).create()
         try {
@@ -60,17 +94,19 @@ class PageRouteActivityTest {
         val connection = Robolectric.buildService(PageRouteService::class.java).create()
         try {
             val service = connection.get()
+            val base = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            service.serviceInfo = AccessibilityServiceInfo().apply { flags = base }
             ReflectionHelpers.callInstanceMethod<Unit>(service, "onServiceConnected")
-            val component = ComponentName("example.reader", "example.reader.Main")
+            val component = ComponentName("com.taobao.taobao", "com.taobao.taobao.Main")
             val pm = shadowOf(service.packageManager)
             pm.addActivityIfNotPresent(component)
             pm.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
-            val route = PageRoute(component.packageName, "阅读", listOf(PageNavigationStep("书架")), "正在读", secondLabel = "收藏")
+            val route = PageRoute(component.packageName, "淘宝", listOf(PageNavigationStep("菜鸟驿站")), "待取件", secondLabel = "追踪中")
             val window = AccessibilityWindowInfo.obtain()
             val root = AccessibilityNodeInfo.obtain(View(service)).apply {
                 packageName = component.packageName
                 isVisibleToUser = true
-                text = "正在读"
+                text = "待取件"
             }
             shadowOf(window).setType(AccessibilityWindowInfo.TYPE_APPLICATION)
             shadowOf(window).setRoot(root)
@@ -83,10 +119,13 @@ class PageRouteActivityTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
             assertNull(service.verified)
             assertEquals(Activity.RESULT_CANCELED, shadowOf(screen.get()).resultCode)
-            root.contentDescription = "收藏"
+            assertEquals(base or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS, service.serviceInfo.flags)
+            root.contentDescription = "追踪中"
             shadowOf(window).setRoot(root)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
             assertEquals(route, service.verified)
+            // 即使用户尚未收起成功工具条，也已恢复原订阅。
+            assertEquals(base, service.serviceInfo.flags)
             screen.resume()
             assertEquals(Activity.RESULT_OK, shadowOf(screen.get()).resultCode)
             assertEquals(encoded, shadowOf(screen.get()).resultIntent.getStringExtra(PageRouteActivity.ROUTE))

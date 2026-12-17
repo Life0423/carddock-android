@@ -100,6 +100,23 @@ class CardSignalUiTest {
         assertEquals("entry", shadowOf(ui.activity).nextStartedActivity.getStringExtra("cardId"))
     }
 
+    @Test fun deletingAnAppSummaryTargetsTheEntryAndKeepsTheLinkedTask() {
+        signals.configure(entry, false, task.id)
+        val events = mutableListOf<String>()
+        ui.setContent {
+            CompositionLocalProvider(LocalCardSignals provides signals) {
+                CardDockTheme { CardWindow(rememberCardWindow(entry), UiFixture.actions(events), {}) }
+            }
+        }
+        ui.onNodeWithText("南门站 3-222-7410").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("delete_${task.id}").assertDoesNotExist()
+        ui.onNodeWithTag("delete_${entry.id}").performClick()
+        ui.onNodeWithText("「菜鸟」将从卡坞和卡册移除", substring = true).assertIsDisplayed()
+        ui.onNodeWithTag("confirm_remove_${entry.id}").performClick()
+        assertEquals(listOf("delete:${entry.id}"), events)
+        assertNull(shadowOf(ui.activity).nextStartedActivity)
+    }
+
     @Test fun homeMasksSensitiveFieldsAndShowsOnlyTheVerifiedCount() {
         val state = UiFixture.state(emptyList()).copy(cards = listOf(task))
         val seen = mutableListOf<String>()

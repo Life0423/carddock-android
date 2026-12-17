@@ -62,7 +62,8 @@ internal fun PackArtwork(openFraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-private fun Float.phase(start: Float, end: Float): Float {
+/** 卡包、获卡和碎卡共用的平滑分段进度。 */
+internal fun Float.phase(start: Float, end: Float): Float {
     val u = ((this - start) / (end - start)).coerceIn(0f, 1f)
     return u * u * (3f - 2f * u)
 }
@@ -257,9 +258,9 @@ private class EnvelopePaper(dark: Boolean) {
     }
 }
 
-/** 仅绘制卡内的碎纸。纸屑有固定起点与初速度，主体的淡出由调用方控制。 */
+/** 大片来自真实卡面，这里只在裂开后补少量轻纸屑。进度在绘制时读取，避免整页逐帧重组。 */
 @Composable
-internal fun PaperShards(art: PaperArt, fraction: Float, modifier: Modifier = Modifier) {
+internal fun PaperShards(art: PaperArt, progress: () -> Float, modifier: Modifier = Modifier) {
     val tint = art.ink
     val paper = if (DockColors.isDark) Color(0xFFDCD4C2) else Color(0xFFFFEDCD)
     val reverse = lerp(tint, paper, .55f)
@@ -283,13 +284,14 @@ internal fun PaperShards(art: PaperArt, fraction: Float, modifier: Modifier = Mo
         }
     }
     Canvas(modifier.clipToBounds()) {
+        val fraction = (progress() - .15f) / .85f
         if (fraction <= 0f || fraction >= 1f) return@Canvas
         val unit = minOf(size.width / 220f, size.height / 275f)
         withTransform({
             translate(center.x, center.y)
             scale(unit, unit, Offset.Zero)
         }) {
-            repeat(42) { i ->
+            repeat(23) { i ->
                 val x = (i * 19 % 43) / 21f - 1f
                 val y = (i * 13 % 43) / 21f - 1f
                 val delay = .08f * (1f + y) + (i % 5) * .019f
@@ -302,7 +304,7 @@ internal fun PaperShards(art: PaperArt, fraction: Float, modifier: Modifier = Mo
                 val dx = x * (65f + 29f * u * (2f - u)) + (i % 9 - 4) * sin(PI.toFloat() * u)
                 val dy = 72f * y - 13f - impulse * u + (impulse + fall) * u * u
                 val turn = cos(i * 2.4f + u * (4f + i % 7))
-                val radius = (3.2f + i * 13 % 7) * (1f - .42f * u)
+                val radius = (1.6f + i * 13 % 4) * (1f - .42f * u)
                 val alpha = u.phase(0f, .12f) * (1f - u.phase(.43f + .05f * (i % 5), 1f))
                 val color = if (turn < 0f) reverse else if (i % 3 == 0) paper else tint
                 withTransform({
